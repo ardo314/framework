@@ -148,10 +148,10 @@ impl Parser {
             }
             // `use:` is a field or callable name; `use interface.{...}` imports.
             if self.is("use")
-                && !self
+                && self
                     .tokens
                     .get(self.index + 1)
-                    .is_some_and(|t| t.text == ":")
+                    .is_none_or(|t| t.text != ":")
             {
                 self.take();
                 declaration.uses.extend(self.uses()?);
