@@ -1,0 +1,356 @@
+use crate::{
+    BehaviourRef, BlobRef, ComponentType, EntityHandle, EntityId, Error, ServiceRef, Value,
+    WorldId, registry::Registry, validate,
+};
+use framework_schema::{CanonicalDeclaration, CompiledPackage, CompiledPackages, DeclarationKind};
+use std::{
+    collections::BTreeMap,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+};
+
+/// Configurable local validation resource limits, not schema identity or encoding.
+#[derive(Debug, Clone, Copy)]
+pub struct WorldLimits {
+    /// Maximum nested value depth, root zero; default 128.
+    pub max_value_depth: usize,
+}
+impl Default for WorldLimits {
+    fn default() -> Self {
+        Self {
+            max_value_depth: 128,
+        }
+    }
+}
+
+/// Local runtime state owner. Unique store identities prevent cross-store aliasing.
+#[derive(Debug)]
+pub struct WorldStore {
+    id: u64,
+    last_world: u64,
+    limits: WorldLimits,
+    worlds: BTreeMap<WorldId, World>,
+}
+
+impl WorldStore {
+    /// Creates an empty store using default resource limits.
+    ///
+    /// # Errors
+    /// Returns identifier exhaustion instead of reusing a store identity.
+    pub fn new() -> Result<Self, Error> {
+        Self::with_limits(WorldLimits::default())
+    }
+
+    /// Creates a store whose new worlds inherit these value-validation limits.
+    ///
+    /// # Errors
+    /// Returns identifier exhaustion instead of reusing a store identity.
+    pub fn with_limits(limits: WorldLimits) -> Result<Self, Error> {
+        static LAST_STORE: AtomicU64 = AtomicU64::new(0);
+        let mut previous = LAST_STORE.load(Ordering::Relaxed);
+        let id = loop {
+            let next = previous
+                .checked_add(1)
+                .ok_or(Error::IdentifierExhausted { scope: "store" })?;
+            match LAST_STORE.compare_exchange_weak(
+                previous,
+                next,
+                Ordering::Relaxed,
+                Ordering::Relaxed,
+            ) {
+                Ok(_) => break next,
+                Err(current) => previous = current,
+            }
+        };
+        Ok(Self {
+            id,
+            last_world: 0,
+            limits,
+            worlds: BTreeMap::new(),
+        })
+    }
+
+    /// Creates an empty, editable world without executable functionality.
+    ///
+    /// # Errors
+    /// Returns identifier exhaustion without changing existing worlds.
+    pub fn create_world(&mut self) -> Result<WorldId, Error> {
+        let local = self
+            .last_world
+            .checked_add(1)
+            .ok_or(Error::IdentifierExhausted { scope: "world" })?;
+        let id = WorldId {
+            store: self.id,
+            local,
+        };
+        self.worlds.insert(
+            id,
+            World {
+                id,
+                last_entity: 0,
+                limits: self.limits,
+                schemas: Registry::default(),
+                entities: BTreeMap::new(),
+            },
+        );
+        self.last_world = local;
+        Ok(id)
+    }
+    /// Returns all current world identities.
+    pub fn worlds(&self) -> impl Iterator<Item = WorldId> + '_ {
+        self.worlds.keys().copied()
+    }
+    /// Borrows an existing world's state.
+    ///
+    /// # Errors
+    /// Returns world-not-found, including for a world from another store.
+    pub fn world(&self, id: WorldId) -> Result<&World, Error> {
+        self.worlds.get(&id).ok_or(Error::WorldNotFound(id))
+    }
+    /// Exclusively borrows an existing world for local mutations.
+    ///
+    /// # Errors
+    /// Returns world-not-found, including for a world from another store.
+    pub fn world_mut(&mut self, id: WorldId) -> Result<&mut World, Error> {
+        self.worlds.get_mut(&id).ok_or(Error::WorldNotFound(id))
+    }
+}
+
+/// Authoritative state in one world. Entities have no intrinsic application fields.
+#[derive(Debug)]
+pub struct World {
+    id: WorldId,
+    last_entity: u64,
+    limits: WorldLimits,
+    schemas: Registry,
+    entities: BTreeMap<EntityId, BTreeMap<Arc<str>, Value>>,
+}
+
+impl World {
+    /// Returns this world's execution-local identity.
+    pub fn id(&self) -> WorldId {
+        self.id
+    }
+    /// Installs a complete validated package set independently of any execution.
+    /// Reinstalling identical definitions is idempotent and preserves world data.
+    ///
+    /// # Errors
+    /// Any conflicting exact identity rejects the entire incoming set before mutation.
+    pub fn install_packages(&mut self, packages: &CompiledPackages) -> Result<(), Error> {
+        self.schemas.install(packages)
+    }
+    /// Looks up exact installed package metadata.
+    pub fn package(&self, id: &str) -> Option<&CompiledPackage> {
+        self.schemas.package(id)
+    }
+    /// Lists installed packages without accessing another world's registry.
+    pub fn packages(&self) -> impl Iterator<Item = &CompiledPackage> {
+        self.schemas.packages()
+    }
+    /// Looks up installed declaration metadata, regardless of instance availability.
+    pub fn declaration(&self, id: &str) -> Option<&CanonicalDeclaration> {
+        self.schemas.declaration(id)
+    }
+    /// Lists installed declarations, without creating any world instances.
+    pub fn declarations(&self) -> impl Iterator<Item = &CanonicalDeclaration> {
+        self.schemas.declarations()
+    }
+    /// Resolves an exact component identity into a world-bound type handle.
+    ///
+    /// # Errors
+    /// Rejects uninstalled declarations and non-component kinds.
+    pub fn component_type(&self, id: &str) -> Result<ComponentType, Error> {
+        Ok(ComponentType {
+            world: self.id,
+            id: self.schemas.require_kind(id, DeclarationKind::Component)?,
+        })
+    }
+    /// Creates an entity containing identity only, with no implicit components.
+    ///
+    /// # Errors
+    /// Returns identifier exhaustion without changing existing entities.
+    pub fn create_entity(&mut self) -> Result<EntityHandle, Error> {
+        let next = self
+            .last_entity
+            .checked_add(1)
+            .ok_or(Error::IdentifierExhausted { scope: "entity" })?;
+        let id = EntityId(next);
+        self.entities.insert(id, BTreeMap::new());
+        self.last_entity = next;
+        Ok(EntityHandle { world: self.id, id })
+    }
+    /// Lists world-bound entities; no generated application structs are required.
+    pub fn entities(&self) -> impl Iterator<Item = EntityHandle> + '_ {
+        self.entities.keys().map(|id| EntityHandle {
+            world: self.id,
+            id: *id,
+        })
+    }
+    /// Explicitly binds a local entity ID to this world after checking existence.
+    ///
+    /// # Errors
+    /// Returns entity-not-found for a local ID absent in this world.
+    pub fn entity(&self, id: EntityId) -> Result<EntityHandle, Error> {
+        let entity = EntityHandle { world: self.id, id };
+        self.entity_values(entity)?;
+        Ok(entity)
+    }
+    /// Borrows one current component value; absence is distinct from invalid handles.
+    ///
+    /// # Errors
+    /// Rejects cross-world handles, missing entities and uninstalled component types.
+    pub fn component(
+        &self,
+        entity: EntityHandle,
+        component: &ComponentType,
+    ) -> Result<Option<&Value>, Error> {
+        let values = self.entity_values(entity)?;
+        self.check_type(component)?;
+        Ok(values.get(&component.id))
+    }
+    /// Lists the entity's attached component identities and immutable values.
+    ///
+    /// # Errors
+    /// Rejects cross-world handles and missing entities.
+    pub fn components(
+        &self,
+        entity: EntityHandle,
+    ) -> Result<impl Iterator<Item = (&str, &Value)>, Error> {
+        Ok(self
+            .entity_values(entity)?
+            .iter()
+            .map(|(id, value)| (id.as_ref(), value)))
+    }
+    /// Validates and replaces an entire component, returning its previous value.
+    /// All validation completes before publishing any replacement.
+    ///
+    /// # Errors
+    /// Rejects invalid handles/types/values without changing authoritative state.
+    pub fn set_component(
+        &mut self,
+        entity: EntityHandle,
+        component: &ComponentType,
+        value: Value,
+    ) -> Result<Option<Value>, Error> {
+        self.entity_values(entity)?;
+        let declaration = self.check_type(component)?;
+        validate::component(
+            &self.schemas,
+            self.id,
+            &declaration.members,
+            &value,
+            self.limits,
+        )
+        .map_err(|error| Error::InvalidValue {
+            type_id: component.id().into(),
+            error,
+        })?;
+        Ok(self
+            .entities
+            .get_mut(&entity.id)
+            .expect("entity checked before mutation")
+            .insert(component.id.clone(), value))
+    }
+    /// Removes only the named component, leaving the entity and other data intact.
+    ///
+    /// # Errors
+    /// Rejects cross-world handles, missing entities and uninstalled component types.
+    pub fn remove_component(
+        &mut self,
+        entity: EntityHandle,
+        component: &ComponentType,
+    ) -> Result<Option<Value>, Error> {
+        self.entity_values(entity)?;
+        self.check_type(component)?;
+        Ok(self
+            .entities
+            .get_mut(&entity.id)
+            .expect("entity checked before mutation")
+            .remove(&component.id))
+    }
+    /// Constructs a concrete non-resolving behaviour address, not an attachment.
+    ///
+    /// # Errors
+    /// Rejects foreign/missing entities and absent/wrong-kind concrete schema types.
+    pub fn behaviour_reference(
+        &self,
+        entity: EntityHandle,
+        concrete: &str,
+    ) -> Result<BehaviourRef, Error> {
+        self.entity_values(entity)?;
+        Ok(BehaviourRef {
+            entity,
+            concrete: self
+                .schemas
+                .require_kind(concrete, DeclarationKind::Behaviour)?,
+        })
+    }
+    /// Constructs a concrete non-resolving service address, not a singleton instance.
+    ///
+    /// # Errors
+    /// Rejects absent or wrong-kind concrete schema types.
+    pub fn service_reference(&self, concrete: &str) -> Result<ServiceRef, Error> {
+        Ok(ServiceRef {
+            world: self.id,
+            concrete: self
+                .schemas
+                .require_kind(concrete, DeclarationKind::Service)?,
+        })
+    }
+    /// Binds an opaque blob key to this world without creating or resolving content.
+    pub fn blob_reference(&self, key: impl Into<Arc<[u8]>>) -> BlobRef {
+        BlobRef {
+            world: self.id,
+            key: key.into(),
+        }
+    }
+
+    fn local(&self, actual: WorldId) -> Result<(), Error> {
+        if actual != self.id {
+            return Err(Error::WorldMismatch {
+                expected: self.id,
+                actual,
+            });
+        }
+        Ok(())
+    }
+    fn entity_values(&self, entity: EntityHandle) -> Result<&BTreeMap<Arc<str>, Value>, Error> {
+        self.local(entity.world)?;
+        self.entities.get(&entity.id).ok_or(Error::EntityNotFound {
+            world: self.id,
+            entity: entity.id,
+        })
+    }
+    fn check_type(&self, component: &ComponentType) -> Result<&CanonicalDeclaration, Error> {
+        self.local(component.world)?;
+        self.schemas
+            .declaration(component.id())
+            .ok_or_else(|| Error::TypeNotFound(component.id().into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn identifier_exhaustion_never_reuses_ids_or_changes_existing_state() {
+        let mut store = WorldStore::new().unwrap();
+        let id = store.create_world().unwrap();
+        store.last_world = u64::MAX;
+        assert!(matches!(
+            store.create_world(),
+            Err(Error::IdentifierExhausted { scope: "world" })
+        ));
+        assert_eq!(store.worlds().collect::<Vec<_>>(), [id]);
+        let world = store.world_mut(id).unwrap();
+        let entity = world.create_entity().unwrap();
+        world.last_entity = u64::MAX;
+        assert!(matches!(
+            world.create_entity(),
+            Err(Error::IdentifierExhausted { scope: "entity" })
+        ));
+        assert_eq!(world.entities().collect::<Vec<_>>(), [entity]);
+    }
+}

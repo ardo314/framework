@@ -40,6 +40,18 @@ See [the compiler reference](docs/schema-compiler.md) and
 The [Rust binding reference](docs/rust-bindings.md) describes generated names and the
 SDK integration contract. Generated code needs only the Rust standard library.
 
+## Local world engine
+
+`framework-runtime-core` provides independent in-memory worlds, per-world schema
+installation, identity-only entities and schema-validated component replacement.
+It uses dynamic values rather than requiring generated Rust application types.
+See [the world-store reference](docs/world-store.md) for a runnable example and the
+explicit v0.1 identifier, value and reference rules.
+
+```sh
+cargo test -p framework-runtime-core
+```
+
 ## Development
 
 ```sh
@@ -53,5 +65,5 @@ collisions, persistent-state restrictions, malformed and truncated inputs, order
 deep-input bounds, package conflicts/cycles, exact version resolution, transitive
 fingerprints, pinned golden vectors and the CLI. Generated Rust is compiled with
 warnings denied, exercised in fixture tests and checked against invalid conversions.
-No runtime or transport SDK is included;
-their implementation is tracked in the milestone issues.
+The in-memory runtime core is included; the standalone networked runtime and transport
+SDKs remain tracked in the milestone issues.

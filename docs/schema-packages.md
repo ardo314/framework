@@ -129,6 +129,7 @@ regenerate expected results. Golden changes must be reviewed as format changes, 
 silently refreshed to make a test pass.
 
 The [Rust generator](rust-bindings.md) consumes these linked package objects.
-Artifact loading/installation remains subsequent implementation work. Package linking
+Validated compiler objects can be installed into the [local world store](world-store.md).
+Loading external serialized artifacts remains subsequent implementation work. Package linking
 does not add a package registry, automatic version compatibility,
 source-package merging, imported-type re-exports or a runtime.
