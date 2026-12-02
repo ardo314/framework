@@ -1,6 +1,6 @@
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
-const USAGE: &str = "Usage: framework-schema check <input>\n       framework-schema compile <input> [--output <file>]\n       framework-schema link <input>... [--output <file>]\n\ncheck/compile process a local package; link resolves explicitly supplied packages. Output defaults to stdout.";
+const USAGE: &str = "Usage: framework-schema check <input>\n       framework-schema compile <input> [--output <file>]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n\ncheck/compile process a local package; link/generate-rust resolve explicitly supplied packages. Output defaults to stdout.";
 
 fn main() -> ExitCode {
     match run() {
@@ -21,8 +21,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         println!("{USAGE}");
         return Ok(());
     }
-    if command == "link" {
-        return link(args.collect());
+    if command == "link" || command == "generate-rust" {
+        return package_command(args.collect(), command == "generate-rust");
     }
     if command != "check" && command != "compile" {
         return Err(USAGE.into());
@@ -48,7 +48,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn link(args: Vec<std::ffi::OsString>) -> Result<(), Box<dyn std::error::Error>> {
+fn package_command(
+    args: Vec<std::ffi::OsString>,
+    rust: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut args = args.into_iter();
     let mut inputs = Vec::new();
     let mut output = None;
@@ -81,15 +84,22 @@ fn link(args: Vec<std::ffi::OsString>) -> Result<(), Box<dyn std::error::Error>>
         .map(|(name, text)| framework_schema::SchemaSource { name, text })
         .collect();
     let compiled = framework_schema::compile_packages(&sources)?;
-    write_output(compiled.to_json()?, output, &inputs)
+    let content = if rust {
+        framework_schema::generate_rust(&compiled)
+    } else {
+        compiled.to_json()?
+    };
+    write_output(content, output, &inputs)
 }
 
 fn write_output(
-    mut json: String,
+    mut content: String,
     output: Option<PathBuf>,
     inputs: &[PathBuf],
 ) -> Result<(), Box<dyn std::error::Error>> {
-    json.push('\n');
+    if !content.ends_with('\n') {
+        content.push('\n');
+    }
     if let Some(output) = output {
         for input in inputs {
             if output == *input
@@ -98,9 +108,9 @@ fn write_output(
                 return Err("output must not overwrite the input schema".into());
             }
         }
-        fs::write(&output, json).map_err(|error| format!("{}: {error}", output.display()))?;
+        fs::write(&output, content).map_err(|error| format!("{}: {error}", output.display()))?;
     } else {
-        print!("{json}");
+        print!("{content}");
     }
     Ok(())
 }

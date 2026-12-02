@@ -192,23 +192,9 @@ fn link(
 }
 
 fn reference_targets<'a>(value: &'a ValueType, span: Span, targets: &mut Vec<(&'a str, Span)>) {
-    match value {
-        ValueType::BehaviourRef(target) | ValueType::ServiceRef(target) => {
-            targets.push((target, span))
+    value.visit(&mut |node| {
+        if let ValueType::BehaviourRef(target) | ValueType::ServiceRef(target) = node {
+            targets.push((target, span));
         }
-        ValueType::List(inner) | ValueType::Option(inner) | ValueType::Stream(inner) => {
-            reference_targets(inner, span, targets)
-        }
-        ValueType::Tuple(values) => {
-            for value in values {
-                reference_targets(value, span, targets);
-            }
-        }
-        ValueType::Result { ok, error } => {
-            for value in ok.iter().chain(error.iter()) {
-                reference_targets(value, span, targets);
-            }
-        }
-        ValueType::Primitive(_) | ValueType::Named(_) => {}
-    }
+    });
 }

@@ -107,5 +107,6 @@ consume the native call stack.
 The `link` command and `compile_packages` library API resolve explicitly supplied
 exact-version external imports, implemented interfaces and callable reference targets.
 The [package reference](schema-packages.md) defines canonical bytes and fingerprints.
-[Issue 3](https://github.com/ardo314/framework/issues/3) covers Rust generation.
-This compiler does not yet load artifacts for runtime installation or generate SDKs.
+`generate-rust` and the `generate_rust(&CompiledPackages)` library API emit the
+[Rust bindings](rust-bindings.md) implemented under issue 3. Runtime artifact loading
+and transport SDKs remain subsequent work.

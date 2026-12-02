@@ -1,26 +1,7 @@
+mod common;
+
+use common::TempDirectory;
 use std::{fs, path::PathBuf, process::Command};
-
-struct TempDirectory(PathBuf);
-
-impl TempDirectory {
-    fn new() -> Self {
-        // Each test owns a distinct directory even when tests execute concurrently.
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "framework-schema-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        fs::create_dir(&path).unwrap();
-        Self(path)
-    }
-}
-
-impl Drop for TempDirectory {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 fn command() -> Command {
     Command::new(env!("CARGO_BIN_EXE_framework-schema"))

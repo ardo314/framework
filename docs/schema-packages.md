@@ -128,6 +128,7 @@ above. Rust tests compare compiler results to those pinned vectors; tests do not
 regenerate expected results. Golden changes must be reviewed as format changes, not
 silently refreshed to make a test pass.
 
-Artifact loading/installation and Rust generation remain subsequent implementation
-work. This slice does not add a package registry, automatic version compatibility,
+The [Rust generator](rust-bindings.md) consumes these linked package objects.
+Artifact loading/installation remains subsequent implementation work. Package linking
+does not add a package registry, automatic version compatibility,
 source-package merging, imported-type re-exports or a runtime.

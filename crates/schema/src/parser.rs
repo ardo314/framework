@@ -146,7 +146,14 @@ impl Parser {
             if self.is("") {
                 return Err(self.error("expected `}` before end of input"));
             }
-            if self.eat("use") {
+            // `use:` is a field or callable name; `use interface.{...}` imports.
+            if self.is("use")
+                && !self
+                    .tokens
+                    .get(self.index + 1)
+                    .is_some_and(|t| t.text == ":")
+            {
+                self.take();
                 declaration.uses.extend(self.uses()?);
             } else if kind == DeclarationKind::Component {
                 let field = self.field()?;

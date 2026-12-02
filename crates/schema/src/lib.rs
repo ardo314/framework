@@ -8,6 +8,8 @@ mod lexer;
 mod linker;
 mod model;
 mod parser;
+mod rust_codegen;
+mod rust_names;
 mod validate;
 
 pub use artifact::{
@@ -15,6 +17,7 @@ pub use artifact::{
 };
 pub use linker::{PackageError, SchemaSource, compile_packages};
 pub use model::*;
+pub use rust_codegen::generate_rust;
 
 /// A schema that passed parsing, name resolution and semantic validation.
 #[derive(Debug, Clone)]

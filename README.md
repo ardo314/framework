@@ -10,19 +10,23 @@ state. See [AGENTS.md](AGENTS.md) before resuming development.
 ## Schema compiler
 
 The compiler parses and validates extended IDL, links explicitly supplied versioned
-packages, and emits reflection metadata or canonical package artifacts with
-dependency-aware SHA-256 fingerprints. Rust 1.85 or newer is required.
+packages, emits reflection/canonical package artifacts with dependency-aware SHA-256
+fingerprints, and generates transport-independent Rust bindings. Rust 1.85 or newer
+is required.
 
 ```sh
 cargo run -p framework-schema -- check examples/schemas/sensors.framework
 cargo run -p framework-schema -- compile examples/schemas/sensors.framework
 cargo run -p framework-schema -- compile examples/schemas/sensors.framework --output schema.json
 cargo run -p framework-schema -- link conformance/schemas/linked/types.framework conformance/schemas/linked/api.framework conformance/schemas/linked/device.framework --output bundle.json
+cargo run -p framework-schema -- generate-rust examples/schemas/sensors.framework --output bindings.rs
 ```
 
 `check` succeeds silently. `compile` emits local reflection JSON. `link` resolves all
 supplied packages and emits their canonical schemas and fingerprints in a bundle.
 Output goes to stdout or the selected file.
+`generate-rust` accepts the same explicit package inputs as `link` and emits Rust
+values, nominal IDs, typed references, event metadata and stateless function traits.
 Failures return a nonzero exit code and `path:line:column: reason` on stderr.
 Invalid schemas are rejected before an existing output file is changed.
 
@@ -33,6 +37,8 @@ This source language is provisional Framework IDL, not standard WIT. The existin
 do not establish automatic compatibility, migrations or wire encoding.
 See [the compiler reference](docs/schema-compiler.md) and
 [package linking and fingerprints](docs/schema-packages.md) for implemented rules.
+The [Rust binding reference](docs/rust-bindings.md) describes generated names and the
+SDK integration contract. Generated code needs only the Rust standard library.
 
 ## Development
 
@@ -45,5 +51,7 @@ cargo test --workspace
 The tests cover the handoff example, type resolution, inheritance diamonds and
 collisions, persistent-state restrictions, malformed and truncated inputs, ordering,
 deep-input bounds, package conflicts/cycles, exact version resolution, transitive
-fingerprints, pinned golden vectors and the CLI. No runtime or SDK is included;
+fingerprints, pinned golden vectors and the CLI. Generated Rust is compiled with
+warnings denied, exercised in fixture tests and checked against invalid conversions.
+No runtime or transport SDK is included;
 their implementation is tracked in the milestone issues.

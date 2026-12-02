@@ -203,7 +203,7 @@ pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
     Ok(())
 }
 
-fn is_type(kind: &MemberKind) -> bool {
+pub(crate) fn is_type(kind: &MemberKind) -> bool {
     matches!(
         kind,
         MemberKind::Record { .. }
@@ -384,22 +384,15 @@ pub(crate) fn values(member: &Member) -> Vec<&ValueType> {
 }
 
 fn inspect_type(value: &ValueType, named: &mut BTreeSet<String>) -> bool {
-    match value {
+    let mut transient = false;
+    value.visit(&mut |node| match node {
         ValueType::Named(name) => {
             named.insert(name.clone());
-            false
         }
-        ValueType::Stream(inner) => {
-            inspect_type(inner, named);
-            true
-        }
-        ValueType::List(inner) | ValueType::Option(inner) => inspect_type(inner, named),
-        ValueType::Tuple(values) => inspect_types(values, named),
-        ValueType::Result { ok, error } => {
-            inspect_types(ok.iter().chain(error.iter()).map(Box::as_ref), named)
-        }
-        _ => false,
-    }
+        ValueType::Stream(_) => transient = true,
+        _ => {}
+    });
+    transient
 }
 
 fn inspect_types<'a>(
