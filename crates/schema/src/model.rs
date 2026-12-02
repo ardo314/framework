@@ -185,3 +185,24 @@ pub enum ValueType {
     /// Exact concrete or abstract service contract.
     ServiceRef(String),
 }
+
+impl ValueType {
+    /// Visits every node, including nested container types, in source order.
+    pub(crate) fn visit<'a>(&'a self, visitor: &mut impl FnMut(&'a Self)) {
+        visitor(self);
+        match self {
+            Self::List(inner) | Self::Option(inner) | Self::Stream(inner) => inner.visit(visitor),
+            Self::Tuple(values) => {
+                for value in values {
+                    value.visit(visitor);
+                }
+            }
+            Self::Result { ok, error } => {
+                for value in ok.iter().chain(error.iter()) {
+                    value.visit(visitor);
+                }
+            }
+            _ => {}
+        }
+    }
+}
