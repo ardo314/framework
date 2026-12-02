@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use framework_schema::{DeclarationKind, MemberKind, ValueType, compile};
 
 const SENSOR: &str = include_str!("../../../examples/schemas/sensors.framework");
@@ -268,9 +270,10 @@ fn bounds_deep_type_input_and_handles_long_alias_graph_iteratively() {
     let source = format!("package a:b@1.0.0; component a {{ x: {nested} }}");
     assert!(compile(&source).unwrap_err().message.contains("nesting"));
     // Use kebab words beginning with letters, including numeric suffixes.
-    let aliases: String = (0..2000)
-        .map(|i| format!("type t{i} = t{};", i + 1))
-        .collect();
+    let mut aliases = String::new();
+    for i in 0..2000 {
+        write!(&mut aliases, "type t{i} = t{};", i + 1).unwrap();
+    }
     let source = format!("package a:b@1.0.0; interface a {{ {aliases} type t2000 = u8; }}");
     compile(&source).unwrap();
 }
