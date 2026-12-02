@@ -1,0 +1,39 @@
+package test:world@1.0.0;
+
+interface values {
+    record point { x: f64, y: f64, }
+    type count = u64;
+    enum status { idle, active }
+    flags permissions { read, write }
+    variant payload { empty, point(point) }
+    record history { entities: list<option<entity-ref>>, }
+}
+interface sensor { read: func() -> u32; }
+interface color-sensor implements sensor;
+behaviour simulated implements color-sensor;
+behaviour hardware implements color-sensor;
+behaviour unrelated;
+service storage implements color-sensor;
+service other-storage;
+system movement;
+relationship parent;
+
+component position { x: f64, y: f64, }
+component velocity { x: f64, y: f64, }
+component name { value: string, }
+component snapshot {
+    use values.{point, count, status, permissions, payload};
+    location: point, count: count, status: status,
+    permissions: permissions, payload: payload,
+}
+component references {
+    use values.{history};
+    entity: entity-ref, behaviour: behaviour-ref<sensor>,
+    service: service-ref<sensor>, blob: blob, history: history,
+}
+component containers {
+    bytes: list<u8>, values: list<u16>, pair: tuple<u8, string>,
+    optional: option<string>, result: result<u32, string>,
+    unit-ok: result<_, string>, unit-error: result<u32, _>, unit: result,
+}
+component nested { values: list<option<tuple<u8, string>>>, }

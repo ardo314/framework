@@ -1,0 +1,97 @@
+use crate::{EntityId, WorldId};
+use framework_schema::DeclarationKind;
+
+/// Framework failures from local world operations, not application domain results.
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    /// An execution-local counter cannot allocate another unique identity.
+    #[error("{scope} identifier space exhausted")]
+    IdentifierExhausted { scope: &'static str },
+    /// The requested world is absent from this store.
+    #[error("world not found: {0}")]
+    WorldNotFound(WorldId),
+    /// A world-bound handle belongs to a different world or store.
+    #[error("world mismatch: expected {expected}, found {actual}")]
+    WorldMismatch { expected: WorldId, actual: WorldId },
+    /// The local entity identity is absent in this world.
+    #[error("entity {entity} not found in {world}")]
+    EntityNotFound { world: WorldId, entity: EntityId },
+    /// No declaration with this exact identity is installed in this world.
+    #[error("schema type not installed: {0}")]
+    TypeNotFound(String),
+    /// An installed declaration is of the wrong world-model kind.
+    #[error("wrong schema kind for `{type_id}`: expected {expected:?}, found {actual:?}")]
+    WrongTypeKind {
+        type_id: String,
+        expected: DeclarationKind,
+        actual: DeclarationKind,
+    },
+    /// A package identity is already installed with a different definition.
+    #[error("conflicting installed schema `{package}`: {installed} versus {incoming}")]
+    SchemaConflict {
+        package: String,
+        installed: String,
+        incoming: String,
+    },
+    /// A candidate replacement failed validation and was not committed.
+    #[error("invalid component `{type_id}`: {error}")]
+    InvalidValue {
+        type_id: String,
+        #[source]
+        error: ValueError,
+    },
+}
+
+/// A structured component validation failure with a path to the offending value.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{path}: {kind}")]
+pub struct ValueError {
+    /// Root `$`, named fields `["name"]`, sequence indices and payload steps.
+    pub path: String,
+    /// Machine-readable reason for rejection.
+    pub kind: ValueErrorKind,
+}
+
+/// Validation reasons, kept separate from transport and application errors.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ValueErrorKind {
+    /// The dynamic representation does not match the expected schema kind.
+    #[error("expected {expected}, found {actual}")]
+    TypeMismatch {
+        expected: String,
+        actual: &'static str,
+    },
+    /// A required record field is absent.
+    #[error("missing field `{0}`")]
+    MissingField(String),
+    /// A record contains an undeclared field.
+    #[error("unknown field `{0}`")]
+    UnknownField(String),
+    /// Nominally different values are not structurally interchangeable.
+    #[error("expected nominal type `{expected}`, found `{actual}`")]
+    NominalMismatch { expected: String, actual: String },
+    /// An enum, flag or variant case is undeclared.
+    #[error("unknown case or flag `{0}`")]
+    UnknownCase(String),
+    /// A tuple must match the schema's exact arity.
+    #[error("expected tuple length {expected}, found {actual}")]
+    TupleLength { expected: usize, actual: usize },
+    /// Unit and payload-bearing cases/results remain distinct.
+    #[error("payload presence mismatch: expected payload={expected}, found payload={actual}")]
+    PayloadPresence { expected: bool, actual: bool },
+    /// A nested reference crosses the containing world's boundary.
+    #[error("cross-world reference: expected {expected}, found {actual}")]
+    CrossWorldReference { expected: WorldId, actual: WorldId },
+    /// A concrete callable does not implement the expected exact contract.
+    #[error("reference target `{concrete}` does not implement `{expected}`")]
+    ReferenceContract { expected: String, concrete: String },
+    /// Stored values cannot contain live stream resources.
+    #[error("streams cannot be stored in components")]
+    StreamInState,
+    /// A configurable validation resource guard was reached.
+    #[error("value nesting exceeds configured limit {limit}")]
+    DepthLimit { limit: usize },
+    /// A trusted schema metadata invariant was unexpectedly unavailable.
+    #[error("named schema definition not found: `{0}`")]
+    MissingDefinition(String),
+}

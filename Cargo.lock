@@ -47,6 +47,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "framework-runtime-core"
+version = "0.1.0"
+dependencies = [
+ "framework-schema",
+ "thiserror",
+]
+
+[[package]]
 name = "framework-schema"
 version = "0.1.0"
 dependencies = [
