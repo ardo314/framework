@@ -1,0 +1,365 @@
+use crate::lexer::Token;
+use crate::*;
+
+// Bound recursion independently of source size, including malformed signatures.
+const MAX_TYPE_DEPTH: usize = 64;
+
+pub(crate) fn parse(tokens: Vec<Token>) -> Result<Schema, Diagnostic> {
+    Parser { tokens, index: 0 }.schema()
+}
+
+struct Parser {
+    tokens: Vec<Token>,
+    index: usize,
+}
+
+impl Parser {
+    fn current(&self) -> &Token {
+        &self.tokens[self.index]
+    }
+
+    fn is(&self, text: &str) -> bool {
+        self.current().text == text
+    }
+
+    fn take(&mut self) -> Token {
+        let token = self.current().clone();
+        if self.index + 1 < self.tokens.len() {
+            self.index += 1;
+        }
+        token
+    }
+
+    fn eat(&mut self, text: &str) -> bool {
+        if self.is(text) {
+            self.take();
+            true
+        } else {
+            false
+        }
+    }
+
+    fn error(&self, message: impl Into<String>) -> Diagnostic {
+        Diagnostic::new(self.current().span, message)
+    }
+
+    fn expect(&mut self, text: &str) -> Result<(), Diagnostic> {
+        if self.eat(text) {
+            Ok(())
+        } else {
+            let found = if self.is("") {
+                "end of input"
+            } else {
+                &self.current().text
+            };
+            Err(self.error(format!("expected `{text}`, found `{found}`")))
+        }
+    }
+
+    fn identifier(&mut self) -> Result<Token, Diagnostic> {
+        let text = &self.current().text;
+        let valid = !text.is_empty()
+            && text.split('-').all(|part| {
+                part.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+                    && part
+                        .bytes()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+            });
+        if valid {
+            Ok(self.take())
+        } else {
+            Err(self.error("expected a lowercase kebab-case identifier"))
+        }
+    }
+
+    fn schema(&mut self) -> Result<Schema, Diagnostic> {
+        self.expect("package")?;
+        let namespace = self.identifier()?.text;
+        self.expect(":")?;
+        let name = self.identifier()?.text;
+        self.expect("@")?;
+        let version_span = self.current().span;
+        let mut version = String::new();
+        while !self.is(";") && !self.is("") {
+            version.push_str(&self.take().text);
+        }
+        semver::Version::parse(&version).map_err(|error| {
+            Diagnostic::new(
+                version_span,
+                format!("invalid exact package version: {error}"),
+            )
+        })?;
+        self.expect(";")?;
+        let package = format!("{namespace}:{name}@{version}");
+        let mut declarations = Vec::new();
+        while !self.is("") {
+            declarations.push(self.declaration(&package)?);
+        }
+        Ok(Schema {
+            format: "framework-schema-local-v0.1".into(),
+            package,
+            declarations,
+        })
+    }
+
+    fn declaration(&mut self, package: &str) -> Result<Declaration, Diagnostic> {
+        let start = self.take();
+        let kind = match start.text.as_str() {
+            "interface" => DeclarationKind::Interface,
+            "component" => DeclarationKind::Component,
+            "behaviour" => DeclarationKind::Behaviour,
+            "service" => DeclarationKind::Service,
+            "system" => DeclarationKind::System,
+            "relationship" => DeclarationKind::Relationship,
+            _ => {
+                return Err(Diagnostic::new(
+                    start.span,
+                    "expected interface, component, behaviour, service, system or relationship",
+                ));
+            }
+        };
+        let name = self.identifier()?.text;
+        let mut declaration = Declaration {
+            id: format!("{package}/{name}"),
+            name,
+            kind,
+            implements: Vec::new(),
+            members: Vec::new(),
+            uses: Vec::new(),
+            span: start.span,
+        };
+        if self.eat("implements") {
+            loop {
+                declaration.implements.push(self.identifier()?.text);
+                if !self.eat(",") {
+                    break;
+                }
+            }
+        }
+        if self.eat(";") {
+            return Ok(declaration);
+        }
+        self.expect("{")?;
+        while !self.eat("}") {
+            if self.is("") {
+                return Err(self.error("expected `}` before end of input"));
+            }
+            if self.eat("use") {
+                declaration.uses.extend(self.uses()?);
+            } else if kind == DeclarationKind::Component {
+                let field = self.field()?;
+                declaration.members.push(Member {
+                    name: field.name,
+                    span: field.span,
+                    definition: MemberKind::Field { value: field.value },
+                });
+                if !self.is("}") {
+                    self.expect(",")?;
+                }
+            } else {
+                declaration.members.push(self.member()?);
+            }
+        }
+        self.eat(";");
+        Ok(declaration)
+    }
+
+    fn uses(&mut self) -> Result<Vec<Use>, Diagnostic> {
+        let interface = self.identifier()?;
+        if self.is(":") || self.is("/") {
+            return Err(
+                self.error("cross-package imports require the package-linking compiler slice")
+            );
+        }
+        self.expect(".")?;
+        self.expect("{")?;
+        let mut uses = Vec::new();
+        if self.is("}") {
+            return Err(self.error("use must import at least one named value type"));
+        }
+        loop {
+            let name = self.identifier()?;
+            let alias = if self.eat("as") {
+                self.identifier()?.text
+            } else {
+                name.text.clone()
+            };
+            uses.push(Use {
+                alias,
+                interface: interface.text.clone(),
+                name: name.text,
+                span: name.span,
+            });
+            if self.eat("}") {
+                break;
+            }
+            self.expect(",")?;
+            if self.eat("}") {
+                break;
+            }
+        }
+        self.expect(";")?;
+        Ok(uses)
+    }
+
+    fn member(&mut self) -> Result<Member, Diagnostic> {
+        let start = self.identifier()?;
+        let (name, definition) = match start.text.as_str() {
+            "record" => {
+                let name = self.identifier()?.text;
+                self.expect("{")?;
+                let fields = self.fields("}")?;
+                (name, MemberKind::Record { fields })
+            }
+            "enum" | "flags" => {
+                let name = self.identifier()?.text;
+                self.expect("{")?;
+                let mut cases = Vec::new();
+                while !self.eat("}") {
+                    cases.push(self.identifier()?.text);
+                    if !self.is("}") {
+                        self.expect(",")?;
+                    }
+                }
+                let definition = if start.text == "enum" {
+                    MemberKind::Enum { cases }
+                } else {
+                    MemberKind::Flags { cases }
+                };
+                (name, definition)
+            }
+            "variant" => {
+                let name = self.identifier()?.text;
+                self.expect("{")?;
+                let mut cases = Vec::new();
+                while !self.eat("}") {
+                    let name = self.identifier()?.text;
+                    let payload = if self.eat("(") {
+                        let value = self.value_type(0)?;
+                        self.expect(")")?;
+                        Some(value)
+                    } else {
+                        None
+                    };
+                    cases.push(Case { name, payload });
+                    if !self.is("}") {
+                        self.expect(",")?;
+                    }
+                }
+                (name, MemberKind::Variant { cases })
+            }
+            "type" => {
+                let name = self.identifier()?.text;
+                self.expect("=")?;
+                let value = self.value_type(0)?;
+                self.expect(";")?;
+                (name, MemberKind::Alias { value })
+            }
+            _ => {
+                self.expect(":")?;
+                let definition = if self.eat("func") {
+                    self.expect("(")?;
+                    let parameters = self.fields(")")?;
+                    let result = if self.eat("->") {
+                        Some(self.value_type(0)?)
+                    } else {
+                        None
+                    };
+                    MemberKind::Function { parameters, result }
+                } else {
+                    self.expect("event")?;
+                    self.expect("<")?;
+                    let payload = self.value_type(0)?;
+                    self.expect(">")?;
+                    MemberKind::Event { payload }
+                };
+                self.expect(";")?;
+                (start.text, definition)
+            }
+        };
+        Ok(Member {
+            name,
+            definition,
+            span: start.span,
+        })
+    }
+
+    fn field(&mut self) -> Result<Field, Diagnostic> {
+        let name = self.identifier()?;
+        self.expect(":")?;
+        let value = self.value_type(0)?;
+        Ok(Field {
+            name: name.text,
+            span: name.span,
+            value,
+        })
+    }
+
+    fn fields(&mut self, end: &str) -> Result<Vec<Field>, Diagnostic> {
+        let mut fields = Vec::new();
+        while !self.eat(end) {
+            fields.push(self.field()?);
+            if !self.is(end) {
+                self.expect(",")?;
+            }
+        }
+        Ok(fields)
+    }
+
+    fn value_type(&mut self, depth: usize) -> Result<ValueType, Diagnostic> {
+        if depth >= MAX_TYPE_DEPTH {
+            return Err(self.error("type nesting exceeds compiler limit of 64"));
+        }
+        let name = self.identifier()?;
+        Ok(match name.text.as_str() {
+            "list" | "option" | "stream" => {
+                self.expect("<")?;
+                let value = Box::new(self.value_type(depth + 1)?);
+                self.expect(">")?;
+                match name.text.as_str() {
+                    "list" => ValueType::List(value),
+                    "option" => ValueType::Option(value),
+                    _ => ValueType::Stream(value),
+                }
+            }
+            "tuple" => {
+                self.expect("<")?;
+                let mut values = Vec::new();
+                while !self.eat(">") {
+                    values.push(self.value_type(depth + 1)?);
+                    if !self.is(">") {
+                        self.expect(",")?;
+                    }
+                }
+                ValueType::Tuple(values)
+            }
+            "result" => {
+                let mut ok = None;
+                let mut error = None;
+                if self.eat("<") {
+                    if !self.eat("_") {
+                        ok = Some(Box::new(self.value_type(depth + 1)?));
+                    }
+                    if self.eat(",") && !self.eat("_") {
+                        error = Some(Box::new(self.value_type(depth + 1)?));
+                    }
+                    self.expect(">")?;
+                }
+                ValueType::Result { ok, error }
+            }
+            "behaviour-ref" | "service-ref" => {
+                self.expect("<")?;
+                let target = self.identifier()?.text;
+                self.expect(">")?;
+                if name.text == "behaviour-ref" {
+                    ValueType::BehaviourRef(target)
+                } else {
+                    ValueType::ServiceRef(target)
+                }
+            }
+            "bool" | "u8" | "u16" | "u32" | "u64" | "s8" | "s16" | "s32" | "s64" | "f32"
+            | "f64" | "char" | "string" | "entity-ref" | "blob" => ValueType::Primitive(name.text),
+            _ => ValueType::Named(name.text),
+        })
+    }
+}
