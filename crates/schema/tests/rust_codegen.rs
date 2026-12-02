@@ -91,7 +91,12 @@ impl Fixture {
 
 #[test]
 fn generated_values_contracts_and_references_compile_and_execute_without_dependencies() {
-    let fixture = Fixture::new(&generate(&[VALUES]));
+    let generated = generate(&[VALUES]);
+    assert!(
+        !generated.contains('\r'),
+        "generated source must use LF on every platform"
+    );
+    let fixture = Fixture::new(&generated);
     let (built, executable) = fixture.compile(
         include_str!("../../../conformance/schemas/rust/smoke.rs"),
         true,
