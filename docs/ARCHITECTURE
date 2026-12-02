@@ -1,0 +1,85 @@
+# Architecture decisions
+
+Status: agreed boundaries extracted from the architecture handoff. This document
+records how the framework is structured and why. Feature scope and unfinished work
+are maintained in GitHub issues, not here.
+
+## Authority and isolation
+
+Use a central authoritative runtime, initially on one workstation or cluster node.
+Independent plugin processes communicate with it through a common protocol and
+shared schemas. There is no initial peer-to-peer or distributed runtime authority.
+Each world is an isolation boundary. A plugin bridging worlds must connect to each
+explicitly; internal sharing of immutable metadata must not expose cross-world state.
+
+Rationale: one authority keeps state coordination and routing tractable while allowing
+independent plugins and portable worlds.
+
+## Responsibility boundaries
+
+The world describes what exists. Schemas describe meaning and callable contracts.
+Execution supplies functionality. The runtime manages authoritative state and routing.
+Schema installation, persistent instance existence and transient implementation
+registration are separate concerns. Plugin processes do not own world-state lifetime.
+
+Application concepts belong in independently developed schemas and plugins. Runtime
+notifications and internal runtime services are distinct from application events and
+application services. No public provider layer mediates concrete implementations.
+
+Rationale: inspectability and state portability must not depend on original plugins
+remaining connected or on importing their implementation packages.
+
+## Deployment and implementation language
+
+Build a standalone Rust runtime and Rust framework tooling. Use a modular monolith;
+application plugins use the public protocol rather than extend runtime internals.
+No mandatory message broker, database server or orchestrator is introduced.
+Library and crate boundaries should follow demonstrated reuse rather than the
+illustrative directory tree in the handoff. C# is not a runtime or initial SDK target.
+
+## Schema and interoperability boundary
+
+Own a canonical schema intermediate representation and use a declarative,
+WIT-inspired IDL with explicit framework extensions. The runtime's world is distinct
+from a WIT component world. Generated SDKs and dynamic reflection consume the same
+schema model and protocol rather than depend on application implementation code.
+
+Rationale: independently developed plugins and a generic inspector need a stable,
+language-neutral description. Standard WIT output is appropriate where representable;
+the extended source language must not be presented as standard WIT.
+
+## Communication boundary
+
+Use WebSocket for primary bidirectional communication and HTTP for bulk payloads.
+Keep envelope encoding, schema value encoding and opaque binary content separate.
+Large typed values, durable blobs and ongoing streams are distinct concepts.
+
+Rationale: bulk transport should not change an application's logical value type or
+force large assets and continuous streams into the same representation.
+
+## State and execution boundary
+
+Use authoritative in-memory world state initially, with regular persistence.
+Behaviour implementation functions receive context for each call; durable application
+state belongs in world data. Plugin-owned device connections, caches and GPU contexts
+are transient. Plugins initially own system scheduling.
+
+Do not hold world mutation locks while awaiting application execution. External tasks
+and physical devices cannot be assumed safely suspendable by a runtime lifecycle flag.
+No ordinary runtime path is claimed to provide hard real-time guarantees.
+
+## Extensibility boundary
+
+WASM is a later execution backend for existing executable kinds, not a new world
+primitive. It uses controlled world APIs and does not bypass consistency boundaries.
+Future real-time execution requires an explicit execution design and measured
+guarantees rather than assumptions about WebSocket, Tokio or WASM.
+
+## Deliberately unresolved choices
+
+The handoff does not settle identifier representation, schema compatibility and
+fingerprints, relationship edge rules, reference deletion/rebinding, transaction and
+read consistency, durability acknowledgements, lifecycle transitions, binary encoding
+or stream delivery guarantees. Suggested defaults remain proposals. Track resolution
+with the relevant implementation issue; document a resulting architectural decision
+here only when it changes these boundaries.

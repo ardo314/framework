@@ -1,0 +1,49 @@
+package robotics:sensors@1.0.0;
+
+interface types {
+    record color {
+        r: f32,
+        g: f32,
+        b: f32,
+    }
+    enum sensor-status { disabled, active, error }
+    enum sensor-error { unavailable, read-failed }
+}
+
+interface sensor {
+    use types.{sensor-status};
+    enable: func();
+    disable: func();
+    status: func() -> sensor-status;
+    status-changed: event<sensor-status>;
+}
+
+interface color-sensor implements sensor {
+    use types.{color, sensor-error};
+    read-color: func() -> result<color, sensor-error>;
+    colors: func() -> stream<color>;
+}
+
+component simulated-color {
+    use types.{color};
+    value: color,
+}
+
+component sensor-configuration {
+    enabled: bool,
+    sampling-rate: f64,
+}
+
+behaviour simulated-color-sensor implements color-sensor;
+behaviour hardware-color-sensor implements color-sensor {
+    recalibrate: func();
+}
+
+interface asset-storage {
+    store: func(content: blob) -> entity-ref;
+    load: func(asset: entity-ref) -> blob;
+    asset-created: event<entity-ref>;
+}
+service local-asset-service implements asset-storage;
+system movement-system;
+relationship transform-parent;
