@@ -73,6 +73,7 @@ impl Parser {
     }
 
     fn schema(&mut self) -> Result<Schema, Diagnostic> {
+        let span = self.current().span;
         self.expect("package")?;
         let namespace = self.identifier()?.text;
         self.expect(":")?;
@@ -96,6 +97,7 @@ impl Parser {
             declarations.push(self.declaration(&package)?);
         }
         Ok(Schema {
+            span,
             format: "framework-schema-local-v0.1".into(),
             package,
             declarations,
@@ -130,7 +132,7 @@ impl Parser {
         };
         if self.eat("implements") {
             loop {
-                declaration.implements.push(self.identifier()?.text);
+                declaration.implements.push(self.declaration_path()?);
                 if !self.eat(",") {
                     break;
                 }
@@ -165,12 +167,7 @@ impl Parser {
     }
 
     fn uses(&mut self) -> Result<Vec<Use>, Diagnostic> {
-        let interface = self.identifier()?;
-        if self.is(":") || self.is("/") {
-            return Err(
-                self.error("cross-package imports require the package-linking compiler slice")
-            );
-        }
+        let interface = self.declaration_path()?;
         self.expect(".")?;
         self.expect("{")?;
         let mut uses = Vec::new();
@@ -186,7 +183,7 @@ impl Parser {
             };
             uses.push(Use {
                 alias,
-                interface: interface.text.clone(),
+                interface: interface.clone(),
                 name: name.text,
                 span: name.span,
             });
@@ -349,7 +346,7 @@ impl Parser {
             }
             "behaviour-ref" | "service-ref" => {
                 self.expect("<")?;
-                let target = self.identifier()?.text;
+                let target = self.declaration_path()?;
                 self.expect(">")?;
                 if name.text == "behaviour-ref" {
                     ValueType::BehaviourRef(target)
@@ -361,5 +358,54 @@ impl Parser {
             | "f64" | "char" | "string" | "entity-ref" | "blob" => ValueType::Primitive(name.text),
             _ => ValueType::Named(name.text),
         })
+    }
+
+    // WIT-shaped external path: namespace:package/declaration@exact-version.
+    // Store it using the same nominal identity layout as local declarations.
+    fn declaration_path(&mut self) -> Result<String, Diagnostic> {
+        let first = self.identifier()?.text;
+        if !self.eat(":") {
+            return Ok(first);
+        }
+        let package = self.identifier()?.text;
+        self.expect("/")?;
+        let declaration = self.identifier()?.text;
+        self.expect("@")?;
+        let start = self.current().span;
+        // A SemVer core has three dot-separated numeric tokens. Consume exactly
+        // these, then optional prerelease/build identifiers; the next `.{` starts
+        // a use list rather than belonging to the version.
+        let mut version = String::new();
+        for part in 0..3 {
+            if part > 0 {
+                self.expect(".")?;
+                version.push('.');
+            }
+            let token = self.take();
+            if token.text.is_empty() {
+                return Err(Diagnostic::new(start, "expected exact dependency version"));
+            }
+            version.push_str(&token.text);
+        }
+        // The patch token may include a `-prerelease` suffix because hyphens are
+        // identifier characters. Further prerelease/build segments follow dots.
+        while self.is("+")
+            || (self.is(".")
+                && self
+                    .tokens
+                    .get(self.index + 1)
+                    .is_some_and(|t| t.text != "{"))
+        {
+            version.push_str(&self.take().text);
+            let token = self.take();
+            if token.text.is_empty() {
+                return Err(Diagnostic::new(start, "expected exact dependency version"));
+            }
+            version.push_str(&token.text);
+        }
+        semver::Version::parse(&version).map_err(|error| {
+            Diagnostic::new(start, format!("invalid exact dependency version: {error}"))
+        })?;
+        Ok(format!("{first}:{package}@{version}/{declaration}"))
     }
 }

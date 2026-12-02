@@ -1,7 +1,8 @@
 # Local package compiler reference
 
-This describes the compiler currently implemented under
-[issue 1](https://github.com/ardo314/framework/issues/1). These provisional rules
+This describes the compiler implemented under
+[issue 1](https://github.com/ardo314/framework/issues/1), extended by
+[package linking](schema-packages.md) under issue 2. These provisional rules
 do not freeze the unresolved language or schema-identity design in the handoff.
 
 ## Source structure
@@ -101,9 +102,10 @@ Type syntax nesting is bounded at 64 to reject adversarial recursive input safel
 Alias and inheritance graph traversal is iterative, so long dependency chains do not
 consume the native call stack.
 
-## Next compiler slices
+## Linked packages and next compiler slice
 
-[Issue 2](https://github.com/ardo314/framework/issues/2) covers multi-package imports,
-dependency resolution, canonical IR and fingerprints.
+The `link` command and `compile_packages` library API resolve explicitly supplied
+exact-version external imports, implemented interfaces and callable reference targets.
+The [package reference](schema-packages.md) defines canonical bytes and fingerprints.
 [Issue 3](https://github.com/ardo314/framework/issues/3) covers Rust generation.
 This compiler does not yet load artifacts for runtime installation or generate SDKs.

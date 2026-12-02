@@ -9,25 +9,30 @@ state. See [AGENTS.md](AGENTS.md) before resuming development.
 
 ## Schema compiler
 
-The first implemented slice is a local-package extended-IDL compiler. It parses and
-validates the [sensor example](examples/schemas/sensors.framework) and emits resolved
-reflection metadata. Rust 1.85 or newer is required.
+The compiler parses and validates extended IDL, links explicitly supplied versioned
+packages, and emits reflection metadata or canonical package artifacts with
+dependency-aware SHA-256 fingerprints. Rust 1.85 or newer is required.
 
 ```sh
 cargo run -p framework-schema -- check examples/schemas/sensors.framework
 cargo run -p framework-schema -- compile examples/schemas/sensors.framework
 cargo run -p framework-schema -- compile examples/schemas/sensors.framework --output schema.json
+cargo run -p framework-schema -- link conformance/schemas/linked/types.framework conformance/schemas/linked/api.framework conformance/schemas/linked/device.framework --output bundle.json
 ```
 
-`check` succeeds silently. `compile` emits JSON to stdout or the selected file.
+`check` succeeds silently. `compile` emits local reflection JSON. `link` resolves all
+supplied packages and emits their canonical schemas and fingerprints in a bundle.
+Output goes to stdout or the selected file.
 Failures return a nonzero exit code and `path:line:column: reason` on stderr.
 Invalid schemas are rejected before an existing output file is changed.
 
-This source language is provisional Framework IDL, not standard WIT. The JSON
-artifact identifies itself as `framework-schema-local-v0.1`; it is not the final
-installable artifact, canonical IR, wire encoding or dependency fingerprint format.
-The exact implemented syntax and validation rules are documented in
-[the compiler reference](docs/schema-compiler.md).
+This source language is provisional Framework IDL, not standard WIT. The existing
+`framework-schema-local-v0.1` reflection output remains separate from the new
+`framework-schema-ir-v0.1` canonical representation and
+`framework-schema-bundle-v0.1` linked output. These versioned implementation formats
+do not establish automatic compatibility, migrations or wire encoding.
+See [the compiler reference](docs/schema-compiler.md) and
+[package linking and fingerprints](docs/schema-packages.md) for implemented rules.
 
 ## Development
 
@@ -39,5 +44,6 @@ cargo test --workspace
 
 The tests cover the handoff example, type resolution, inheritance diamonds and
 collisions, persistent-state restrictions, malformed and truncated inputs, ordering,
-deep-input bounds and the CLI. No runtime or SDK is included in this compiler slice;
+deep-input bounds, package conflicts/cycles, exact version resolution, transitive
+fingerprints, pinned golden vectors and the CLI. No runtime or SDK is included;
 their implementation is tracked in the milestone issues.

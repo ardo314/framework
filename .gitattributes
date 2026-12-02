@@ -5,4 +5,6 @@
 *.lock text eol=lf
 *.yml text eol=lf
 *.framework text eol=lf
+*.json text eol=lf
+*.sha256 text eol=lf
 docs/ARCHITECTURE text eol=lf

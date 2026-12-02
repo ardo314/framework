@@ -5,6 +5,8 @@ use serde::Serialize;
 /// Source position, excluded from portable reflection output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Span {
+    /// Index of the source within a multi-source compilation, zero for `compile`.
+    pub source: usize,
     /// UTF-8 byte offset.
     pub offset: usize,
     /// One-based line number.
@@ -35,6 +37,9 @@ impl Diagnostic {
 /// Versioned local-package reflection artifact.
 #[derive(Debug, Clone, Serialize)]
 pub struct Schema {
+    /// Original package-header position, excluded from portable artifacts.
+    #[serde(skip)]
+    pub span: Span,
     /// Identifies this provisional artifact layout, not the application version.
     pub format: String,
     /// Exact nominal package identity, such as `robotics:sensors@1.0.0`.
@@ -81,12 +86,12 @@ pub enum DeclarationKind {
     Relationship,
 }
 
-/// An imported named value type from another interface in this package.
+/// An imported named value type from a local or exact-version external interface.
 #[derive(Debug, Clone, Serialize)]
 pub struct Use {
     /// Destination local name.
     pub alias: String,
-    /// Source local interface name.
+    /// Local interface name or exact nominal external interface ID.
     pub interface: String,
     /// Source member name.
     pub name: String,

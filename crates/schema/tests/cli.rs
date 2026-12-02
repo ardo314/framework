@@ -82,6 +82,10 @@ fn cli_rejects_bad_arguments_missing_files_and_source_overwrite() {
         vec!["check", "missing.framework"],
         vec!["compile", "missing.framework", "--output"],
         vec!["check", "file", "--output", "other"],
+        vec!["link"],
+        vec!["link", "--output", "file"],
+        vec!["link", "missing.framework", "--output"],
+        vec!["link", "missing.framework", "--unknown"],
     ] {
         assert!(!command().args(args).output().unwrap().status.success());
     }
@@ -99,4 +103,88 @@ fn cli_rejects_bad_arguments_missing_files_and_source_overwrite() {
         .unwrap();
     assert!(!result.status.success());
     assert_eq!(fs::read_to_string(input).unwrap(), source);
+}
+
+#[test]
+fn cli_links_sources_in_any_order_to_stdout_or_file() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/schemas/linked");
+    let inputs = [
+        root.join("device.framework"),
+        root.join("types.framework"),
+        root.join("api.framework"),
+    ];
+    let result = command().arg("link").args(&inputs).output().unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let bundle: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert_eq!(bundle["format"], "framework-schema-bundle-v0.1");
+    assert_eq!(bundle["packages"].as_array().unwrap().len(), 3);
+    let temp = TempDirectory::new();
+    let output = temp.0.join("bundle.json");
+    let written = command()
+        .arg("link")
+        .args(inputs.iter().rev())
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(written.status.success());
+    assert!(written.stdout.is_empty());
+    assert_eq!(fs::read(output).unwrap(), result.stdout);
+}
+
+#[test]
+fn linking_errors_keep_output_intact_and_cannot_overwrite_any_input() {
+    let temp = TempDirectory::new();
+    let base = temp.0.join("types.framework");
+    let consumer = temp.0.join("api.framework");
+    let output = temp.0.join("bundle.json");
+    fs::write(
+        &base,
+        "package demo:types@1.0.0; interface values { type reading = u32; }",
+    )
+    .unwrap();
+    fs::write(
+        &consumer,
+        "package demo:api@1.0.0; interface api { use demo:types/values@2.0.0.{reading}; }",
+    )
+    .unwrap();
+    fs::write(&output, "preserve existing artifact").unwrap();
+    let failed = command()
+        .arg("link")
+        .arg(&base)
+        .arg(&consumer)
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    let error = String::from_utf8(failed.stderr).unwrap();
+    assert!(error.contains("api.framework:1:"));
+    assert!(error.contains("missing exact dependency"));
+    assert_eq!(
+        fs::read_to_string(&output).unwrap(),
+        "preserve existing artifact"
+    );
+    fs::write(
+        &consumer,
+        "package demo:api@1.0.0; interface api { use demo:types/values@1.0.0.{reading}; }",
+    )
+    .unwrap();
+    for path in [&base, &consumer] {
+        let original = fs::read(path).unwrap();
+        let result = command()
+            .arg("link")
+            .arg(&base)
+            .arg(&consumer)
+            .arg("--output")
+            .arg(path)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
 }

@@ -1,0 +1,9 @@
+package demo:device@1.0.0;
+
+behaviour simulated-sensor implements demo:api/sensor@1.0.0;
+service local-storage implements demo:api/storage@1.0.0;
+
+component wiring {
+    sensor: behaviour-ref<demo:api/sensor@1.0.0>,
+    storage: service-ref<demo:api/storage@1.0.0>,
+}
