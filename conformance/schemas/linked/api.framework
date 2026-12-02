@@ -1,0 +1,11 @@
+package demo:api@1.0.0;
+
+interface sensor {
+    use demo:types/values@1.0.0.{reading};
+    read: func() -> reading;
+}
+
+interface storage {
+    use demo:types/values@1.0.0.{reading};
+    store: func(value: reading);
+}

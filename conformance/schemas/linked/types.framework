@@ -1,0 +1,5 @@
+package demo:types@1.0.0;
+
+interface values {
+    record reading { value: u32, }
+}

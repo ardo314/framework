@@ -1,13 +1,19 @@
 //! Parser and semantic validation for Framework's provisional extended IDL.
 //!
-//! This is a local-package compiler slice, not standard WIT or a finalized wire
-//! format. External package linking and fingerprints are separate backlog items.
+//! This is an extended-IDL compiler, not standard WIT or a finalized wire format.
+//! Local reflection and linked canonical artifacts have separate versioned formats.
 
+mod artifact;
 mod lexer;
+mod linker;
 mod model;
 mod parser;
 mod validate;
 
+pub use artifact::{
+    CanonicalDeclaration, CanonicalSchema, CompiledPackage, CompiledPackages, PackageDependency,
+};
+pub use linker::{PackageError, SchemaSource, compile_packages};
 pub use model::*;
 
 /// A schema that passed parsing, name resolution and semantic validation.

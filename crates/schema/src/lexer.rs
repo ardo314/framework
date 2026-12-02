@@ -7,9 +7,14 @@ pub(crate) struct Token {
 }
 
 pub(crate) fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
+    lex_source(source, 0)
+}
+
+pub(crate) fn lex_source(source: &str, source_id: usize) -> Result<Vec<Token>, Diagnostic> {
     let mut cursor = Cursor {
         source,
         span: Span {
+            source: source_id,
             offset: 0,
             line: 1,
             column: 1,

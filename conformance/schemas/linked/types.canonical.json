@@ -1,0 +1,1 @@
+{"declarations":[{"id":"demo:types@1.0.0/values","implements":[],"kind":"interface","members":[{"fields":[{"name":"value","value":{"kind":"primitive","value":"u32"}}],"kind":"record","name":"reading"}],"name":"values"}],"dependencies":[],"format":"framework-schema-ir-v0.1","package":"demo:types@1.0.0"}
