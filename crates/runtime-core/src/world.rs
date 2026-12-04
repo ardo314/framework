@@ -1,7 +1,10 @@
 mod executables;
+mod relationships;
 
 use executables::Executables;
 pub use executables::InstanceStatus;
+pub use relationships::Relationship;
+use relationships::Relationships;
 
 use crate::{
     BehaviourRef, BlobRef, ComponentType, EntityHandle, EntityId, Error, ServiceRef, Value,
@@ -99,6 +102,7 @@ impl WorldStore {
                 schemas: Registry::default(),
                 entities: BTreeMap::new(),
                 executables: Executables::default(),
+                relationships: Relationships::default(),
             },
         );
         self.last_world = local;
@@ -133,6 +137,7 @@ pub struct World {
     schemas: Registry,
     entities: BTreeMap<EntityId, BTreeMap<Arc<str>, Value>>,
     executables: Executables,
+    relationships: Relationships,
 }
 
 impl World {
@@ -203,6 +208,30 @@ impl World {
         let entity = EntityHandle { world: self.id, id };
         self.entity_values(entity)?;
         Ok(entity)
+    }
+    /// Resolves a world-bound entity address without interpreting its component data.
+    ///
+    /// # Errors
+    /// Rejects foreign addresses and entities that no longer exist.
+    pub fn resolve_entity(&self, address: EntityHandle) -> Result<EntityHandle, Error> {
+        self.entity_values(address)?;
+        Ok(address)
+    }
+
+    /// Deletes an entity, its components/attachments and all incident relationships.
+    /// References stored on other entities remain unchanged and resolve as missing.
+    /// All preconditions are checked before any mutation.
+    ///
+    /// # Errors
+    /// Rejects foreign/missing entities and attached concrete types with live
+    /// implementation registrations, leaving all state and relationships intact.
+    pub fn delete_entity(&mut self, entity: EntityHandle) -> Result<(), Error> {
+        self.entity_values(entity)?;
+        self.executables.check_entity_removal(entity.id)?;
+        self.executables.remove_entity(entity.id);
+        self.relationships.remove_entity(entity.id);
+        self.entities.remove(&entity.id);
+        Ok(())
     }
     /// Borrows one current component value; absence is distinct from invalid handles.
     ///

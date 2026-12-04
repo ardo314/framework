@@ -15,7 +15,7 @@ mod world;
 pub use error::{Error, ValueError, ValueErrorKind};
 pub use identity::{
     BehaviourRef, BlobRef, ComponentType, EntityHandle, EntityId, ExecutableType,
-    ExecutionConnection, ServiceRef, SystemRef, WorldId,
+    ExecutionConnection, RelationshipType, ServiceRef, SystemRef, WorldId,
 };
 pub use value::Value;
-pub use world::{InstanceStatus, World, WorldLimits, WorldStore};
+pub use world::{InstanceStatus, Relationship, World, WorldLimits, WorldStore};

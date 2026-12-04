@@ -2,7 +2,8 @@
 
 `framework-runtime-core` implements isolated in-memory worlds, identity-only entities,
 per-world schema installation, validated whole-component replacement, persistent
-executable declarations and transient registration availability. It is an
+executable declarations, typed relationships, reference resolution and transient
+registration availability. It is an
 internal runtime engine; the standalone server, network SDK and persistence are
 separate milestone issues.
 
@@ -44,7 +45,10 @@ Store identities also remain distinct when stores are constructed concurrently.
 and reference constructors reject handles belonging to another world, even when both
 worlds have installed identical schemas. `world.entity(local_id)` explicitly resolves
 a local identity in the requested world. IDs expose no wire or persistence format;
-portable world identity, restoration and attachment generations remain unresolved.
+portable world identity and restoration remain future work. Behaviour/service
+addresses deliberately identify their concrete type and containing entity/world
+without an attachment generation: removing and re-adding the same concrete
+declaration makes old references resolve again. Deleted entity IDs are never reused.
 
 Each new entity has no implicit name, transform, tags or other application data.
 Its component map enforces zero or one value per exact concrete component identity.
@@ -100,7 +104,8 @@ execution registration. Each entity has at most one attachment per exact concret
 type; repeated attachment returns the same address. `behaviours` lists attachments,
 and `behaviours_implementing` returns every attachment implementing an exact interface,
 including inherited contracts. Discovery does not select an implementation.
-Attachment removal and generation/rebinding rules remain issue #6 work. Here,
+`detach_behaviour(address)` removes an attachment after its concrete implementation
+has been unregistered. Here,
 "persistent" means world state independent of plugin lifetime; disk persistence is
 not yet implemented.
 
@@ -134,6 +139,15 @@ preserving entities, component values/references, attachments and singleton decl
 Reconnect creates a fresh owner; registering the same concrete type restores availability.
 Disconnected owners cannot register again, and a delayed repeated disconnect cannot
 revoke the replacement owner.
+
+`unregister_implementation(connection, type)` releases only that connection's
+registration while keeping the connection and declarations. An owner cannot remove
+another owner's registration. `remove_service` and `remove_system` remove the world
+singleton declaration; like behaviour detachment, removal fails with
+`DeclarationInUse` while an implementation of that concrete type is registered.
+No operation implicitly stops execution or rewrites stored references. Unregister
+the implementation (or disconnect its owner) first. Repeating a removal returns false
+when the declaration is already absent.
 
 ```rust
 use framework_runtime_core::{InstanceStatus, WorldStore};
@@ -183,11 +197,74 @@ requires its concrete service schema. These operations do not create an attachme
 singleton. Blob references bind uninterpreted backend keys to the world without
 creating content or choosing a blob storage/key format.
 
-This implementation validates address shape and nominal contracts independently of
-target instance existence or availability. It does not settle dangling-reference,
-deletion, rebinding or blob-lifetime rules. Resolution and lifecycle behavior remain
-in issues #6 and #17. Instance existence and registration availability can be inspected
-separately as described above; stored value validation still does not resolve targets.
+Value validation checks address shape, world locality and exact nominal contracts
+independently of target existence or availability. It permits dangling addresses and
+never selects another concrete implementation. References in nested lists/options,
+records and aliases follow the same rules.
+
+`resolve_entity` checks the entity's world and current existence. `resolve_behaviour`
+and `resolve_service` return the current registration owner of that exact concrete
+address, without invoking code. They distinguish `InstanceNotDeclared` from
+`ImplementationUnavailable`. A reference to a deleted entity reports `EntityNotFound`.
+These errors leave stored values unchanged. Reattaching/re-declaring the same concrete
+type restores the target of an old address; registering execution makes it available.
+Another concrete type, package version or newly allocated entity is a different target.
+Blob resolution/lifetime remains issue #17 work; invocation dispatch remains #12.
+
+## Relationships and entity deletion
+
+`relationship_type` resolves an installed relationship schema into a world-bound
+handle. Relationships are directed and unique by `(source, exact type, target)`;
+`add_relationship` returns false for an existing tuple. They have no payload or
+separate edge identity. Multiple incoming/outgoing targets, cycles and self-edges
+are allowed. Applications enforce hierarchy/cardinality rules and keep additional
+data in components. Endpoints must exist in the same world as the type handle.
+
+`relationships` lists the world's edges. `relationship_targets` and
+`relationship_sources` read one hop for an exact type, using indices in both directions.
+`remove_relationship` removes only the named tuple and returns false if absent;
+it leaves entities, their data and other edges intact. Traversal/query composition
+and bounded recursive reads remain issue #7 work.
+
+`delete_entity` removes its components, behaviour attachments and all relationships
+to/from it, including self-edges. If any attached concrete behaviour still has a
+registered implementation, deletion fails with `DeclarationInUse` before changing
+any data or either relationship index. Missing/foreign handles likewise fail before
+mutation. Deletion is one synchronous operation under an exclusive world borrow;
+it is not a general transaction or durability guarantee.
+
+Other entities and references stored in their components remain unchanged. Such
+references report a missing target on resolution, and can still be inspected or
+stored as data. Deletion does not cascade through ordinary reference fields or
+relationship targets. A newly created entity receives a fresh ID. World-local IDs
+and exact type identities permit explicit reconstruction in another world, but an
+old world's handles cannot be reused there. Export/clone/remapping APIs remain #19.
+
+```rust
+use framework_runtime_core::{Error, WorldStore};
+use framework_schema::{SchemaSource, compile_packages};
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let schemas = compile_packages(&[SchemaSource {
+    name: "graph.framework",
+    text: "package demo:graph@1.0.0; relationship part-of;",
+}])?;
+let mut store = WorldStore::new()?;
+let world_id = store.create_world()?;
+let world = store.world_mut(world_id)?;
+world.install_packages(&schemas)?;
+let wheel = world.create_entity()?;
+let car = world.create_entity()?;
+let part_of = world.relationship_type("demo:graph@1.0.0/part-of")?;
+assert!(world.add_relationship(wheel, &part_of, car)?);
+assert!(!world.add_relationship(wheel, &part_of, car)?);
+assert_eq!(world.relationship_targets(wheel, &part_of)?.collect::<Vec<_>>(), [car]);
+world.delete_entity(car)?;
+assert_eq!(world.relationship_targets(wheel, &part_of)?.count(), 0);
+assert!(matches!(world.resolve_entity(car), Err(Error::EntityNotFound { .. })));
+# Ok(())
+# }
+```
 
 ## Mutation and resource boundaries
 
@@ -198,7 +275,7 @@ component leaves its entity and other data intact.
 
 The API is synchronous and uses exclusive Rust borrows for mutations. It makes no
 network acknowledgement, crash durability, general transaction, reactive revision
-or distributed concurrency guarantee. Entity/world deletion is outside this slice.
+or distributed concurrency guarantee. World deletion is outside this slice.
 
 Value validation uses an iterative work stack and one cursor per sequence rather
 than enqueueing a path for every list element. `WorldLimits::max_value_depth` is a

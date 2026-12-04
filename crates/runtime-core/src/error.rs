@@ -31,9 +31,18 @@ pub enum Error {
     /// A concrete type already has a live registration; scaling is deferred.
     #[error("implementation already registered for `{0}`")]
     ImplementationAlreadyRegistered(String),
-    /// A service or system must be declared explicitly before registration.
+    /// A declaration cannot be removed while its concrete type has an implementation.
+    #[error("declaration `{0}` is referenced by a live implementation")]
+    DeclarationInUse(String),
+    /// A connection cannot unregister another connection's implementation.
+    #[error("implementation for `{type_id}` belongs to another connection")]
+    ImplementationNotOwned { type_id: String },
+    /// A concrete executable address has no persistent instance in this world.
     #[error("executable instance not declared: `{0}`")]
     InstanceNotDeclared(String),
+    /// The addressed instance exists, but no implementation is registered for it.
+    #[error("implementation unavailable for `{0}`")]
+    ImplementationUnavailable(String),
     /// An installed declaration is of the wrong world-model kind.
     #[error("wrong schema kind for `{type_id}`: expected {expected:?}, found {actual:?}")]
     WrongTypeKind {

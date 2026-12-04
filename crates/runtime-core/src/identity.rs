@@ -61,6 +61,24 @@ impl ComponentType {
     }
 }
 
+/// A validated, world-bound relationship type from an installed schema.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelationshipType {
+    pub(crate) world: WorldId,
+    pub(crate) id: Arc<str>,
+}
+
+impl RelationshipType {
+    /// Returns the world in which the type was resolved.
+    pub fn world(&self) -> WorldId {
+        self.world
+    }
+    /// Returns the exact nominal relationship type ID, including package version.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+}
+
 /// A particular concrete behaviour address, independent of attachment/availability.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BehaviourRef {
