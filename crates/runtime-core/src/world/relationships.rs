@@ -34,6 +34,21 @@ pub(super) struct Relationships {
 }
 
 impl Relationships {
+    pub(super) fn neighbours(
+        &self,
+        entity: EntityId,
+        relationship: Arc<str>,
+        incoming: bool,
+    ) -> impl Iterator<Item = EntityId> + '_ {
+        let index = if incoming {
+            &self.incoming
+        } else {
+            &self.outgoing
+        };
+        let start = (entity, relationship.clone(), EntityId(0));
+        let end = (entity, relationship, EntityId(u64::MAX));
+        index.range(start..=end).map(|(_, _, id)| *id)
+    }
     pub(super) fn remove_entity(&mut self, entity: EntityId) {
         self.outgoing
             .retain(|(source, _, target)| *source != entity && *target != entity);
@@ -135,16 +150,10 @@ impl World {
     ) -> Result<impl Iterator<Item = EntityHandle> + '_, Error> {
         self.entity_values(source)?;
         self.check_relationship_type(relationship)?;
-        let start = (source.id, relationship.id.clone(), EntityId(0));
-        let end = (source.id, relationship.id.clone(), EntityId(u64::MAX));
         Ok(self
             .relationships
-            .outgoing
-            .range(start..=end)
-            .map(|(_, _, id)| EntityHandle {
-                world: self.id,
-                id: *id,
-            }))
+            .neighbours(source.id, relationship.id.clone(), false)
+            .map(|id| EntityHandle { world: self.id, id }))
     }
 
     /// Lists one-hop sources of the exact relationship type, once per source.
@@ -158,16 +167,10 @@ impl World {
     ) -> Result<impl Iterator<Item = EntityHandle> + '_, Error> {
         self.entity_values(target)?;
         self.check_relationship_type(relationship)?;
-        let start = (target.id, relationship.id.clone(), EntityId(0));
-        let end = (target.id, relationship.id.clone(), EntityId(u64::MAX));
         Ok(self
             .relationships
-            .incoming
-            .range(start..=end)
-            .map(|(_, _, id)| EntityHandle {
-                world: self.id,
-                id: *id,
-            }))
+            .neighbours(target.id, relationship.id.clone(), true)
+            .map(|id| EntityHandle { world: self.id, id }))
     }
 
     fn check_edge(

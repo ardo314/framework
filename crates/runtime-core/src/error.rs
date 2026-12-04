@@ -43,6 +43,18 @@ pub enum Error {
     /// The addressed instance exists, but no implementation is registered for it.
     #[error("implementation unavailable for `{0}`")]
     ImplementationUnavailable(String),
+    /// A local query exceeded a configurable resource guard.
+    #[error("query {resource} exceeds configured limit {limit}")]
+    QueryLimitExceeded {
+        resource: &'static str,
+        limit: usize,
+    },
+    /// Relationship queries require at least one explicitly directed step.
+    #[error("relationship query path must contain at least one step")]
+    EmptyQueryPath,
+    /// Pagination must make progress rather than return endless empty pages.
+    #[error("query page size must be greater than zero")]
+    InvalidQueryPageSize,
     /// An installed declaration is of the wrong world-model kind.
     #[error("wrong schema kind for `{type_id}`: expected {expected:?}, found {actual:?}")]
     WrongTypeKind {

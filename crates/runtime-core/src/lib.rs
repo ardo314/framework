@@ -18,4 +18,8 @@ pub use identity::{
     ExecutionConnection, RelationshipType, ServiceRef, SystemRef, WorldId,
 };
 pub use value::Value;
-pub use world::{InstanceStatus, Relationship, World, WorldLimits, WorldStore};
+pub use world::{
+    EntityFilter, InstanceStatus, Presence, Query, QueryDirection, QueryLimits, QueryPage,
+    QueryResult, QueryRow, Relationship, RelationshipMatch, RelationshipStep, World, WorldLimits,
+    WorldStore,
+};

@@ -1,8 +1,13 @@
 mod executables;
+mod query;
 mod relationships;
 
 use executables::Executables;
 pub use executables::InstanceStatus;
+pub use query::{
+    EntityFilter, Presence, Query, QueryDirection, QueryLimits, QueryPage, QueryResult, QueryRow,
+    RelationshipMatch, RelationshipStep,
+};
 pub use relationships::Relationship;
 use relationships::Relationships;
 

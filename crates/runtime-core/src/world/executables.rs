@@ -47,6 +47,11 @@ impl ExecutionRegistry {
 }
 
 impl Executables {
+    pub(super) fn has_any_behaviour(&self, entity: EntityId, types: &BTreeSet<Arc<str>>) -> bool {
+        self.behaviours
+            .get(&entity)
+            .is_some_and(|attached| attached.iter().any(|id| types.contains(id)))
+    }
     pub(super) fn check_entity_removal(&self, entity: EntityId) -> Result<(), Error> {
         for concrete in self.behaviours.get(&entity).into_iter().flatten() {
             self.execution.require_unregistered(concrete)?;

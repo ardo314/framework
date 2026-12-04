@@ -49,6 +49,8 @@ typed relationships and explicit reference/deletion rules.
 It uses dynamic values rather than requiring generated Rust application types.
 See [the world-store reference](docs/world-store.md) for a runnable example and the
 explicit v0.1 identifier, value and reference rules.
+The [local query reference](docs/queries.md) describes structural filters, bounded
+relationship paths, borrowed component projections and local result pagination.
 
 ```sh
 cargo test -p framework-runtime-core

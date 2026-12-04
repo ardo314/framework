@@ -223,8 +223,9 @@ data in components. Endpoints must exist in the same world as the type handle.
 `relationships` lists the world's edges. `relationship_targets` and
 `relationship_sources` read one hop for an exact type, using indices in both directions.
 `remove_relationship` removes only the named tuple and returns false if absent;
-it leaves entities, their data and other edges intact. Traversal/query composition
-and bounded recursive reads remain issue #7 work.
+it leaves entities, their data and other edges intact. Structural queries can follow
+explicit bounded paths and project component tuples; see [queries.md](queries.md).
+Unlimited recursive traversal is not implemented.
 
 `delete_entity` removes its components, behaviour attachments and all relationships
 to/from it, including self-edges. If any attached concrete behaviour still has a
