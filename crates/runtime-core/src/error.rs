@@ -1,4 +1,4 @@
-use crate::{EntityId, WorldId};
+use crate::{EntityId, ExecutionConnection, WorldId};
 use framework_schema::DeclarationKind;
 
 /// Framework failures from local world operations, not application domain results.
@@ -19,6 +19,21 @@ pub enum Error {
     /// No declaration with this exact identity is installed in this world.
     #[error("schema type not installed: {0}")]
     TypeNotFound(String),
+    /// Only concrete behaviour, service and system schemas may register execution.
+    #[error("schema `{type_id}` is not executable: {actual:?}")]
+    NotExecutable {
+        type_id: String,
+        actual: DeclarationKind,
+    },
+    /// This registration owner has disconnected or never existed in this world.
+    #[error("execution connection not found: {0:?}")]
+    ExecutionConnectionNotFound(ExecutionConnection),
+    /// A concrete type already has a live registration; scaling is deferred.
+    #[error("implementation already registered for `{0}`")]
+    ImplementationAlreadyRegistered(String),
+    /// A service or system must be declared explicitly before registration.
+    #[error("executable instance not declared: `{0}`")]
+    InstanceNotDeclared(String),
     /// An installed declaration is of the wrong world-model kind.
     #[error("wrong schema kind for `{type_id}`: expected {expected:?}, found {actual:?}")]
     WrongTypeKind {
