@@ -1,3 +1,4 @@
+use framework_schema::DeclarationKind;
 use std::{fmt, sync::Arc};
 
 /// Opaque execution-local world identity, scoped to a particular store instance.
@@ -93,6 +94,62 @@ impl ServiceRef {
     /// Returns the exact concrete service type.
     pub fn concrete_type(&self) -> &str {
         &self.concrete
+    }
+}
+
+/// A concrete world-singleton system address, independent of declaration/availability.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SystemRef {
+    pub(crate) world: WorldId,
+    pub(crate) concrete: Arc<str>,
+}
+
+impl SystemRef {
+    /// Returns the containing world.
+    pub fn world(&self) -> WorldId {
+        self.world
+    }
+    /// Returns the exact concrete system type.
+    pub fn concrete_type(&self) -> &str {
+        &self.concrete
+    }
+}
+
+/// An installed concrete behaviour, service or system type in one world.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutableType {
+    pub(crate) world: WorldId,
+    pub(crate) id: Arc<str>,
+    pub(crate) kind: DeclarationKind,
+}
+
+impl ExecutableType {
+    /// Returns the world in which the type was resolved.
+    pub fn world(&self) -> WorldId {
+        self.world
+    }
+    /// Returns the exact nominal type identity, including package version.
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+    /// Returns Behaviour, Service or System; interfaces cannot register execution.
+    pub fn kind(&self) -> DeclarationKind {
+        self.kind
+    }
+}
+
+/// An execution-local registration owner bound to one world connection.
+/// Reconnection allocates a fresh identity; this is not a network session or credential.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ExecutionConnection {
+    pub(crate) world: WorldId,
+    pub(crate) local: u64,
+}
+
+impl ExecutionConnection {
+    /// Returns the world in which this connection can register implementations.
+    pub fn world(&self) -> WorldId {
+        self.world
     }
 }
 

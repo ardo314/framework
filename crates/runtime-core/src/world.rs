@@ -1,3 +1,8 @@
+mod executables;
+
+use executables::Executables;
+pub use executables::InstanceStatus;
+
 use crate::{
     BehaviourRef, BlobRef, ComponentType, EntityHandle, EntityId, Error, ServiceRef, Value,
     WorldId, registry::Registry, validate,
@@ -93,6 +98,7 @@ impl WorldStore {
                 limits: self.limits,
                 schemas: Registry::default(),
                 entities: BTreeMap::new(),
+                executables: Executables::default(),
             },
         );
         self.last_world = local;
@@ -126,6 +132,7 @@ pub struct World {
     limits: WorldLimits,
     schemas: Registry,
     entities: BTreeMap<EntityId, BTreeMap<Arc<str>, Value>>,
+    executables: Executables,
 }
 
 impl World {

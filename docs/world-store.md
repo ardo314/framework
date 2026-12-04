@@ -1,7 +1,8 @@
 # Local world store
 
 `framework-runtime-core` implements isolated in-memory worlds, identity-only entities,
-per-world schema installation and validated whole-component replacement. It is an
+per-world schema installation, validated whole-component replacement, persistent
+executable declarations and transient registration availability. It is an
 internal runtime engine; the standalone server, network SDK and persistence are
 separate milestone issues.
 
@@ -91,6 +92,84 @@ representations of the same schema type; representation equality does not normal
 them. Packed bytes remain distinct from `Value::Blob`, which holds a content reference.
 Writes move values into state; reads borrow immutable values without cloning payloads.
 
+## Executable declarations and registrations
+
+`attach_behaviour(entity, concrete_type)` explicitly creates a persistent concrete
+attachment from an installed behaviour schema, without requiring any components or
+execution registration. Each entity has at most one attachment per exact concrete
+type; repeated attachment returns the same address. `behaviours` lists attachments,
+and `behaviours_implementing` returns every attachment implementing an exact interface,
+including inherited contracts. Discovery does not select an implementation.
+Attachment removal and generation/rebinding rules remain issue #6 work. Here,
+"persistent" means world state independent of plugin lifetime; disk persistence is
+not yet implemented.
+
+`declare_service(concrete_type)` and `declare_system(concrete_type)` explicitly add
+world singletons with the same idempotent semantics. `services` and `systems` list
+them independently of running implementations. `services_implementing` discovers
+all declared services implementing an exact interface, including inherited contracts.
+Installing schemas or constructing addresses does not create these declarations.
+
+`executable_type` resolves an installed behaviour, service or system into a world-bound
+handle. Interfaces are abstract contracts and cannot register implementations.
+`connect_execution` creates a transient world-local registration owner.
+`register_implementation(connection, type)` registers one concrete type for that world.
+A behaviour registration applies to all current and future attachments of that exact
+type and can precede attachment. A service or system must be declared before it can
+register execution. Registration never creates persistent declarations.
+
+There is currently at most one live registration per exact concrete type per world.
+Any second registration, even by the same connection, returns
+`ImplementationAlreadyRegistered` and preserves the current owner. Multiple
+registrations of the same type are reserved for future horizontal scaling; balancing,
+replicas and failover are deferred. Different concrete types implementing the same
+interface register independently. No provider is selected automatically.
+
+`behaviour_status`, `service_status` and `system_status` distinguish `Absent`,
+`Unavailable` and `Available`. Available means the declaration exists and its concrete
+type is registered; it does not promise health, lifecycle readiness or invocation
+success. `implementation_owner` inspects registration separately from instance existence.
+`disconnect_execution` invalidates that owner and removes only its registrations,
+preserving entities, component values/references, attachments and singleton declarations.
+Reconnect creates a fresh owner; registering the same concrete type restores availability.
+Disconnected owners cannot register again, and a delayed repeated disconnect cannot
+revoke the replacement owner.
+
+```rust
+use framework_runtime_core::{InstanceStatus, WorldStore};
+use framework_schema::{SchemaSource, compile_packages};
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let schemas = compile_packages(&[SchemaSource {
+    name: "sensor.framework",
+    text: "package demo:sensors@1.0.0; interface sensor; behaviour simulated implements sensor; service storage; system movement;",
+}])?;
+let mut store = WorldStore::new()?;
+let world_id = store.create_world()?;
+let world = store.world_mut(world_id)?;
+world.install_packages(&schemas)?;
+let entity = world.create_entity()?;
+let behaviour = world.attach_behaviour(entity, "demo:sensors@1.0.0/simulated")?;
+world.declare_service("demo:sensors@1.0.0/storage")?;
+world.declare_system("demo:sensors@1.0.0/movement")?;
+assert_eq!(world.behaviour_status(&behaviour)?, InstanceStatus::Unavailable);
+let concrete = world.executable_type(behaviour.concrete_type())?;
+let connection = world.connect_execution()?;
+world.register_implementation(connection, &concrete)?;
+assert_eq!(world.behaviour_status(&behaviour)?, InstanceStatus::Available);
+world.disconnect_execution(connection)?;
+assert_eq!(world.behaviours(entity)?.count(), 1);
+assert_eq!(world.behaviour_status(&behaviour)?, InstanceStatus::Unavailable);
+# Ok(())
+# }
+```
+
+These are local engine operations. A later transport/session adapter must invoke
+disconnect on connection loss; dropping a copied connection handle does not do so.
+There are no callbacks, network sessions, health probes or dispatch in this slice.
+Invocation routing is issue #12; lifecycle is #9. Systems are declared/registered but
+not scheduled by the runtime. These local method names remain provisional SDK APIs.
+
 ## References
 
 Entity, behaviour, service and blob values carry world context. Validation checks
@@ -107,7 +186,8 @@ creating content or choosing a blob storage/key format.
 This implementation validates address shape and nominal contracts independently of
 target instance existence or availability. It does not settle dangling-reference,
 deletion, rebinding or blob-lifetime rules. Resolution and lifecycle behavior remain
-in issues #5, #6 and #17. This keeps unavailable execution separate from stored state.
+in issues #6 and #17. Instance existence and registration availability can be inspected
+separately as described above; stored value validation still does not resolve targets.
 
 ## Mutation and resource boundaries
 
