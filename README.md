@@ -44,7 +44,8 @@ SDK integration contract. Generated code needs only the Rust standard library.
 
 `framework-runtime-core` provides independent in-memory worlds, per-world schema
 installation, identity-only entities, schema-validated component replacement,
-idempotent behaviour/service/system declarations and transient registration availability.
+idempotent behaviour/service/system declarations, transient registration availability,
+typed relationships and explicit reference/deletion rules.
 It uses dynamic values rather than requiring generated Rust application types.
 See [the world-store reference](docs/world-store.md) for a runnable example and the
 explicit v0.1 identifier, value and reference rules.

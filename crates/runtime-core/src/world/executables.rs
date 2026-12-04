@@ -37,6 +37,28 @@ struct ExecutionRegistry {
     implementations: BTreeMap<Arc<str>, ExecutionConnection>,
 }
 
+impl ExecutionRegistry {
+    fn require_unregistered(&self, concrete: &str) -> Result<(), Error> {
+        if self.implementations.contains_key(concrete) {
+            return Err(Error::DeclarationInUse(concrete.into()));
+        }
+        Ok(())
+    }
+}
+
+impl Executables {
+    pub(super) fn check_entity_removal(&self, entity: EntityId) -> Result<(), Error> {
+        for concrete in self.behaviours.get(&entity).into_iter().flatten() {
+            self.execution.require_unregistered(concrete)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn remove_entity(&mut self, entity: EntityId) {
+        self.behaviours.remove(&entity);
+    }
+}
+
 impl World {
     /// Resolves an installed concrete executable type without declaring an instance.
     ///
@@ -81,6 +103,23 @@ impl World {
             world: self.id,
             concrete: concrete.clone(),
         })
+    }
+
+    /// Removes a service singleton after its implementation has been unregistered.
+    /// Stored addresses remain intact and identify a later declaration of this type.
+    /// Returns whether a declaration was removed.
+    ///
+    /// # Errors
+    /// Rejects foreign addresses, absent/wrong-kind schema types and declarations
+    /// still referenced by a live implementation. Rejection leaves state unchanged.
+    pub fn remove_service(&mut self, address: &ServiceRef) -> Result<bool, Error> {
+        self.local(address.world)?;
+        self.schemas
+            .require_kind(address.concrete_type(), DeclarationKind::Service)?;
+        self.executables
+            .execution
+            .require_unregistered(address.concrete_type())?;
+        Ok(self.executables.services.remove(&address.concrete))
     }
 
     /// Discovers all declared services implementing an exact inherited interface.
@@ -132,6 +171,22 @@ impl World {
         })
     }
 
+    /// Removes a system singleton after its implementation has been unregistered.
+    /// Returns whether a declaration was removed; execution is not stopped implicitly.
+    ///
+    /// # Errors
+    /// Rejects foreign addresses, absent/wrong-kind schema types and declarations
+    /// still referenced by a live implementation. Rejection leaves state unchanged.
+    pub fn remove_system(&mut self, address: &SystemRef) -> Result<bool, Error> {
+        self.local(address.world)?;
+        self.schemas
+            .require_kind(address.concrete_type(), DeclarationKind::System)?;
+        self.executables
+            .execution
+            .require_unregistered(address.concrete_type())?;
+        Ok(self.executables.systems.remove(&address.concrete))
+    }
+
     /// Returns attachment existence separately from concrete-type availability.
     ///
     /// # Errors
@@ -174,6 +229,25 @@ impl World {
             self.executables.systems.contains(&address.concrete),
             address.concrete_type(),
         ))
+    }
+
+    /// Resolves an existing behaviour attachment to its current registration owner.
+    /// Reattaching the same concrete type makes an old address resolve again.
+    /// This performs no invocation and selects no alternative implementation.
+    ///
+    /// # Errors
+    /// Rejects invalid addresses, missing attachments and unavailable implementations.
+    pub fn resolve_behaviour(&self, address: &BehaviourRef) -> Result<ExecutionConnection, Error> {
+        self.resolve_registration(self.behaviour_status(address)?, address.concrete_type())
+    }
+
+    /// Resolves a declared service to its current registration owner.
+    /// Re-declaring the same concrete type makes an old address resolve again.
+    ///
+    /// # Errors
+    /// Rejects invalid addresses, missing declarations and unavailable implementations.
+    pub fn resolve_service(&self, address: &ServiceRef) -> Result<ExecutionConnection, Error> {
+        self.resolve_registration(self.service_status(address)?, address.concrete_type())
     }
 
     /// Opens a world-local ownership scope for transient registrations.
@@ -240,6 +314,41 @@ impl World {
         }
     }
 
+    /// Unregisters only this connection's implementation, preserving declarations.
+    /// Returns false if the type is already unregistered. The connection stays open.
+    ///
+    /// # Errors
+    /// Rejects foreign/stale connections or types and attempts to remove another
+    /// connection's implementation. Rejection leaves ownership and state unchanged.
+    pub fn unregister_implementation(
+        &mut self,
+        connection: ExecutionConnection,
+        executable: &ExecutableType,
+    ) -> Result<bool, Error> {
+        self.check_connection(connection)?;
+        self.local(executable.world)?;
+        self.schemas
+            .require_kind(executable.id(), executable.kind)?;
+        use std::collections::btree_map::Entry;
+        match self
+            .executables
+            .execution
+            .implementations
+            .entry(executable.id.clone())
+        {
+            Entry::Vacant(_) => Ok(false),
+            Entry::Occupied(entry) => {
+                if *entry.get() != connection {
+                    return Err(Error::ImplementationNotOwned {
+                        type_id: executable.id().into(),
+                    });
+                }
+                entry.remove();
+                Ok(true)
+            }
+        }
+    }
+
     /// Inspects the current concrete-type registration independently of instances.
     ///
     /// # Errors
@@ -282,6 +391,22 @@ impl World {
         Ok(())
     }
 
+    fn resolve_registration(
+        &self,
+        status: InstanceStatus,
+        concrete: &str,
+    ) -> Result<ExecutionConnection, Error> {
+        if status == InstanceStatus::Absent {
+            return Err(Error::InstanceNotDeclared(concrete.into()));
+        }
+        self.executables
+            .execution
+            .implementations
+            .get(concrete)
+            .copied()
+            .ok_or_else(|| Error::ImplementationUnavailable(concrete.into()))
+    }
+
     fn instance_status(&self, exists: bool, concrete: &str) -> InstanceStatus {
         if !exists {
             InstanceStatus::Absent
@@ -314,6 +439,27 @@ impl World {
             .or_default()
             .insert(address.concrete.clone());
         Ok(address)
+    }
+
+    /// Removes an attachment after its concrete implementation is unregistered.
+    /// Stored addresses remain intact and identify a later attachment of this type.
+    /// Returns whether an attachment was removed.
+    ///
+    /// # Errors
+    /// Rejects foreign/missing entities, absent/wrong-kind schema types and concrete
+    /// types with live registrations. Rejection leaves the attachment unchanged.
+    pub fn detach_behaviour(&mut self, address: &BehaviourRef) -> Result<bool, Error> {
+        self.entity_values(address.entity)?;
+        self.schemas
+            .require_kind(address.concrete_type(), DeclarationKind::Behaviour)?;
+        self.executables
+            .execution
+            .require_unregistered(address.concrete_type())?;
+        Ok(self
+            .executables
+            .behaviours
+            .get_mut(&address.entity.id)
+            .is_some_and(|types| types.remove(&address.concrete)))
     }
 
     /// Lists persistent concrete attachments, regardless of execution availability.
