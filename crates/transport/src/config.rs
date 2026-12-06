@@ -11,6 +11,8 @@ pub enum Capability {
     InstallSchema = 2,
     Execute = 3,
     Lifecycle = 4,
+    /// Call existing native implementations; this does not permit registration.
+    Invoke = 5,
 }
 impl Capability {
     pub(crate) fn from_wire(value: u8) -> Option<Self> {
@@ -20,6 +22,7 @@ impl Capability {
             2 => Some(Self::InstallSchema),
             3 => Some(Self::Execute),
             4 => Some(Self::Lifecycle),
+            5 => Some(Self::Invoke),
             _ => None,
         }
     }
@@ -57,7 +60,7 @@ impl CredentialGrant {
         worlds: impl IntoIterator<Item = WorldId>,
         capabilities: impl IntoIterator<Item = Capability>,
     ) -> Result<Self, ConfigError> {
-        if !(32..=512).contains(&token.len()) || !token.bytes().all(|b| b.is_ascii_graphic()) {
+        if !valid_token(token) {
             return Err(ConfigError::Invalid(
                 "credentials require 32..512 non-whitespace ASCII bytes",
             ));
@@ -76,6 +79,9 @@ impl CredentialGrant {
         })
     }
 }
+pub(crate) fn valid_token(token: &str) -> bool {
+    (32..=512).contains(&token.len()) && token.bytes().all(|b| b.is_ascii_graphic())
+}
 
 /// Local transport bounds. Application value limits remain separate.
 #[derive(Debug, Clone)]
@@ -90,6 +96,13 @@ pub struct ServerConfig {
     pub io_timeout: Duration,
     /// Ping interval; a matching Pong must arrive before the following interval.
     pub heartbeat_interval: Duration,
+    /// Includes cancelled work awaiting acknowledgement.
+    pub max_calls: usize,
+    pub calls_per_caller: usize,
+    pub calls_per_callee: usize,
+    pub max_call_duration: Duration,
+    pub cancellation_grace: Duration,
+    pub call_poll_interval: Duration,
     /// Exact permitted browser Origin strings. Empty rejects every supplied Origin.
     pub allowed_origins: Vec<String>,
 }
@@ -105,6 +118,12 @@ impl Default for ServerConfig {
             handshake_timeout: Duration::from_secs(5),
             io_timeout: Duration::from_secs(10),
             heartbeat_interval: Duration::from_secs(15),
+            max_calls: 256,
+            calls_per_caller: 32,
+            calls_per_callee: 64,
+            max_call_duration: Duration::from_secs(30),
+            cancellation_grace: Duration::from_secs(5),
+            call_poll_interval: Duration::from_millis(10),
             allowed_origins: Vec::new(),
         }
     }
@@ -125,13 +144,22 @@ impl ServerConfig {
             || self.handshake_timeout.is_zero()
             || self.io_timeout.is_zero()
             || self.heartbeat_interval.is_zero()
+            || self.max_calls == 0
+            || self.max_calls > 4096
+            || self.calls_per_caller == 0
+            || self.calls_per_caller > self.max_calls
+            || self.calls_per_callee == 0
+            || self.calls_per_callee > self.max_calls
             || [
                 self.handshake_timeout,
                 self.io_timeout,
                 self.heartbeat_interval,
+                self.max_call_duration,
+                self.cancellation_grace,
+                self.call_poll_interval,
             ]
             .iter()
-            .any(|d| *d > Duration::from_secs(3600))
+            .any(|d| d.is_zero() || *d > Duration::from_secs(3600))
         {
             return Err(ConfigError::Invalid("invalid transport resource limits"));
         }

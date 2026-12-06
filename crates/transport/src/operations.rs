@@ -13,7 +13,7 @@ use framework_runtime_core::{
 };
 use framework_schema::{SchemaSource, ValueType, compile_packages};
 
-fn core(error: Error) -> ProtocolError {
+pub(crate) fn core(error: Error) -> ProtocolError {
     let message = match &error {
         Error::EntityNotFound { entity, .. } => format!("entity {entity} not found"),
         Error::WorldMismatch { .. }
@@ -29,6 +29,9 @@ fn core(error: Error) -> ProtocolError {
         Error::InvalidValue { .. } => "invalid_value",
         Error::QueryLimitExceeded { .. } => "result_limit",
         Error::SchemaConflict { .. } => "schema_conflict",
+        Error::WorldExecutionDisabled(_) => "world_inactive",
+        Error::PluginNotReady(_) => "plugin_not_ready",
+        Error::ImplementationUnavailable(_) => "implementation_unavailable",
         _ => "world_error",
     };
     ProtocolError::new(code, message)
@@ -79,6 +82,14 @@ fn entity(world: &World, id: u64) -> Result<EntityHandle, ProtocolError> {
 }
 fn component(world: &World, id: &str, fingerprint: &str) -> Result<ComponentType, ProtocolError> {
     let component = world.component_type(id).map_err(core)?;
+    check_fingerprint(world, id, fingerprint)?;
+    Ok(component)
+}
+pub(crate) fn check_fingerprint(
+    world: &World,
+    id: &str,
+    fingerprint: &str,
+) -> Result<(), ProtocolError> {
     let package = id
         .rsplit_once('/')
         .map(|(package, _)| package)
@@ -92,7 +103,7 @@ fn component(world: &World, id: &str, fingerprint: &str) -> Result<ComponentType
             "exact package fingerprint required",
         ));
     }
-    Ok(component)
+    Ok(())
 }
 fn app_limits(config: &ServerConfig) -> EncodingLimits {
     EncodingLimits {
@@ -147,16 +158,7 @@ impl Host {
             .sessions
             .get_mut(id)
             .ok_or_else(|| ProtocolError::new("invalid_session", "session has ended"))?;
-        if request.version != protocol::VERSION
-            || request.kind != Kind::Request
-            || request.id <= session.last_request
-        {
-            return Err(ProtocolError::new(
-                "request_order",
-                "request IDs must increase within protocol-v1 sessions",
-            ));
-        }
-        session.last_request = request.id;
+        session.accept(request)?;
         if request.operation == op::WORLDS {
             if request.world.is_some() {
                 return Err(ProtocolError::new(
@@ -221,6 +223,7 @@ impl Host {
                 },
             );
         }
+        state.maintain_calls(std::time::Instant::now());
         Ok(reply)
     }
     fn reply(

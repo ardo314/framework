@@ -2,8 +2,8 @@
 
 `framework-transport` is an embeddable Rust adapter around the synchronous world
 engine. It provides only `/v1/ws`; there is no duplicate REST world API. HTTP bulk
-transfer is #16/#17. Invocation dispatch, subscriptions, events and streams remain
-#12–#15. A configured standalone runtime, complete SDKs and deployment operations
+transfer is #16/#17. Subscriptions, events and streams remain
+#13–#15. A configured standalone runtime, complete SDKs and deployment operations
 remain #20–#25.
 
 ```rust,no_run
@@ -17,7 +17,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let token = std::env::var("FRAMEWORK_TOKEN")?;
     let grant = CredentialGrant::new(&token, ParticipantKind::Native, [world], [
         Capability::Read, Capability::Write, Capability::InstallSchema,
-        Capability::Execute, Capability::Lifecycle,
+        Capability::Execute, Capability::Lifecycle, Capability::Invoke,
     ])?;
     let server = Server::new(store, vec![grant], ServerConfig::default())?;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:7760").await?;
@@ -48,7 +48,9 @@ Kind 0 is request, 1 reply, 2 framework error and 3 unsolicited notification. Ve
 is currently 1. Accepted version-1 client request IDs are nonzero and strictly
 increasing for the entire session; failed operations also consume their IDs.
 Replies/errors copy the request ID, world and
-operation. Notifications use ID 0. Client reply/notification frames are rejected.
+operation. Notifications use ID 0. Server-issued Dispatch requests use a separate,
+monotonically increasing ID space; implementation replies/errors echo that ID, world
+and operation without consuming client request IDs. Client notifications are rejected.
 There is no response cache or automatic replay. For example, a CreateEntity request
 with ID 1, world handle 1 and empty-tuple body has exact hex `860100018101044180`.
 
@@ -57,7 +59,7 @@ The first request must be Hello (operation 0), version 1 and world None. Its bod
 `[token:text, offered_versions:list<u16>, value_profiles:list<text>, requested_caps:list<u8>]`
 
 The server requires protocol 1 and `framework-value-cbor-v1`. Capabilities are 0 Read,
-1 Write, 2 InstallSchema, 3 Execute and 4 Lifecycle. A direct `list<u8>` is a CBOR byte
+1 Write, 2 InstallSchema, 3 Execute, 4 Lifecycle and 5 Invoke. A direct `list<u8>` is a CBOR byte
 string, including capability lists. Negotiated capabilities are the intersection with
 the credential grant; requesting extra permissions cannot upgrade the session.
 
@@ -85,7 +87,7 @@ connection supplying an Origin must match the host's exact allowlist and is furt
 restricted from Execute, even with a native credential. Native credentials are issued
 by the host; no client-supplied role declaration or SDK convention grants execution.
 Registration/unregistration and lifecycle reports require negotiated Execute on the
-server, including raw protocol attempts. Browser read/write grants remain possible.
+server, including raw protocol attempts. Browser read/write/invocation grants remain possible.
 
 ## Operation bodies
 
@@ -115,6 +117,25 @@ confirm in-memory application, not disk durability.
 | 17 | ReportLifecycle, Execute | `[generation:U,status:u8,message:T]` | `[]` |
 | 18 | Relationship, Write for changes / Read for enumeration | `[action:u8,source:U,type:T,target:U]` | changed `bool` or `L<[source:U,type:T,target:U]>` |
 | 19 | Instances/diagnostics, Read | `[entity:O<U>]` | `[behaviours,services,systems,reports]` as below |
+| 20 | Invoke, Invoke | `[target:u8,entity:O<U>,concrete:T,fingerprint:T,method:T,arguments:B,timeout_ms:u32]` | `[result:B]`, deferred |
+| 21 | CancelCall, Invoke | `[client_request_id:U]` | changed `bool` |
+| 22 | Dispatch, server to Execute owner | same body as Invoke | `[result:B]` from owner |
+
+Invoke/Dispatch arguments encode the ordered parameter tuple; results encode the
+declared return type (empty tuple for no return). The world supplies reference context.
+Target 0 is an attached concrete behaviour and requires an entity; target 1 is a
+declared concrete service singleton and requires entity None. Interfaces are not
+provider selectors. The fingerprint must match the concrete type's installed package.
+Inherited functions are callable. Stream-bearing signatures are rejected pending #15.
+Timeout is positive and bounded by host configuration, measured from server receipt.
+
+Dispatch IDs belong to the server's independent request space. Only the admitted
+implementation session/world can complete an active call. An invalid completion
+context closes the offending session; retired IDs are discarded. Framework failures
+use Error `[code:T,message:T]`; IDL `result` values, including domain errors, use Reply.
+Owner Error codes cannot forge host failures: they map to `implementation_error`.
+Operation 101 is a CancelDispatch notification `[dispatch_id:U,reason:T]` sent directly
+to the admitted owner. See [invocations](invocations.md) for cancellation and replacement.
 
 Schema installation compiles 1..16 supplied IDL texts, including their complete exact
 dependency set, then atomically installs validated compiler objects. It reads no client
@@ -167,8 +188,12 @@ by the core. Pending/failed peers do not delay start. These are lifecycle notifi
 not reactive query subscriptions or application events.
 
 Defaults are 1 MiB per assembled message/frame, 64 upgraded connections (including
-unauthenticated handshakes), 64 hosted worlds, one processed request per connection,
-16 queued notifications, 256 revision handles per session, and 128 query/metadata rows.
+unauthenticated handshakes), 64 hosted worlds, 16 queued outgoing envelopes,
+256 revision handles per session, and 128 query/metadata rows. Calls have a global
+limit of 256, 32 waiting calls per caller and 64 outstanding calls per callee. Hello's
+max_pending advertises the caller limit. Cancelled work still consumes global/callee
+capacity until acknowledgement or disconnect. Maximum call duration is 30 seconds,
+cancellation grace 5 seconds and expiry polling 10 milliseconds by default.
 The envelope/metadata decoder additionally bounds depth to 32, items to 32,768, arrays
 to 4096 and strings to at most 256 KiB. Core query work remains bounded; encoded query,
 reflection and instance payloads reserve half the message budget before cloning data.
@@ -180,10 +205,13 @@ the session is disconnected. Clients must keep driving their WebSocket reader/co
 frames. These are transport liveness signals, not proof of plugin health or physical
 shutdown. Configured intervals/timeouts must be positive and no longer than one hour.
 
-No per-message task is spawned: each connection decodes/executes one state request,
-releases the world mutex, then writes its response. TCP/WebSocket flow control and
-timeouts bound a stalled peer; pending method dispatch concurrency remains #12. A full
-notification queue disconnects that session and immediately releases its registrations.
+No per-message task is spawned: each connection has independent reader/writer tasks.
+State access is synchronous and released before queued output or application work.
+Invoke queues a bounded dispatch and resumes reading immediately; replies can complete
+out of order and notifications can precede operation acknowledgements. Clients must
+correlate by direction, ID, world and operation. TCP/WebSocket flow control and
+timeouts bound a stalled peer. A full outgoing queue disconnects that session and
+immediately releases its registrations.
 There is no unbounded event history or automatic silent notification drop/resync.
 
 EOF, protocol failure, heartbeat/write timeout, task cancellation, queue overflow and
@@ -198,7 +226,7 @@ Framework errors use kind 2 with body `[code:T,message:T]`, correlated to valid 
 Messages are bounded to 1024 UTF-8 bytes. Codes distinguish authentication/version,
 request ordering, authorization/world context, schema fingerprint, revision-handle and
 revision-conflict errors, malformed payloads, result limits and core world failures.
-IDL domain results belong to later invocation payloads and are not framework errors.
+IDL domain results belong to invocation Reply payloads and are not framework errors.
 
 ## Validation and continuation
 
@@ -209,7 +237,7 @@ stale lifecycle reports, unsolicited notifications, heartbeat expiry, malformed/
 messages, connection limits and query/revision bounds. A deterministic stalled-queue
 test verifies teardown preserves world data. Envelope bytes are pinned independently.
 
-The adapter exposes the operations listed above. Stream/event/subscription/call routing,
+The adapter exposes the operations listed above. Stream/event/subscription routing,
 transparent bulk HTTP values, durable blobs, persistence, full SDKs and production host
 configuration remain in their milestone issues. Wire batch mutation and pagination
 are not advertised; their extensions must preserve the established core consistency

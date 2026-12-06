@@ -1,12 +1,17 @@
-//! Bounded authenticated WebSocket world operations, independent of application execution.
+//! Bounded authenticated WebSocket world operations and owner-bound duplex invocation.
 
 #![doc = include_str!("../../../docs/protocol.md")]
 
 mod config;
 mod operations;
+mod peer;
 pub mod protocol;
+mod routing;
 mod server;
 mod state;
+mod task;
 
 pub use config::{Capability, ConfigError, CredentialGrant, ParticipantKind, ServerConfig};
+pub use peer::{Cancellation, IncomingCall, Peer, PeerConfig, PeerError, PeerEvent, RequestHandle};
+pub use routing::Invocation;
 pub use server::Server;

@@ -1,3 +1,4 @@
+use crate::routing::{CallSet, Delivery};
 use crate::{
     Capability, ConfigError, CredentialGrant, ParticipantKind, ServerConfig,
     protocol::{
@@ -34,6 +35,19 @@ pub(crate) struct Session {
     pub kill: watch::Sender<bool>,
 }
 impl Session {
+    pub fn accept(&mut self, request: &Envelope) -> Result<(), ProtocolError> {
+        if request.version != protocol::VERSION
+            || request.kind != Kind::Request
+            || request.id <= self.last_request
+        {
+            return Err(ProtocolError::new(
+                "request_order",
+                "request IDs must increase within protocol-v1 sessions",
+            ));
+        }
+        self.last_request = request.id;
+        Ok(())
+    }
     pub fn require(&self, capability: Capability) -> Result<(), ProtocolError> {
         if !self.capabilities.contains(&capability) {
             return Err(ProtocolError::new("forbidden", "capability not negotiated"));
@@ -68,20 +82,68 @@ pub(crate) struct State {
     pub worlds: BTreeMap<u64, WorldId>,
     pub sessions: BTreeMap<Vec<u8>, Session>,
     pub last_session: u64,
+    pub calls: CallSet,
+    pub next_call_poll: std::time::Instant,
 }
 impl State {
     pub fn disconnect(&mut self, id: &[u8]) {
-        if let Some(session) = self.sessions.remove(id) {
-            let _ = session.kill.send(true);
-            for (handle, connection) in session.connections {
-                if let Some(world) = self
-                    .worlds
-                    .get(&handle)
-                    .and_then(|id| self.store.world_mut(*id).ok())
-                {
-                    let _ = world.disconnect_execution(connection);
+        let mut closing = VecDeque::from([id.to_vec()]);
+        while let Some(id) = closing.pop_front() {
+            if let Some(session) = self.sessions.remove(&id) {
+                let _ = session.kill.send(true);
+                for (handle, connection) in session.connections {
+                    if let Some(world) = self
+                        .worlds
+                        .get(&handle)
+                        .and_then(|id| self.store.world_mut(*id).ok())
+                    {
+                        let _ = world.disconnect_execution(connection);
+                    }
+                }
+                let deliveries = self.calls.disconnected(&id, std::time::Instant::now());
+                for delivery in deliveries {
+                    if let Some(id) = self.try_delivery(delivery) {
+                        closing.push_back(id);
+                    }
                 }
             }
+        }
+    }
+    pub fn deliver(&mut self, deliveries: Vec<Delivery>) {
+        let mut failed = Vec::new();
+        for delivery in deliveries {
+            if let Some(id) = self.try_delivery(delivery) {
+                failed.push(id);
+            }
+        }
+        for id in failed {
+            self.disconnect(&id);
+        }
+    }
+    fn try_delivery(&self, delivery: Delivery) -> Option<Vec<u8>> {
+        let session = self.sessions.get(&delivery.session)?;
+        let failed = match delivery.envelope {
+            Ok(frame) => session.output.try_send(frame).is_err(),
+            Err(_) => true,
+        };
+        failed.then_some(delivery.session)
+    }
+    pub fn maintain_calls(&mut self, now: std::time::Instant) {
+        let Self {
+            store,
+            worlds,
+            calls,
+            ..
+        } = self;
+        let (deliveries, failed) = calls.maintain(now, |world, permit| {
+            worlds
+                .get(&world)
+                .and_then(|id| store.world(*id).ok())
+                .and_then(|w| w.execution_directive(permit).ok())
+        });
+        self.deliver(deliveries);
+        for id in failed {
+            self.disconnect(&id);
         }
     }
     pub fn notify(&mut self, world: u64, envelope: Envelope) {
@@ -105,7 +167,7 @@ pub(crate) struct Host {
     pub state: Mutex<State>,
     pub config: ServerConfig,
     pub grants: Vec<CredentialGrant>,
-    pub protocol: Protocol,
+    pub protocol: Arc<Protocol>,
     pub nonce: [u8; 16],
     pub slots: Arc<Semaphore>,
     pub closing: AtomicBool,
@@ -141,7 +203,7 @@ impl Host {
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).map_err(|_| ConfigError::Entropy)?;
         let protocol =
-            Protocol::new(config.max_message_bytes).map_err(|_| ConfigError::Metadata)?;
+            Arc::new(Protocol::new(config.max_message_bytes).map_err(|_| ConfigError::Metadata)?);
         let slots = Arc::new(Semaphore::new(config.max_sessions));
         let (shutdown, _) = watch::channel(false);
         Ok(Self {
@@ -150,6 +212,8 @@ impl Host {
                 worlds,
                 sessions: BTreeMap::new(),
                 last_session: 0,
+                calls: CallSet::new(&config, protocol.clone()),
+                next_call_poll: std::time::Instant::now(),
             }),
             config,
             grants,
@@ -188,13 +252,13 @@ impl Host {
         let mut body =
             protocol::into_tuple(self.protocol.decode_body(&shape, &request.body)?)?.into_iter();
         let token = protocol::text_value(body.next())?;
-        if !(32..=512).contains(&token.len()) {
+        if !crate::config::valid_token(&token) {
             return Err(ProtocolError::new("unauthorized", "invalid credential"));
         }
         let versions = protocol::into_list(body.next().ok_or_else(ProtocolError::malformed)?)?;
         let profiles = protocol::into_list(body.next().ok_or_else(ProtocolError::malformed)?)?;
         let wanted = protocol::into_list(body.next().ok_or_else(ProtocolError::malformed)?)?;
-        if versions.len() > 16 || profiles.len() > 16 || wanted.len() > 5 {
+        if versions.len() > 16 || profiles.len() > 16 || wanted.len() > 6 {
             return Err(ProtocolError::malformed());
         }
         if !versions.contains(&framework_runtime_core::Value::U16(protocol::VERSION))
@@ -264,7 +328,7 @@ impl Host {
                 Value::List(capabilities.iter().map(|c| Value::U8(*c as u8)).collect()),
                 Value::List(worlds.iter().copied().map(Value::U64).collect()),
                 Value::U32(self.config.max_message_bytes as u32),
-                Value::U16(1),
+                Value::U16(self.config.calls_per_caller as u16),
                 Value::String(protocol::VALUE_PROFILE.into()),
             ]),
         )?;
