@@ -104,6 +104,19 @@ or reconnection; restoration must not activate hardware or replay physical comma
 Rationale: one unavailable plugin must not block independent functionality, and a
 requested world state must not be mistaken for proof that external work has stopped.
 
+Bind each admitted method call to the concrete registration and session that accepted
+it. Unregistration blocks new calls while admitted work can finish on its connected
+owner; replacement registrations receive new calls only. Stop, disconnect, cancellation
+and deadlines end caller waits without rerouting or replay. Cancellation is cooperative;
+late results cannot revive a retired wait. Pause permits existing work to finish.
+
+Use bounded admission and independent socket reading/writing for nested calls. Release
+world access before application execution. Ordinary invocation authorization is separate
+from native implementation registration, including for browser participants.
+
+Rationale: ownership and correlation must remain stable across replacement and nested
+execution, particularly when repeating a call could repeat an external side effect.
+
 ## Extensibility boundary
 
 WASM is a later execution backend for existing executable kinds, not a new world

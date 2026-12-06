@@ -58,8 +58,10 @@ per-plugin readiness and cooperative pause/stop behavior.
 The [value encoding reference](docs/value-encoding.md) specifies schema-directed CBOR,
 resource limits and shared Rust/Python/TypeScript conformance vectors.
 `framework-transport` exposes an authenticated `/v1/ws` adapter for schema reflection,
-world state, structural queries, registration and cooperative lifecycle messages.
+world state, structural queries, registration, lifecycle messages and bounded behaviour/
+service invocation. The low-level Rust `Peer` supports duplex and nested calls.
 See [the protocol reference](docs/protocol.md) for embedding, wire layouts and limits.
+See [invocation semantics](docs/invocations.md) for ownership, cancellation and peer use.
 
 ```sh
 cargo test -p framework-runtime-core

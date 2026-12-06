@@ -258,6 +258,19 @@ pub fn into_tuple(value: Value) -> Result<Vec<Value>, ProtocolError> {
         _ => Err(ProtocolError::malformed()),
     }
 }
+/// Invocation metadata: target kind, optional entity, concrete type, fingerprint,
+/// method, encoded parameter tuple, and a relative deadline in milliseconds.
+pub fn invocation_type() -> ValueType {
+    types(vec![
+        primitive("u8"),
+        option_type(primitive("u64")),
+        text(),
+        text(),
+        text(),
+        bytes(),
+        primitive("u32"),
+    ])
+}
 pub fn into_list(value: Value) -> Result<Vec<Value>, ProtocolError> {
     match value {
         Value::List(v) => Ok(v),
@@ -318,5 +331,9 @@ pub mod op {
     pub const REPORT_LIFECYCLE: u16 = 17;
     pub const RELATIONSHIP: u16 = 18;
     pub const INSTANCES: u16 = 19;
+    pub const INVOKE: u16 = 20;
+    pub const CANCEL_CALL: u16 = 21;
+    pub const DISPATCH: u16 = 22;
     pub const LIFECYCLE_CHANGED: u16 = 100;
+    pub const CANCEL_DISPATCH: u16 = 101;
 }

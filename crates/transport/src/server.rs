@@ -1,7 +1,8 @@
 use crate::{
     ConfigError, CredentialGrant, ServerConfig,
-    protocol::{Envelope, ProtocolError},
+    protocol::{Envelope, Kind, ProtocolError, op},
     state::Host,
+    task::AbortOnDrop,
 };
 use axum::{
     Router,
@@ -14,6 +15,7 @@ use axum::{
     routing::get,
 };
 use framework_runtime_core::WorldStore;
+use futures_util::{SinkExt, StreamExt};
 use std::sync::{Arc, atomic::Ordering};
 use tokio::{
     sync::{OwnedSemaphorePermit, mpsc, watch},
@@ -145,7 +147,7 @@ async fn session(
     let Ok(request) = host.protocol.decode(&bytes) else {
         return;
     };
-    let (id, reply) = match host.authenticate(&request, browser, output, kill) {
+    let (id, reply) = match host.authenticate(&request, browser, output.clone(), kill) {
         Ok(authenticated) => authenticated,
         Err(error) => {
             if let Ok(reply) = host.protocol.error(&request, error) {
@@ -160,6 +162,30 @@ async fn session(
     if send(&host, &mut socket, &reply).await.is_err() {
         return;
     }
+    let (mut sink, mut incoming) = socket.split();
+    let (controls, mut control_frames) = mpsc::channel::<Message>(4);
+    let (finished, mut writer_finished) = watch::channel(false);
+    let writer_host = host.clone();
+    let _writer = AbortOnDrop(tokio::spawn(async move {
+        loop {
+            let message = tokio::select! {
+                envelope = outgoing.recv() => match envelope {
+                    Some(envelope) => match writer_host.protocol.encode(&envelope) { Ok(bytes) => Message::Binary(bytes.into()), Err(_) => break },
+                    None => break,
+                },
+                message = control_frames.recv() => match message { Some(message) => message, None => break },
+            };
+            if !matches!(
+                timeout(writer_host.config.io_timeout, sink.send(message)).await,
+                Ok(Ok(()))
+            ) {
+                break;
+            }
+        }
+        let _ = finished.send(true);
+    }));
+    let mut call_poll = tokio::time::interval(host.config.call_poll_interval);
+    call_poll.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let mut heartbeat = interval_at(
         Instant::now() + host.config.heartbeat_interval,
         host.config.heartbeat_interval,
@@ -178,24 +204,30 @@ async fn session(
                 ping_sequence = next;
                 let payload = next.to_be_bytes().to_vec();
                 awaiting_pong = Some(payload.clone());
-                if send_message(&host, &mut socket, Message::Ping(payload.into())).await.is_err() { break; }
+                if controls.try_send(Message::Ping(payload.into())).is_err() { break; }
             }
+            _ = call_poll.tick() => host.maintain(),
+            _ = writer_finished.changed() => break,
             _ = shutdown.changed() => break,
             _ = killed.changed() => break,
-            notification = outgoing.recv() => match notification {
-                Some(notification) => if send(&host, &mut socket, &notification).await.is_err() { break; },
-                None => break,
-            },
-            incoming = socket.recv() => {
-                let request = match incoming {
+            frame = incoming.next() => {
+                let request = match frame {
                     Some(Ok(Message::Binary(bytes))) => match host.protocol.decode(&bytes) { Ok(request) => request, Err(_) => break },
-                    Some(Ok(Message::Ping(_))) => continue,
+                    Some(Ok(Message::Ping(payload))) => { if controls.try_send(Message::Pong(payload)).is_err() { break; } continue; },
                     Some(Ok(Message::Pong(payload))) => { if awaiting_pong.as_deref() == Some(payload.as_ref()) { awaiting_pong = None; } continue; }
                     _ => break,
                 };
-                let result = host.dispatch(&id, &request);
-                let reply = match result { Ok(reply) => reply, Err(error) => match host.protocol.error(&request, error) { Ok(reply) => reply, Err(_) => break } };
-                if send(&host, &mut socket, &reply).await.is_err() { break; }
+                if request.kind != Kind::Request {
+                    if host.complete(&id, &request).is_err() { break; }
+                    continue;
+                }
+                let result = match request.operation {
+                    op::INVOKE => host.invoke(&id, &request).map(|_| None),
+                    op::CANCEL_CALL => host.cancel_call(&id, &request).map(Some),
+                    _ => host.dispatch(&id, &request).map(Some),
+                };
+                let reply = match result { Ok(reply) => reply, Err(error) => match host.protocol.error(&request, error) { Ok(reply) => Some(reply), Err(_) => break } };
+                if let Some(reply) = reply { if output.try_send(reply).is_err() { break; } }
             }
         }
     }
