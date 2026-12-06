@@ -1,9 +1,12 @@
 mod executables;
+mod mutations;
 mod query;
 mod relationships;
 
 use executables::Executables;
 pub use executables::InstanceStatus;
+use mutations::ComponentRevisions;
+pub use mutations::{ComponentBatchError, ComponentMutation, ComponentRead, ComponentRevision};
 pub use query::{
     EntityFilter, Presence, Query, QueryDirection, QueryLimits, QueryPage, QueryResult, QueryRow,
     RelationshipMatch, RelationshipStep,
@@ -108,6 +111,7 @@ impl WorldStore {
                 entities: BTreeMap::new(),
                 executables: Executables::default(),
                 relationships: Relationships::default(),
+                component_revisions: ComponentRevisions::default(),
             },
         );
         self.last_world = local;
@@ -143,6 +147,7 @@ pub struct World {
     entities: BTreeMap<EntityId, BTreeMap<Arc<str>, Value>>,
     executables: Executables,
     relationships: Relationships,
+    component_revisions: ComponentRevisions,
 }
 
 impl World {
@@ -236,6 +241,7 @@ impl World {
         self.executables.remove_entity(entity.id);
         self.relationships.remove_entity(entity.id);
         self.entities.remove(&entity.id);
+        self.component_revisions.remove_entity(entity.id);
         Ok(())
     }
     /// Borrows one current component value; absence is distinct from invalid handles.
@@ -269,6 +275,7 @@ impl World {
     ///
     /// # Errors
     /// Rejects invalid handles/types/values without changing authoritative state.
+    /// Returns revision exhaustion before publishing a replacement.
     pub fn set_component(
         &mut self,
         entity: EntityHandle,
@@ -288,6 +295,8 @@ impl World {
             type_id: component.id().into(),
             error,
         })?;
+        self.component_revisions
+            .advance(entity.id, &component.id, true)?;
         Ok(self
             .entities
             .get_mut(&entity.id)
@@ -298,6 +307,7 @@ impl World {
     ///
     /// # Errors
     /// Rejects cross-world handles, missing entities and uninstalled component types.
+    /// Returns revision exhaustion before removing a present component.
     pub fn remove_component(
         &mut self,
         entity: EntityHandle,
@@ -305,6 +315,10 @@ impl World {
     ) -> Result<Option<Value>, Error> {
         self.entity_values(entity)?;
         self.check_type(component)?;
+        if self.entities[&entity.id].contains_key(&component.id) {
+            self.component_revisions
+                .advance(entity.id, &component.id, false)?;
+        }
         Ok(self
             .entities
             .get_mut(&entity.id)

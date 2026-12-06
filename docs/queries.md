@@ -3,8 +3,11 @@
 `World::query` reads matching entities and their requested component columns in one
 local operation. It returns borrowed component values, so large payloads are not
 copied. The immutable world borrow prevents mutation while returned rows are in use.
-Hosts choose their own synchronization around world access; this API introduces no
-network snapshot, transaction, revision or subscription guarantee.
+Hosts choose their own synchronization around world access. The same read guard must
+cover the entire operation and all uses of its borrowed result. This guarantees a
+consistent local read, without prescribing a network snapshot or subscription.
+Component revision tokens can be read under that same guard with
+`component_with_revision`; see [mutations.md](mutations.md).
 
 `Query::filter` combines `EntityFilter::all`, `any` and `none` lists. Every `all`
 predicate must match, no `none` predicate may match, and a nonempty `any` list requires

@@ -4,6 +4,12 @@ use framework_schema::DeclarationKind;
 /// Framework failures from local world operations, not application domain results.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Component revision counters never wrap or reuse a token.
+    #[error("component revision space exhausted")]
+    RevisionExhausted,
+    /// A conditional mutation used a token that does not match the current slot.
+    #[error("component revision conflict")]
+    ComponentRevisionConflict,
     /// An execution-local counter cannot allocate another unique identity.
     #[error("{scope} identifier space exhausted")]
     IdentifierExhausted { scope: &'static str },
