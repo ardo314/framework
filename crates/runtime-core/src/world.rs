@@ -1,10 +1,15 @@
 mod executables;
+mod lifecycle;
 mod mutations;
 mod query;
 mod relationships;
 
 use executables::Executables;
 pub use executables::InstanceStatus;
+use lifecycle::Lifecycle;
+pub use lifecycle::{
+    ExecutionDirective, ExecutionPermit, LifecycleRequest, PluginLifecycleStatus, WorldState,
+};
 use mutations::ComponentRevisions;
 pub use mutations::{ComponentBatchError, ComponentMutation, ComponentRead, ComponentRevision};
 pub use query::{
@@ -112,6 +117,7 @@ impl WorldStore {
                 executables: Executables::default(),
                 relationships: Relationships::default(),
                 component_revisions: ComponentRevisions::default(),
+                lifecycle: Lifecycle::default(),
             },
         );
         self.last_world = local;
@@ -148,6 +154,7 @@ pub struct World {
     executables: Executables,
     relationships: Relationships,
     component_revisions: ComponentRevisions,
+    lifecycle: Lifecycle,
 }
 
 impl World {

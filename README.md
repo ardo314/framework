@@ -53,6 +53,8 @@ The [local query reference](docs/queries.md) describes structural filters, bound
 relationship paths, borrowed component projections and local result pagination.
 The [mutation reference](docs/mutations.md) describes consistency, component revision
 checks and ordered component batches.
+The [lifecycle reference](docs/lifecycle.md) explains inactive worlds, immediate start,
+per-plugin readiness and cooperative pause/stop behavior.
 
 ```sh
 cargo test -p framework-runtime-core

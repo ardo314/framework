@@ -4,6 +4,24 @@ use framework_schema::DeclarationKind;
 /// Framework failures from local world operations, not application domain results.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// Pause requires a running or already paused world.
+    #[error("invalid world lifecycle transition from {from:?} to {to:?}")]
+    InvalidLifecycleTransition {
+        from: crate::WorldState,
+        to: crate::WorldState,
+    },
+    /// A plugin report refers to an earlier lifecycle request.
+    #[error("stale lifecycle request")]
+    StaleLifecycleRequest,
+    /// A world that is not running rejects admission of new work.
+    #[error("world execution is disabled: {0:?}")]
+    WorldExecutionDisabled(crate::WorldState),
+    /// This plugin has not acknowledged readiness for the current start request.
+    #[error("plugin is not ready for execution: {0:?}")]
+    PluginNotReady(ExecutionConnection),
+    /// Plugin failure messages are bounded before storage.
+    #[error("lifecycle failure message exceeds {limit} bytes")]
+    LifecycleFailureTooLong { limit: usize },
     /// Component revision counters never wrap or reuse a token.
     #[error("component revision space exhausted")]
     RevisionExhausted,
