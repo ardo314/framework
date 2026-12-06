@@ -39,12 +39,32 @@ pub(crate) fn component<'a>(
     value: &'a Value,
     limits: WorldLimits,
 ) -> Result<(), ValueError> {
+    run(schemas, world, Expected::Component(members), value, limits)
+}
+
+pub(crate) fn value<'a>(
+    schemas: &'a Registry,
+    world: WorldId,
+    expected: &'a ValueType,
+    value: &'a Value,
+    limits: WorldLimits,
+) -> Result<(), ValueError> {
+    run(schemas, world, Expected::Type(expected), value, limits)
+}
+
+fn run<'a>(
+    schemas: &'a Registry,
+    world: WorldId,
+    expected: Expected<'a>,
+    value: &'a Value,
+    limits: WorldLimits,
+) -> Result<(), ValueError> {
     let mut validator = Validator {
         schemas,
         world,
         limits,
         work: vec![Work::Check(Frame {
-            expected: Expected::Component(members),
+            expected,
             value,
             path: "$".into(),
             depth: 0,

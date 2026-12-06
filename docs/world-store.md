@@ -44,8 +44,10 @@ Store identities also remain distinct when stores are constructed concurrently.
 `EntityHandle` and `ComponentType` carry their world context. Reads, writes, removals
 and reference constructors reject handles belonging to another world, even when both
 worlds have installed identical schemas. `world.entity(local_id)` explicitly resolves
-a local identity in the requested world. IDs expose no wire or persistence format;
-portable world identity and restoration remain future work. Behaviour/service
+a local identity in the requested world. The [value profile](value-encoding.md) encodes
+local entity IDs with an explicit external world context. Store/world counters have
+no wire or persistence format; portable world identity and restoration remain future
+work. Behaviour/service
 addresses deliberately identify their concrete type and containing entity/world
 without an attachment generation: removing and re-adding the same concrete
 declaration makes old references resolve again. Deleted entity IDs are never reused.
@@ -76,7 +78,8 @@ validating external artifacts belongs to subsequent protocol/persistence work.
 application structs. Its variants distinguish exact numeric widths, Unicode scalars,
 strings, records, enums, flags, variants, lists, tuples, options, results and references.
 No implicit numeric or structural coercion occurs. Float values retain their Rust
-IEEE representation, including non-finite values; their wire mappings remain open.
+IEEE representation, including non-finite values. The [CBOR value profile](value-encoding.md)
+preserves float width and signed zero while normalizing NaNs at the encoding boundary.
 
 The component's concrete type is selected by its validated `ComponentType` handle.
 Its top-level value must be a `Value::Record` containing exactly the declared fields.

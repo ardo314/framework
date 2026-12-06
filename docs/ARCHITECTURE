@@ -54,6 +54,14 @@ Use WebSocket for primary bidirectional communication and HTTP for bulk payloads
 Keep envelope encoding, schema value encoding and opaque binary content separate.
 Large typed values, durable blobs and ongoing streams are distinct concepts.
 
+Use a restricted schema-directed CBOR profile for application values, with exact
+schema context supplying widths and nominal identities. Values carry no protocol
+envelope or embedded store identity. Reference decoding requires an explicit world
+context; execution-local IDs must not be mistaken for globally portable identities.
+
+Rationale: one explicit value mapping supports independent language implementations
+without allowing generic serializer defaults to define application semantics.
+
 Rationale: bulk transport should not change an application's logical value type or
 force large assets and continuous streams into the same representation.
 
@@ -98,7 +106,7 @@ guarantees rather than assumptions about WebSocket, Tokio or WASM.
 
 The handoff does not settle identifier representation, schema compatibility and
 fingerprints, relationship edge rules, reference deletion/rebinding, general transaction
-scope, durability acknowledgements, binary encoding
+scope, durability acknowledgements, protocol envelope encoding
 or stream delivery guarantees. Suggested defaults remain proposals. Track resolution
 with the relevant implementation issue; document a resulting architectural decision
 here only when it changes these boundaries.

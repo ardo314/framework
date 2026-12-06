@@ -55,6 +55,8 @@ The [mutation reference](docs/mutations.md) describes consistency, component rev
 checks and ordered component batches.
 The [lifecycle reference](docs/lifecycle.md) explains inactive worlds, immediate start,
 per-plugin readiness and cooperative pause/stop behavior.
+The [value encoding reference](docs/value-encoding.md) specifies schema-directed CBOR,
+resource limits and shared Rust/Python/TypeScript conformance vectors.
 
 ```sh
 cargo test -p framework-runtime-core
