@@ -814,39 +814,41 @@ fn relationships(
     let source = u64v(&mut values)?;
     let kind = string(&mut values)?;
     let target = u64v(&mut values)?;
-    if action < 2 {
-        session.require(Capability::Write)?;
-        let source = entity(world, source)?;
-        let target = entity(world, target)?;
-        let relationship = world.relationship_type(&kind).map_err(core)?;
-        let changed = if action == 0 {
-            world.add_relationship(source, &relationship, target)
-        } else {
-            world.remove_relationship(source, &relationship, target)
-        }
-        .map_err(core)?;
-        Ok((primitive("bool"), Value::Bool(changed)))
-    } else if action == 2 {
-        session.require(Capability::Read)?;
-        let mut edges = Vec::new();
-        for edge in world.relationships() {
-            if edges.len() >= config.max_query_results {
-                return Err(ProtocolError::new(
-                    "result_limit",
-                    "relationship result exceeds limit",
-                ));
+    match action {
+        0 | 1 => {
+            session.require(Capability::Write)?;
+            let source = entity(world, source)?;
+            let target = entity(world, target)?;
+            let relationship = world.relationship_type(&kind).map_err(core)?;
+            let changed = if action == 0 {
+                world.add_relationship(source, &relationship, target)
+            } else {
+                world.remove_relationship(source, &relationship, target)
             }
-            edges.push(tuple(vec![
-                Value::U64(edge.source().id().to_u64()),
-                Value::String(edge.relationship_type().id().into()),
-                Value::U64(edge.target().id().to_u64()),
-            ]));
+            .map_err(core)?;
+            Ok((primitive("bool"), Value::Bool(changed)))
         }
-        Ok((
-            list(types(vec![primitive("u64"), text(), primitive("u64")])),
-            Value::List(edges),
-        ))
-    } else {
-        Err(invalid())
+        2 => {
+            session.require(Capability::Read)?;
+            let mut edges = Vec::new();
+            for edge in world.relationships() {
+                if edges.len() >= config.max_query_results {
+                    return Err(ProtocolError::new(
+                        "result_limit",
+                        "relationship result exceeds limit",
+                    ));
+                }
+                edges.push(tuple(vec![
+                    Value::U64(edge.source().id().to_u64()),
+                    Value::String(edge.relationship_type().id().into()),
+                    Value::U64(edge.target().id().to_u64()),
+                ]));
+            }
+            Ok((
+                list(types(vec![primitive("u64"), text(), primitive("u64")])),
+                Value::List(edges),
+            ))
+        }
+        _ => Err(invalid()),
     }
 }
