@@ -228,6 +228,11 @@ impl World {
         self.entity_values(entity)?;
         Ok(entity)
     }
+    /// Constructs a world-bound local address without resolving target existence.
+    /// This supports dangling references and structural query identity restrictions.
+    pub fn entity_address(&self, id: EntityId) -> EntityHandle {
+        EntityHandle { world: self.id, id }
+    }
     /// Resolves a world-bound entity address without interpreting its component data.
     ///
     /// # Errors

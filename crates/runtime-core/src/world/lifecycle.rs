@@ -25,6 +25,11 @@ pub struct LifecycleRequest {
 }
 
 impl LifecycleRequest {
+    /// Returns this world's checked execution-local generation for adapter fencing.
+    /// It is not a globally unique or persistent request identity.
+    pub fn generation(self) -> u64 {
+        self.sequence
+    }
     /// Returns the target requested by the world, not a physical-device status.
     pub fn state(self) -> WorldState {
         self.state

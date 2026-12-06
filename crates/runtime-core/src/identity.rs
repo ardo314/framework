@@ -19,6 +19,18 @@ impl fmt::Display for WorldId {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct EntityId(pub(crate) u64);
 
+impl EntityId {
+    /// Constructs a nonzero world-local ID without asserting existence or world scope.
+    /// Bind it explicitly with `World::entity` before accessing state.
+    pub fn from_u64(value: u64) -> Option<Self> {
+        (value != 0).then_some(Self(value))
+    }
+    /// Returns the local integer used by the schema-value profile, not a global ID.
+    pub fn to_u64(self) -> u64 {
+        self.0
+    }
+}
+
 impl fmt::Display for EntityId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)

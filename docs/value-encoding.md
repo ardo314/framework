@@ -4,8 +4,9 @@
 item. The caller supplies its exact installed schema type and world context. There
 is no automatic schema guessing, embedded format prefix or nominal type wrapper.
 Before decoding, a transport adapter must establish the profile, exact schema identity
-and matching fingerprint. Protocol envelope layout/negotiation remains #11; these
-bytes are application values, not a WebSocket protocol.
+and matching fingerprint. The [WebSocket adapter](protocol.md) negotiates the value
+profile and requires exact package fingerprints for component values. These bytes
+remain application values inside a separate protocol envelope.
 
 The codec is part of the local engine, with a borrowed schema/reference context:
 
@@ -140,7 +141,8 @@ schema objects; loading untrusted serialized schemas is a separate boundary.
 These are inline-value limits, not large-value transport policy. Large typed transfer
 is #16; opaque HTTP/blob bytes are not silently parsed as CBOR, and a typed `list<u8>`
 is distinct from a durable blob reference. This profile does not select envelope
-encoding, content negotiation, session/world addressing or persistence framing.
+encoding, content negotiation, session/world addressing or persistence framing; the
+WebSocket reference defines the implemented session/envelope boundary separately.
 
 ## Shared conformance
 

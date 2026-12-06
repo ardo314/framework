@@ -57,6 +57,9 @@ The [lifecycle reference](docs/lifecycle.md) explains inactive worlds, immediate
 per-plugin readiness and cooperative pause/stop behavior.
 The [value encoding reference](docs/value-encoding.md) specifies schema-directed CBOR,
 resource limits and shared Rust/Python/TypeScript conformance vectors.
+`framework-transport` exposes an authenticated `/v1/ws` adapter for schema reflection,
+world state, structural queries, registration and cooperative lifecycle messages.
+See [the protocol reference](docs/protocol.md) for embedding, wire layouts and limits.
 
 ```sh
 cargo test -p framework-runtime-core
