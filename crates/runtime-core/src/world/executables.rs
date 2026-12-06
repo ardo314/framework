@@ -274,6 +274,7 @@ impl World {
         };
         execution.connections.insert(connection);
         execution.last_connection = local;
+        self.lifecycle.connect(connection);
         Ok(connection)
     }
 
@@ -385,10 +386,11 @@ impl World {
         execution
             .implementations
             .retain(|_, owner| *owner != connection);
+        self.lifecycle.disconnect(connection);
         Ok(())
     }
 
-    fn check_connection(&self, connection: ExecutionConnection) -> Result<(), Error> {
+    pub(super) fn check_connection(&self, connection: ExecutionConnection) -> Result<(), Error> {
         self.local(connection.world)?;
         if !self.executables.execution.connections.contains(&connection) {
             return Err(Error::ExecutionConnectionNotFound(connection));
@@ -396,7 +398,7 @@ impl World {
         Ok(())
     }
 
-    fn resolve_registration(
+    pub(super) fn resolve_registration(
         &self,
         status: InstanceStatus,
         concrete: &str,

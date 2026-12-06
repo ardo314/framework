@@ -77,6 +77,16 @@ earlier successes; general transactions require a demonstrated need.
 Rationale: one authority can prevent lost updates and partial individual mutations
 without introducing rollback infrastructure or retaining world snapshots.
 
+Loaded worlds begin inactive and remain inspectable/editable independently of
+execution permission. Start takes effect immediately; each ready plugin can execute
+without waiting for peers. Pause blocks new admissions while existing work may finish.
+Stop returns the world to inactive and requests cooperative cancellation, preserving
+state and registrations. Readiness is transient and renewed after lifecycle changes
+or reconnection; restoration must not activate hardware or replay physical commands.
+
+Rationale: one unavailable plugin must not block independent functionality, and a
+requested world state must not be mistaken for proof that external work has stopped.
+
 ## Extensibility boundary
 
 WASM is a later execution backend for existing executable kinds, not a new world
@@ -88,7 +98,7 @@ guarantees rather than assumptions about WebSocket, Tokio or WASM.
 
 The handoff does not settle identifier representation, schema compatibility and
 fingerprints, relationship edge rules, reference deletion/rebinding, general transaction
-scope, durability acknowledgements, lifecycle transitions, binary encoding
+scope, durability acknowledgements, binary encoding
 or stream delivery guarantees. Suggested defaults remain proposals. Track resolution
 with the relevant implementation issue; document a resulting architectural decision
 here only when it changes these boundaries.

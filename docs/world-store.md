@@ -181,7 +181,9 @@ assert_eq!(world.behaviour_status(&behaviour)?, InstanceStatus::Unavailable);
 These are local engine operations. A later transport/session adapter must invoke
 disconnect on connection loss; dropping a copied connection handle does not do so.
 There are no callbacks, network sessions, health probes or dispatch in this slice.
-Invocation routing is issue #12; lifecycle is #9. Systems are declared/registered but
+Invocation routing is issue #12. The local [lifecycle API](lifecycle.md) separates
+registration from execution permission: new worlds are inactive, start is immediate,
+and ready plugins can execute independently. Systems are declared/registered but
 not scheduled by the runtime. These local method names remain provisional SDK APIs.
 
 ## References
