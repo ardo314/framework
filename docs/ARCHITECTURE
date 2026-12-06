@@ -68,6 +68,15 @@ Do not hold world mutation locks while awaiting application execution. External 
 and physical devices cannot be assumed safely suspendable by a runtime lifecycle flag.
 No ordinary runtime path is claimed to provide hard real-time guarantees.
 
+Serialize mutations within each world and publish each individual mutation atomically.
+Each query or batch read observes one consistent world state. Component revision
+checks support optimistic read-modify-write without holding mutation access during
+application work. Ordered component mutation batches stop on failure and retain
+earlier successes; general transactions require a demonstrated need.
+
+Rationale: one authority can prevent lost updates and partial individual mutations
+without introducing rollback infrastructure or retaining world snapshots.
+
 ## Extensibility boundary
 
 WASM is a later execution backend for existing executable kinds, not a new world
@@ -78,8 +87,8 @@ guarantees rather than assumptions about WebSocket, Tokio or WASM.
 ## Deliberately unresolved choices
 
 The handoff does not settle identifier representation, schema compatibility and
-fingerprints, relationship edge rules, reference deletion/rebinding, transaction and
-read consistency, durability acknowledgements, lifecycle transitions, binary encoding
+fingerprints, relationship edge rules, reference deletion/rebinding, general transaction
+scope, durability acknowledgements, lifecycle transitions, binary encoding
 or stream delivery guarantees. Suggested defaults remain proposals. Track resolution
 with the relevant implementation issue; document a resulting architectural decision
 here only when it changes these boundaries.

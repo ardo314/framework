@@ -274,9 +274,13 @@ and returns the previous owned value. Invalid replacements leave both existing a
 absent components unchanged. Partial field updates are not provided. Removing a
 component leaves its entity and other data intact.
 
-The API is synchronous and uses exclusive Rust borrows for mutations. It makes no
-network acknowledgement, crash durability, general transaction, reactive revision
-or distributed concurrency guarantee. World deletion is outside this slice.
+The API is synchronous and uses exclusive Rust borrows for mutations. Individual
+mutations publish their changes together; queries and batch reads observe one
+consistent local state. Component revision checks prevent stale updates, and ordered
+component batches retain earlier successes on failure. See [mutations.md](mutations.md)
+for the exact consistency, token lifetime and batch rules. Network acknowledgements,
+crash durability, general transactions, subscriptions and distributed concurrency
+remain separate work. World deletion is outside this slice.
 
 Value validation uses an iterative work stack and one cursor per sequence rather
 than enqueueing a path for every list element. `WorldLimits::max_value_depth` is a

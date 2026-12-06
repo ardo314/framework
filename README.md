@@ -51,6 +51,8 @@ See [the world-store reference](docs/world-store.md) for a runnable example and 
 explicit v0.1 identifier, value and reference rules.
 The [local query reference](docs/queries.md) describes structural filters, bounded
 relationship paths, borrowed component projections and local result pagination.
+The [mutation reference](docs/mutations.md) describes consistency, component revision
+checks and ordered component batches.
 
 ```sh
 cargo test -p framework-runtime-core

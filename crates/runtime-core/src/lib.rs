@@ -19,7 +19,7 @@ pub use identity::{
 };
 pub use value::Value;
 pub use world::{
-    EntityFilter, InstanceStatus, Presence, Query, QueryDirection, QueryLimits, QueryPage,
-    QueryResult, QueryRow, Relationship, RelationshipMatch, RelationshipStep, World, WorldLimits,
-    WorldStore,
+    ComponentBatchError, ComponentMutation, ComponentRead, ComponentRevision, EntityFilter,
+    InstanceStatus, Presence, Query, QueryDirection, QueryLimits, QueryPage, QueryResult, QueryRow,
+    Relationship, RelationshipMatch, RelationshipStep, World, WorldLimits, WorldStore,
 };
