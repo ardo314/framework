@@ -51,6 +51,7 @@ name = "framework-runtime-core"
 version = "0.1.0"
 dependencies = [
  "framework-schema",
+ "serde_json",
  "thiserror",
 ]
 

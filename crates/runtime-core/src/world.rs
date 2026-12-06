@@ -1,9 +1,11 @@
+mod encoding;
 mod executables;
 mod lifecycle;
 mod mutations;
 mod query;
 mod relationships;
 
+pub use encoding::{EncodingError, EncodingLimits, ValueCodec};
 use executables::Executables;
 pub use executables::InstanceStatus;
 use lifecycle::Lifecycle;
