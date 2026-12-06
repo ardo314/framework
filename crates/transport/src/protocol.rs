@@ -1,0 +1,322 @@
+//! Protocol v1 envelopes and bounded metadata encoding. Application values remain opaque bytes.
+
+use framework_runtime_core::{EncodingLimits, Value, WorldId, WorldStore};
+use framework_schema::ValueType;
+use std::fmt;
+
+/// Current envelope version, distinct from schema versions and value profiles.
+pub const VERSION: u16 = 1;
+/// The application value profile implemented by this protocol slice.
+pub const VALUE_PROFILE: &str = "framework-value-cbor-v1";
+
+/// Message direction/purpose. IDs are correlated within each WebSocket session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Kind {
+    Request = 0,
+    Reply = 1,
+    Error = 2,
+    Notification = 3,
+}
+
+/// One versioned message. Debug intentionally omits bodies, which may contain credentials.
+#[derive(Clone)]
+pub struct Envelope {
+    pub version: u16,
+    pub kind: Kind,
+    pub id: u64,
+    pub world: Option<u64>,
+    pub operation: u16,
+    pub body: Vec<u8>,
+}
+impl fmt::Debug for Envelope {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Envelope")
+            .field("version", &self.version)
+            .field("kind", &self.kind)
+            .field("id", &self.id)
+            .field("world", &self.world)
+            .field("operation", &self.operation)
+            .field("body_bytes", &self.body.len())
+            .finish()
+    }
+}
+
+/// Protocol failures have stable machine codes; application domain results are separate.
+#[derive(Debug, Clone, thiserror::Error)]
+#[error("{code}: {message}")]
+pub struct ProtocolError {
+    pub code: &'static str,
+    pub message: String,
+}
+impl ProtocolError {
+    pub(crate) fn new(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+    pub(crate) fn malformed() -> Self {
+        Self::new("bad_message", "invalid binary protocol message")
+    }
+}
+
+/// Reuses the core's bounded CBOR implementation for envelope/metadata tuples.
+#[derive(Debug)]
+pub struct Protocol {
+    store: WorldStore,
+    world: WorldId,
+    limits: EncodingLimits,
+}
+impl Protocol {
+    /// Constructs an isolated metadata context, never an application world.
+    pub fn new(max_bytes: usize) -> Result<Self, ProtocolError> {
+        let mut store = WorldStore::new()
+            .map_err(|_| ProtocolError::new("internal", "metadata context unavailable"))?;
+        let world = store
+            .create_world()
+            .map_err(|_| ProtocolError::new("internal", "metadata context unavailable"))?;
+        Ok(Self {
+            store,
+            world,
+            limits: EncodingLimits {
+                max_bytes,
+                max_depth: 32,
+                max_items: 32_768,
+                max_array_len: 4096,
+                max_string_bytes: max_bytes.min(256 * 1024),
+            },
+        })
+    }
+    pub fn encode_body(&self, ty: &ValueType, value: &Value) -> Result<Vec<u8>, ProtocolError> {
+        self.store
+            .world(self.world)
+            .map_err(|_| ProtocolError::malformed())?
+            .value_codec(self.limits)
+            .map_err(|_| ProtocolError::malformed())?
+            .encode(ty, value)
+            .map_err(|_| {
+                ProtocolError::new("message_limit", "invalid or oversized outgoing metadata")
+            })
+    }
+    pub fn decode_body(&self, ty: &ValueType, bytes: &[u8]) -> Result<Value, ProtocolError> {
+        self.store
+            .world(self.world)
+            .map_err(|_| ProtocolError::malformed())?
+            .value_codec(self.limits)
+            .map_err(|_| ProtocolError::malformed())?
+            .decode(ty, bytes)
+            .map_err(|_| ProtocolError::malformed())
+    }
+    pub fn encode(&self, envelope: &Envelope) -> Result<Vec<u8>, ProtocolError> {
+        self.encode_body(
+            &envelope_type(),
+            &tuple(vec![
+                Value::U16(envelope.version),
+                Value::U8(envelope.kind as u8),
+                Value::U64(envelope.id),
+                optional(envelope.world.map(Value::U64)),
+                Value::U16(envelope.operation),
+                Value::Bytes(envelope.body.clone()),
+            ]),
+        )
+    }
+    pub fn decode(&self, bytes: &[u8]) -> Result<Envelope, ProtocolError> {
+        let values = into_tuple(self.decode_body(&envelope_type(), bytes)?)?;
+        let mut values = values.into_iter();
+        let version = u16_value(values.next())?;
+        let kind = match u8_value(values.next())? {
+            0 => Kind::Request,
+            1 => Kind::Reply,
+            2 => Kind::Error,
+            3 => Kind::Notification,
+            _ => return Err(ProtocolError::malformed()),
+        };
+        let id = u64_value(values.next())?;
+        let world = match values.next() {
+            Some(Value::Option(value)) => value.map(|v| u64_value(Some(*v))).transpose()?,
+            _ => return Err(ProtocolError::malformed()),
+        };
+        let operation = u16_value(values.next())?;
+        let body = bytes_value(values.next())?;
+        Ok(Envelope {
+            version,
+            kind,
+            id,
+            world,
+            operation,
+            body,
+        })
+    }
+    /// Builds a request using a metadata descriptor; no application payload is decoded here.
+    pub fn request(
+        &self,
+        id: u64,
+        world: Option<u64>,
+        operation: u16,
+        ty: &ValueType,
+        value: &Value,
+    ) -> Result<Envelope, ProtocolError> {
+        Ok(Envelope {
+            version: VERSION,
+            kind: Kind::Request,
+            id,
+            world,
+            operation,
+            body: self.encode_body(ty, value)?,
+        })
+    }
+    pub(crate) fn error(
+        &self,
+        request: &Envelope,
+        error: ProtocolError,
+    ) -> Result<Envelope, ProtocolError> {
+        let mut message = error.message;
+        // Bound errors without splitting a UTF-8 scalar or including credentials.
+        if message.len() > 1024 {
+            let mut end = 1024;
+            while !message.is_char_boundary(end) {
+                end -= 1;
+            }
+            message.truncate(end);
+        }
+        Ok(Envelope {
+            version: VERSION,
+            kind: Kind::Error,
+            id: request.id,
+            world: request.world,
+            operation: request.operation,
+            body: self.encode_body(
+                &types(vec![text(), text()]),
+                &tuple(vec![
+                    Value::String(error.code.into()),
+                    Value::String(message),
+                ]),
+            )?,
+        })
+    }
+}
+
+fn envelope_type() -> ValueType {
+    types(vec![
+        primitive("u16"),
+        primitive("u8"),
+        primitive("u64"),
+        ValueType::Option(Box::new(primitive("u64"))),
+        primitive("u16"),
+        bytes(),
+    ])
+}
+pub fn primitive(name: &str) -> ValueType {
+    ValueType::Primitive(name.into())
+}
+pub fn text() -> ValueType {
+    primitive("string")
+}
+pub fn bytes() -> ValueType {
+    list(primitive("u8"))
+}
+pub fn list(value: ValueType) -> ValueType {
+    ValueType::List(Box::new(value))
+}
+pub fn types(values: Vec<ValueType>) -> ValueType {
+    ValueType::Tuple(values)
+}
+pub fn tuple(values: Vec<Value>) -> Value {
+    Value::Tuple(values)
+}
+pub fn optional(value: Option<Value>) -> Value {
+    Value::Option(value.map(Box::new))
+}
+pub fn option_type(value: ValueType) -> ValueType {
+    ValueType::Option(Box::new(value))
+}
+/// A structural filter: all/any/none presence predicates and optional local entity IDs.
+pub fn filter_type() -> ValueType {
+    let predicates = list(types(vec![primitive("u8"), text()]));
+    types(vec![
+        predicates.clone(),
+        predicates.clone(),
+        predicates,
+        option_type(list(primitive("u64"))),
+    ])
+}
+/// Structural query metadata: filter, fingerprinted projection columns and directed paths.
+pub fn query_type() -> ValueType {
+    types(vec![
+        filter_type(),
+        list(types(vec![text(), text()])),
+        list(types(vec![
+            list(types(vec![text(), primitive("bool")])),
+            filter_type(),
+        ])),
+    ])
+}
+pub fn into_tuple(value: Value) -> Result<Vec<Value>, ProtocolError> {
+    match value {
+        Value::Tuple(v) => Ok(v),
+        _ => Err(ProtocolError::malformed()),
+    }
+}
+pub fn into_list(value: Value) -> Result<Vec<Value>, ProtocolError> {
+    match value {
+        Value::List(v) => Ok(v),
+        Value::Bytes(v) => Ok(v.into_iter().map(Value::U8).collect()),
+        _ => Err(ProtocolError::malformed()),
+    }
+}
+pub fn u64_value(value: Option<Value>) -> Result<u64, ProtocolError> {
+    match value {
+        Some(Value::U64(v)) => Ok(v),
+        _ => Err(ProtocolError::malformed()),
+    }
+}
+pub fn u16_value(value: Option<Value>) -> Result<u16, ProtocolError> {
+    match value {
+        Some(Value::U16(v)) => Ok(v),
+        _ => Err(ProtocolError::malformed()),
+    }
+}
+pub fn u8_value(value: Option<Value>) -> Result<u8, ProtocolError> {
+    match value {
+        Some(Value::U8(v)) => Ok(v),
+        _ => Err(ProtocolError::malformed()),
+    }
+}
+pub fn text_value(value: Option<Value>) -> Result<String, ProtocolError> {
+    match value {
+        Some(Value::String(v)) => Ok(v),
+        _ => Err(ProtocolError::malformed()),
+    }
+}
+pub fn bytes_value(value: Option<Value>) -> Result<Vec<u8>, ProtocolError> {
+    match value {
+        Some(Value::Bytes(v)) => Ok(v),
+        _ => Err(ProtocolError::malformed()),
+    }
+}
+
+/// Operation numbers for the implemented protocol. Reserved numbers are rejected.
+pub mod op {
+    pub const HELLO: u16 = 0;
+    pub const WORLDS: u16 = 1;
+    pub const SCHEMAS: u16 = 2;
+    pub const INSTALL: u16 = 3;
+    pub const CREATE_ENTITY: u16 = 4;
+    pub const DELETE_ENTITY: u16 = 5;
+    pub const GET_COMPONENT: u16 = 6;
+    pub const SET_COMPONENT: u16 = 7;
+    pub const REMOVE_COMPONENT: u16 = 8;
+    pub const QUERY: u16 = 9;
+    pub const ATTACH_BEHAVIOUR: u16 = 10;
+    pub const DETACH_BEHAVIOUR: u16 = 11;
+    pub const DECLARE_SINGLETON: u16 = 12;
+    pub const REMOVE_SINGLETON: u16 = 13;
+    pub const REGISTER: u16 = 14;
+    pub const UNREGISTER: u16 = 15;
+    pub const LIFECYCLE: u16 = 16;
+    pub const REPORT_LIFECYCLE: u16 = 17;
+    pub const RELATIONSHIP: u16 = 18;
+    pub const INSTANCES: u16 = 19;
+    pub const LIFECYCLE_CHANGED: u16 = 100;
+}

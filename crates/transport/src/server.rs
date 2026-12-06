@@ -1,0 +1,202 @@
+use crate::{
+    ConfigError, CredentialGrant, ServerConfig,
+    protocol::{Envelope, ProtocolError},
+    state::Host,
+};
+use axum::{
+    Router,
+    extract::{
+        State, WebSocketUpgrade,
+        ws::{Message, WebSocket},
+    },
+    http::{HeaderMap, StatusCode},
+    response::{IntoResponse, Response},
+    routing::get,
+};
+use framework_runtime_core::WorldStore;
+use std::sync::{Arc, atomic::Ordering};
+use tokio::{
+    sync::{OwnedSemaphorePermit, mpsc, watch},
+    time::{Instant, MissedTickBehavior, interval_at, timeout},
+};
+
+/// Embeddable network adapter. Its router exposes only `/v1/ws`, with no REST world API.
+#[derive(Clone)]
+pub struct Server {
+    host: Arc<Host>,
+}
+impl Server {
+    /// Takes ownership of loaded worlds and explicit credential grants.
+    /// No world is started by constructing the server.
+    pub fn new(
+        store: WorldStore,
+        grants: Vec<CredentialGrant>,
+        config: ServerConfig,
+    ) -> Result<Self, ConfigError> {
+        Ok(Self {
+            host: Arc::new(Host::new(store, grants, config)?),
+        })
+    }
+    /// Creates a router for an embedding host's HTTP listener/TLS boundary.
+    pub fn router(&self) -> Router {
+        Router::new()
+            .route("/v1/ws", get(upgrade))
+            .with_state(self.host.clone())
+    }
+    /// Rejects new sessions, disconnects existing sessions and releases their registrations.
+    pub fn shutdown(&self) {
+        self.host.closing.store(true, Ordering::Release);
+        let _ = self.host.shutdown.send(true);
+        if let Ok(mut state) = self.host.state.lock() {
+            let ids: Vec<_> = state.sessions.keys().cloned().collect();
+            for id in ids {
+                state.disconnect(&id);
+            }
+        }
+    }
+}
+
+async fn upgrade(
+    State(host): State<Arc<Host>>,
+    headers: HeaderMap,
+    ws: WebSocketUpgrade,
+) -> Response {
+    if host.closing.load(Ordering::Acquire) {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    let browser = match headers.get("origin") {
+        None => false,
+        Some(origin) => match origin.to_str() {
+            Ok(origin)
+                if host
+                    .config
+                    .allowed_origins
+                    .iter()
+                    .any(|allowed| allowed == origin) =>
+            {
+                true
+            }
+            _ => return StatusCode::FORBIDDEN.into_response(),
+        },
+    };
+    let Ok(slot) = host.slots.clone().try_acquire_owned() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let max = host.config.max_message_bytes;
+    ws.max_message_size(max)
+        .max_frame_size(max)
+        .write_buffer_size(0)
+        .max_write_buffer_size(max * 2)
+        .on_upgrade(move |socket| session(host, socket, browser, slot))
+}
+
+struct SessionLease {
+    host: Arc<Host>,
+    id: Option<Vec<u8>>,
+}
+impl Drop for SessionLease {
+    fn drop(&mut self) {
+        if let (Some(id), Ok(mut state)) = (&self.id, self.host.state.lock()) {
+            state.disconnect(id);
+        }
+    }
+}
+
+async fn send(
+    host: &Host,
+    socket: &mut WebSocket,
+    envelope: &Envelope,
+) -> Result<(), ProtocolError> {
+    let bytes = host.protocol.encode(envelope)?;
+    send_message(host, socket, Message::Binary(bytes.into())).await
+}
+
+async fn send_message(
+    host: &Host,
+    socket: &mut WebSocket,
+    message: Message,
+) -> Result<(), ProtocolError> {
+    timeout(host.config.io_timeout, socket.send(message))
+        .await
+        .map_err(|_| ProtocolError::new("timeout", "socket write timed out"))?
+        .map_err(|_| ProtocolError::new("disconnected", "socket write failed"))
+}
+
+async fn session(
+    host: Arc<Host>,
+    mut socket: WebSocket,
+    browser: bool,
+    _slot: OwnedSemaphorePermit,
+) {
+    let mut lease = SessionLease {
+        host: host.clone(),
+        id: None,
+    };
+    let mut shutdown = host.shutdown.subscribe();
+    let (output, mut outgoing) = mpsc::channel(host.config.output_queue);
+    let (kill, mut killed) = watch::channel(false);
+    let first = tokio::select! {
+        _ = shutdown.changed() => return,
+        first = timeout(host.config.handshake_timeout, socket.recv()) => first,
+    };
+    let Ok(Some(Ok(Message::Binary(bytes)))) = first else {
+        return;
+    };
+    let Ok(request) = host.protocol.decode(&bytes) else {
+        return;
+    };
+    let (id, reply) = match host.authenticate(&request, browser, output, kill) {
+        Ok(authenticated) => authenticated,
+        Err(error) => {
+            if let Ok(reply) = host.protocol.error(&request, error) {
+                let _ = send(&host, &mut socket, &reply).await;
+            }
+            return;
+        }
+    };
+    lease.id = Some(id.clone());
+    drop(request);
+    drop(bytes);
+    if send(&host, &mut socket, &reply).await.is_err() {
+        return;
+    }
+    let mut heartbeat = interval_at(
+        Instant::now() + host.config.heartbeat_interval,
+        host.config.heartbeat_interval,
+    );
+    heartbeat.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut ping_sequence = 0u64;
+    let mut awaiting_pong = None;
+    loop {
+        if *killed.borrow() || *shutdown.borrow() {
+            break;
+        }
+        tokio::select! {
+            _ = heartbeat.tick() => {
+                if awaiting_pong.is_some() { break; }
+                let Some(next) = ping_sequence.checked_add(1) else { break; };
+                ping_sequence = next;
+                let payload = next.to_be_bytes().to_vec();
+                awaiting_pong = Some(payload.clone());
+                if send_message(&host, &mut socket, Message::Ping(payload.into())).await.is_err() { break; }
+            }
+            _ = shutdown.changed() => break,
+            _ = killed.changed() => break,
+            notification = outgoing.recv() => match notification {
+                Some(notification) => if send(&host, &mut socket, &notification).await.is_err() { break; },
+                None => break,
+            },
+            incoming = socket.recv() => {
+                let request = match incoming {
+                    Some(Ok(Message::Binary(bytes))) => match host.protocol.decode(&bytes) { Ok(request) => request, Err(_) => break },
+                    Some(Ok(Message::Ping(_))) => continue,
+                    Some(Ok(Message::Pong(payload))) => { if awaiting_pong.as_deref() == Some(payload.as_ref()) { awaiting_pong = None; } continue; }
+                    _ => break,
+                };
+                let result = host.dispatch(&id, &request);
+                let reply = match result { Ok(reply) => reply, Err(error) => match host.protocol.error(&request, error) { Ok(reply) => reply, Err(_) => break } };
+                if send(&host, &mut socket, &reply).await.is_err() { break; }
+            }
+        }
+    }
+}

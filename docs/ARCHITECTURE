@@ -65,6 +65,15 @@ without allowing generic serializer defaults to define application semantics.
 Rationale: bulk transport should not change an application's logical value type or
 force large assets and continuous streams into the same representation.
 
+Use versioned binary CBOR envelopes with explicit world context and correlated
+requests. Authenticate host-issued credentials scoped to worlds and coarse session
+capabilities. Credential classification and browser restrictions are enforced by the
+server; client claims cannot grant native execution. Reconnection creates fresh
+transient ownership without replaying requests or restoring registrations/readiness.
+
+Rationale: one bounded session boundary can expose the same world engine to independent
+native plugins and browser inspection while preserving world and execution isolation.
+
 ## State and execution boundary
 
 Use authoritative in-memory world state initially, with regular persistence.
@@ -106,7 +115,7 @@ guarantees rather than assumptions about WebSocket, Tokio or WASM.
 
 The handoff does not settle identifier representation, schema compatibility and
 fingerprints, relationship edge rules, reference deletion/rebinding, general transaction
-scope, durability acknowledgements, protocol envelope encoding
+scope, durability acknowledgements, credential provisioning/revocation
 or stream delivery guarantees. Suggested defaults remain proposals. Track resolution
 with the relevant implementation issue; document a resulting architectural decision
 here only when it changes these boundaries.

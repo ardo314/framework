@@ -181,9 +181,9 @@ assert_eq!(world.behaviour_status(&behaviour)?, InstanceStatus::Unavailable);
 # }
 ```
 
-These are local engine operations. A later transport/session adapter must invoke
-disconnect on connection loss; dropping a copied connection handle does not do so.
-There are no callbacks, network sessions, health probes or dispatch in this slice.
+These are local engine operations. The [WebSocket adapter](protocol.md) invokes
+disconnect on session loss; dropping a copied core connection handle does not do so.
+The core itself owns no callbacks, network sessions, health probes or dispatch.
 Invocation routing is issue #12. The local [lifecycle API](lifecycle.md) separates
 registration from execution permission: new worlds are inactive, start is immediate,
 and ready plugins can execute independently. Systems are declared/registered but

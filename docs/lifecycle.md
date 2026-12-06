@@ -110,9 +110,9 @@ Unregistering a concrete implementation does not cancel an already admitted unit
 by a still-live connection. Per-call routing, dispatch fencing/replacement behavior,
 deadlines, cancellation delivery, completion tracking and late-result handling belong
 to #12. This local API performs no dispatch and retains no in-flight task registry.
-Network lifecycle request/report transport belongs to #11; no automatic timer converts
-silence to Ready or Failed. Host policy may detect timeouts and report/disconnect, but
-cannot infer hardware suspension.
+The [WebSocket adapter](protocol.md) delivers lifecycle notifications and fenced
+reports. No automatic timer converts silence to Ready or Failed: its heartbeat policy
+can disconnect an unresponsive session, but cannot infer hardware suspension.
 
 ## Reconstruction and hardware
 

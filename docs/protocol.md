@@ -1,0 +1,216 @@
+# WebSocket protocol and authenticated world operations
+
+`framework-transport` is an embeddable Rust adapter around the synchronous world
+engine. It provides only `/v1/ws`; there is no duplicate REST world API. HTTP bulk
+transfer is #16/#17. Invocation dispatch, subscriptions, events and streams remain
+#12–#15. A configured standalone runtime, complete SDKs and deployment operations
+remain #20–#25.
+
+```rust,no_run
+use framework_runtime_core::WorldStore;
+use framework_transport::{Capability, CredentialGrant, ParticipantKind, Server, ServerConfig};
+
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut store = WorldStore::new()?;
+    let world = store.create_world()?; // Remains inactive and editable.
+    let token = std::env::var("FRAMEWORK_TOKEN")?;
+    let grant = CredentialGrant::new(&token, ParticipantKind::Native, [world], [
+        Capability::Read, Capability::Write, Capability::InstallSchema,
+        Capability::Execute, Capability::Lifecycle,
+    ])?;
+    let server = Server::new(store, vec![grant], ServerConfig::default())?;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:7760").await?;
+    axum::serve(listener, server.router()).await?;
+    Ok(())
+}
+```
+
+The host provisions unpredictable credentials (32..512 non-whitespace ASCII bytes),
+loaded worlds, listener/TLS boundary and exact permitted browser Origins. The example
+binds loopback. `Server::shutdown()` rejects new sessions and releases registrations;
+the embedding host separately stops its listener. Credential provisioning, rotation,
+fine-grained ACLs and revocation policy are not implemented here.
+
+## Envelope and handshake
+
+Each WebSocket binary message contains one CBOR array:
+
+`[version:u16, kind:u8, id:u64, world:option<u64>, operation:u16, body:bytes]`
+
+The metadata mapping reuses the bounded value profile: shortest integer/length headers,
+definite arrays and strings, and option `[]`/`[value]`. Body bytes contain a second,
+operation-specific CBOR value. Application component bytes inside that body remain
+separate values with their own exact schema context. Reflection includes existing
+canonical JSON artifact bytes; it does not invent a replacement schema format.
+
+Kind 0 is request, 1 reply, 2 framework error and 3 unsolicited notification. Version
+is currently 1. Accepted version-1 client request IDs are nonzero and strictly
+increasing for the entire session; failed operations also consume their IDs.
+Replies/errors copy the request ID, world and
+operation. Notifications use ID 0. Client reply/notification frames are rejected.
+There is no response cache or automatic replay. For example, a CreateEntity request
+with ID 1, world handle 1 and empty-tuple body has exact hex `860100018101044180`.
+
+The first request must be Hello (operation 0), version 1 and world None. Its body is:
+
+`[token:text, offered_versions:list<u16>, value_profiles:list<text>, requested_caps:list<u8>]`
+
+The server requires protocol 1 and `framework-value-cbor-v1`. Capabilities are 0 Read,
+1 Write, 2 InstallSchema, 3 Execute and 4 Lifecycle. A direct `list<u8>` is a CBOR byte
+string, including capability lists. Negotiated capabilities are the intersection with
+the credential grant; requesting extra permissions cannot upgrade the session.
+
+Hello replies with:
+
+`[session:bytes, negotiated_caps:list<u8>, authorized_worlds:list<u64>, max_message_bytes:u32, max_pending:u16, value_profile:text]`
+
+The session is a fresh 24-byte execution-local identity (random server nonce plus a
+checked session counter). World handles are nonzero opaque server-lifetime numbers
+assigned to loaded worlds and filtered by the grant. They expose no core store/world
+counters and are not portable identities. All later world operations require an
+authorized world handle; absent, unknown and unauthorized handles return the same
+`world_forbidden` error. Hello and Worlds use world None. Hosts provision worlds;
+this protocol does not create/delete worlds or automatically extend grants.
+
+Bearer credentials travel only in Hello, not URLs, cookies or HTTP headers. Grants
+store token hashes and compare fixed-size digests in constant time. Debug output
+omits envelope bodies and credential hashes; handshake buffers are released after
+authentication. Invalid authentication/negotiation closes the socket after an error
+when a valid envelope is available. Malformed envelopes/text frames close it without
+attempting to recover a request ID.
+
+Browser credentials can never grant Execute, even when used without Origin. Any
+connection supplying an Origin must match the host's exact allowlist and is further
+restricted from Execute, even with a native credential. Native credentials are issued
+by the host; no client-supplied role declaration or SDK convention grants execution.
+Registration/unregistration and lifecycle reports require negotiated Execute on the
+server, including raw protocol attempts. Browser read/write grants remain possible.
+
+## Operation bodies
+
+Notation: `U` = u64, `T` = text, `B` = byte string, `O<X>` = option, `L<X>` = list.
+Tuples are arrays; `[]` means the empty tuple. Component schema references always
+contain the exact component ID and owning package fingerprint. Acknowledgements
+confirm in-memory application, not disk durability.
+
+| Code | Operation and capability | Request body | Reply body |
+| --- | --- | --- | --- |
+| 1 | Worlds, authenticated | `[]` | `L<U>` authorized handles |
+| 2 | Schemas/reflection, Read | `[]` | `L<[package:T,fingerprint:T,canonical_json:B]>` |
+| 3 | InstallSchema, InstallSchema | `[sources:L<T>]` | `[]` |
+| 4 | CreateEntity, Write | `[]` | local entity `U` |
+| 5 | DeleteEntity, Write | `[entity:U]` | `[]` |
+| 6 | GetComponent, Read | `[entity:U,type:T,fingerprint:T]` | `[value:O<B>,revision:B]` |
+| 7 | SetComponent, Write | `[entity:U,type:T,fingerprint:T,value:B,expected:O<B>]` | `[]` |
+| 8 | RemoveComponent, Write | `[entity:U,type:T,fingerprint:T,expected:O<B>]` | changed `bool` |
+| 9 | Query, Read | `[Filter,columns:L<[type:T,fingerprint:T]>,paths:L<Path>]` | `[columns,L<[entity:U,cells:L<O<B>>]>]` |
+| 10 | AttachBehaviour, Write | `[entity:U,concrete:T]` | `[]` |
+| 11 | DetachBehaviour, Write | `[entity:U,concrete:T]` | changed `bool` |
+| 12 | DeclareSingleton, Write | `[kind:u8,concrete:T]` | `[]` |
+| 13 | RemoveSingleton, Write | `[kind:u8,concrete:T]` | changed `bool` |
+| 14 | Register, Execute | `[concrete:T]` | `[state:u8,generation:U]` |
+| 15 | Unregister, Execute | `[concrete:T]` | `[state:u8,generation:U]` |
+| 16 | Lifecycle, Read for inspection / Lifecycle for transitions | `[action:u8]` | `[state:u8,generation:U]` |
+| 17 | ReportLifecycle, Execute | `[generation:U,status:u8,message:T]` | `[]` |
+| 18 | Relationship, Write for changes / Read for enumeration | `[action:u8,source:U,type:T,target:U]` | changed `bool` or `L<[source:U,type:T,target:U]>` |
+| 19 | Instances/diagnostics, Read | `[entity:O<U>]` | `[behaviours,services,systems,reports]` as below |
+
+Schema installation compiles 1..16 supplied IDL texts, including their complete exact
+dependency set, then atomically installs validated compiler objects. It reads no client
+filesystem paths and does not deserialize arbitrary canonical JSON as trusted metadata.
+Identical packages are idempotent; conflicting fingerprints fail before installation.
+
+GetComponent returns an opaque session-scoped revision handle for both present and
+absent components. Expected None is an unconditional write/removal. Expected Some
+requires a retained handle for that exact session/world/entity/type and then performs
+the core revision comparison. Reconnect invalidates old handles. Storage is bounded
+with FIFO eviction, so an evicted handle returns `revision_handle`; read again to obtain
+one. A stale retained core token returns `revision_conflict`. Core absence-token rules
+remain those in [mutations.md](mutations.md). No wire snapshot or transaction is implied.
+There is currently no multi-operation batch endpoint; individual requests are serialized.
+
+`Filter = [all:L<[kind:u8,id:T]>, any:L<[kind:u8,id:T]>, none:L<[kind:u8,id:T]>, entities:O<L<U>>]`.
+Presence kinds are component 0, behaviour 1 and implemented interface 2. A missing
+identity in a query restriction is simply absent. `Path = [steps:L<[relationship:T,
+incoming:bool]>, target:Filter]`; false follows outgoing edges. Root entities appear
+once, with optional cells in projection order. Each query observes one consistent
+world read, materializes owned bounded response bytes and releases world access before
+network I/O. Results exceeding limits fail rather than silently truncate. There are
+no retained wire cursors/snapshots; large scans require narrower queries or host limits.
+
+Singleton kind is service 0 or system 1. Lifecycle action 0 inspects, 1 starts/resumes,
+2 pauses and 3 stops; state is Inactive 0, Running 1, Paused 2. Report status is Pending
+0, Ready 1 or Failed 2. Failed messages are limited to 4096 UTF-8 bytes. Registration
+creates one transient owner per session/world, never an entity attachment or singleton.
+It returns current lifecycle information so a new/reconnected plugin can acknowledge
+readiness. A stale generation cannot acknowledge a newer lifecycle request. No operation
+dispatches application code or schedules a system.
+
+Instances optionally restricts behaviour inspection to one existing entity. Behaviour
+rows are `[entity:U,concrete:T,availability:u8]`; service/system rows are
+`[concrete:T,availability:u8]`. Availability is Unavailable 1 or Available 2 and remains
+independent of lifecycle readiness. Reports are cooperative `[status:u8,message:T]`
+diagnostics without public provider identities, not health/device-state guarantees.
+
+Relationship action 0 adds and 1 removes the directed tuple; action 2 enumerates all
+edges and ignores other fields (use `0,"",0`). Deleting an entity removes its incident
+edges atomically, retaining references elsewhere. Instance removal still requires
+unregistering any referencing concrete implementation first.
+
+## Notifications, teardown and resource bounds
+
+Lifecycle target changes push operation 100 notifications with body
+`[state:u8,generation:U]` to authorized Read/Execute sessions in that world. Same-target
+idempotent operations do not emit another request. Per-connection readiness is reset
+by the core. Pending/failed peers do not delay start. These are lifecycle notifications,
+not reactive query subscriptions or application events.
+
+Defaults are 1 MiB per assembled message/frame, 64 upgraded connections (including
+unauthenticated handshakes), 64 hosted worlds, one processed request per connection,
+16 queued notifications, 256 revision handles per session, and 128 query/metadata rows.
+The envelope/metadata decoder additionally bounds depth to 32, items to 32,768, arrays
+to 4096 and strings to at most 256 KiB. Core query work remains bounded; encoded query,
+reflection and instance payloads reserve half the message budget before cloning data.
+Application inline values use the core codec with the configured message byte limit.
+
+Handshake timeout is 5 seconds and each socket write timeout is 10 seconds. Pings are
+sent every 15 seconds; a matching Pong must arrive before the following interval or
+the session is disconnected. Clients must keep driving their WebSocket reader/control
+frames. These are transport liveness signals, not proof of plugin health or physical
+shutdown. Configured intervals/timeouts must be positive and no longer than one hour.
+
+No per-message task is spawned: each connection decodes/executes one state request,
+releases the world mutex, then writes its response. TCP/WebSocket flow control and
+timeouts bound a stalled peer; pending method dispatch concurrency remains #12. A full
+notification queue disconnects that session and immediately releases its registrations.
+There is no unbounded event history or automatic silent notification drop/resync.
+
+EOF, protocol failure, heartbeat/write timeout, task cancellation, queue overflow and
+explicit server shutdown release every execution connection owned by the session.
+Data, declarations and world lifecycle target survive. Reconnect authenticates again,
+gets a fresh session identity and must explicitly register and acknowledge readiness.
+Requests are never replayed automatically; if a connection dies after mutation but
+before its reply, the change may have committed in memory. There is no exactly-once,
+durability or cross-session retry guarantee.
+
+Framework errors use kind 2 with body `[code:T,message:T]`, correlated to valid requests.
+Messages are bounded to 1024 UTF-8 bytes. Codes distinguish authentication/version,
+request ordering, authorization/world context, schema fingerprint, revision-handle and
+revision-conflict errors, malformed payloads, result limits and core world failures.
+IDL domain results belong to later invocation payloads and are not framework errors.
+
+## Validation and continuation
+
+`cargo test -p framework-transport` exercises actual loopback WebSockets, including
+schema/state/query round trips, exact fingerprints, lost-update prevention, raw browser
+registration denial, Origin restrictions, cross-world attempts, reconnect ownership,
+stale lifecycle reports, unsolicited notifications, heartbeat expiry, malformed/oversize
+messages, connection limits and query/revision bounds. A deterministic stalled-queue
+test verifies teardown preserves world data. Envelope bytes are pinned independently.
+
+The adapter exposes the operations listed above. Stream/event/subscription/call routing,
+transparent bulk HTTP values, durable blobs, persistence, full SDKs and production host
+configuration remain in their milestone issues. Wire batch mutation and pagination
+are not advertised; their extensions must preserve the established core consistency
+contracts rather than silently adding transaction or retained-snapshot guarantees.
