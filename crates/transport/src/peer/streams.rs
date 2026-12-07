@@ -199,10 +199,10 @@ impl Hub {
         };
         let mut state = self.state.lock().map_err(|_| PeerError::Closed)?;
         if role > 1
-            || !state
+            || state
                 .scopes
                 .get(&(key.call, role))
-                .is_some_and(|s| s.world == world)
+                .is_none_or(|s| s.world != world)
         {
             return Err(PeerError::Protocol);
         }
