@@ -9,6 +9,7 @@ pub mod protocol;
 mod routing;
 mod server;
 mod state;
+mod subscriptions;
 mod task;
 
 pub use config::{Capability, ConfigError, CredentialGrant, ParticipantKind, ServerConfig};

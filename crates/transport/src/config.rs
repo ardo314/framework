@@ -92,6 +92,11 @@ pub struct ServerConfig {
     pub output_queue: usize,
     pub revision_handles: usize,
     pub max_query_results: usize,
+    /// Total active subscriptions, including terminal notifications awaiting delivery.
+    pub max_subscriptions: usize,
+    pub subscriptions_per_session: usize,
+    /// Unsent change frames per subscription; overflow requires a fresh snapshot.
+    pub subscription_queue: usize,
     pub handshake_timeout: Duration,
     pub io_timeout: Duration,
     /// Ping interval; a matching Pong must arrive before the following interval.
@@ -115,6 +120,9 @@ impl Default for ServerConfig {
             output_queue: 16,
             revision_handles: 256,
             max_query_results: 128,
+            max_subscriptions: 256,
+            subscriptions_per_session: 16,
+            subscription_queue: 8,
             handshake_timeout: Duration::from_secs(5),
             io_timeout: Duration::from_secs(10),
             heartbeat_interval: Duration::from_secs(15),
@@ -141,6 +149,12 @@ impl ServerConfig {
             || self.revision_handles > 4096
             || self.max_query_results == 0
             || self.max_query_results > 4096
+            || self.max_subscriptions == 0
+            || self.max_subscriptions > 4096
+            || self.subscriptions_per_session == 0
+            || self.subscriptions_per_session > self.max_subscriptions
+            || self.subscription_queue == 0
+            || self.subscription_queue > 1024
             || self.handshake_timeout.is_zero()
             || self.io_timeout.is_zero()
             || self.heartbeat_interval.is_zero()

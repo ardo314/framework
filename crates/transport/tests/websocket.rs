@@ -25,6 +25,9 @@ const SCHEMA: &str = "package test:wire@1.0.0; component counter { value: u64 } 
 const COMPONENT: &str = "test:wire@1.0.0/counter";
 const DEVICE: &str = "test:wire@1.0.0/device";
 
+#[path = "websocket/subscriptions.rs"]
+mod subscriptions;
+
 struct Fixture {
     server: Server,
     task: JoinHandle<()>,
@@ -295,15 +298,6 @@ fn empty_filter() -> Value {
     ])
 }
 
-fn instances_type() -> ValueType {
-    types(vec![
-        list(types(vec![primitive("u64"), text(), primitive("u8")])),
-        list(types(vec![text(), primitive("u8")])),
-        list(types(vec![text(), primitive("u8")])),
-        list(types(vec![primitive("u8"), text()])),
-    ])
-}
-
 #[tokio::test]
 async fn authenticated_schema_state_query_and_conditional_writes_round_trip() {
     let fixture = Fixture::new(ServerConfig::default()).await;
@@ -531,7 +525,7 @@ async fn lifecycle_notifications_are_unsolicited_and_stale_acknowledgements_are_
         )
         .await;
     let diagnostics =
-        protocol::into_tuple(controller.decode(&diagnostic, instances_type())).unwrap();
+        protocol::into_tuple(controller.decode(&diagnostic, protocol::instances_type())).unwrap();
     assert_eq!(
         diagnostics[3],
         Value::List(vec![tuple(vec![
@@ -788,7 +782,8 @@ async fn attachments_singletons_relationship_paths_and_deletion_use_the_same_wor
             tuple(vec![protocol::optional(Some(Value::U64(a)))]),
         )
         .await;
-    let instances = protocol::into_tuple(client.decode(&instances, instances_type())).unwrap();
+    let instances =
+        protocol::into_tuple(client.decode(&instances, protocol::instances_type())).unwrap();
     assert_eq!(
         instances[0],
         Value::List(vec![tuple(vec![
@@ -1044,9 +1039,10 @@ async fn heartbeat_expiry_releases_unresponsive_execution_ownership() {
                     tuple(vec![protocol::optional(Some(Value::U64(entity)))]),
                 )
                 .await;
-            let mut fields = protocol::into_tuple(observer.decode(&reply, instances_type()))
-                .unwrap()
-                .into_iter();
+            let mut fields =
+                protocol::into_tuple(observer.decode(&reply, protocol::instances_type()))
+                    .unwrap()
+                    .into_iter();
             let behaviours = protocol::into_list(fields.next().unwrap()).unwrap();
             let fields = protocol::into_tuple(behaviours[0].clone()).unwrap();
             if fields[2] == Value::U8(1) {

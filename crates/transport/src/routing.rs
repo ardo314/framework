@@ -340,6 +340,7 @@ impl Host {
                     .checked_add(self.config.call_poll_interval)
                     .unwrap_or(now);
                 state.maintain_calls(now);
+                state.flush_subscriptions();
             }
         }
     }
