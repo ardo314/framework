@@ -10,10 +10,19 @@ struct Pending {
     operation: u16,
     deadline: Instant,
     response: oneshot::Sender<Result<Envelope, PeerError>>,
+    admission: Option<oneshot::Sender<Result<StreamScope, PeerError>>>,
+    stream_key: Option<crate::streams::Key>,
     _permit: OwnedSemaphorePermit,
 }
 type Completion = (Envelope, Result<ResponsePacket, oneshot::error::RecvError>);
+enum Deferred {
+    Request(Command),
+    Automatic(Option<u64>, u16, ValueType, Value),
+}
 struct Driver {
+    deferred: std::collections::VecDeque<Deferred>,
+    peer: Peer,
+    automatic: std::collections::BTreeSet<u64>,
     protocol: Arc<Protocol>,
     config: PeerConfig,
     worlds: Vec<u64>,
@@ -40,7 +49,22 @@ impl Driver {
         Ok(self.next)
     }
     fn request(&mut self, command: Command) -> Result<Option<oneshot::Sender<()>>, PeerError> {
-        let (world, operation, body, response, started, permit) = match command {
+        let streaming = matches!(&command, Command::Request { operation, .. } if matches!(*operation,
+            op::STREAM_CREDIT | op::STREAM_ITEM | op::STREAM_END | op::STREAM_FINISH | op::STREAM_CANCEL));
+        let reserve = usize::from(self.writer.max_capacity() > 1);
+        if self.writer.capacity() == 0 || (streaming && self.writer.capacity() <= reserve) {
+            if self.deferred.len()
+                >= self
+                    .config
+                    .max_streams
+                    .saturating_mul(usize::from(self.config.stream_window) + 3)
+            {
+                return Err(PeerError::Limit);
+            }
+            self.deferred.push_back(Deferred::Request(command));
+            return Ok(None);
+        }
+        let (world, operation, body, response, started, permit, admission) = match command {
             Command::Request {
                 world,
                 operation,
@@ -48,7 +72,8 @@ impl Driver {
                 response,
                 started,
                 permit,
-            } => (world, operation, body, response, started, permit),
+                admission,
+            } => (world, operation, body, response, started, permit, admission),
             Command::Close(done) => return Ok(Some(done)),
         };
         if response.is_closed() {
@@ -68,11 +93,35 @@ impl Driver {
             let _ = response.send(Err(error.clone()));
             return Err(error);
         }
+        let stream_key = if matches!(
+            operation,
+            op::STREAM_ITEM | op::STREAM_CREDIT | op::STREAM_END | op::STREAM_FINISH
+        ) {
+            let shape = match operation {
+                op::STREAM_ITEM => protocol::stream_item_type(),
+                op::STREAM_CREDIT => protocol::stream_credit_type(),
+                op::STREAM_END => protocol::stream_end_type(),
+                _ => types(vec![protocol::stream_key_type()]),
+            };
+            protocol::into_tuple(
+                self.protocol
+                    .decode_body(&shape, &envelope.body)
+                    .map_err(|_| PeerError::Protocol)?,
+            )
+            .map_err(|_| PeerError::Protocol)?
+            .into_iter()
+            .next()
+            .and_then(|v| crate::streams::Key::decode(v).ok())
+        } else {
+            None
+        };
         self.pending.insert(
             id,
             Pending {
                 world,
                 operation,
+                admission,
+                stream_key,
                 deadline: Instant::now() + self.config.request_timeout,
                 response,
                 _permit: permit,
@@ -90,7 +139,26 @@ impl Driver {
                 if envelope.id == 0 || envelope.id > self.next {
                     return Err(PeerError::Protocol);
                 }
+                if self.automatic.remove(&envelope.id) {
+                    if envelope.kind == Kind::Error {
+                        let fields = protocol::into_tuple(
+                            self.protocol
+                                .decode_body(&types(vec![text(), text()]), &envelope.body)
+                                .map_err(|_| PeerError::Protocol)?,
+                        )
+                        .map_err(|_| PeerError::Protocol)?;
+                        let code = protocol::text_value(fields.into_iter().next())
+                            .map_err(|_| PeerError::Protocol)?;
+                        if code != "stream_ended" {
+                            return Err(PeerError::Protocol);
+                        }
+                    }
+                    return Ok(());
+                }
                 if let Some(pending) = self.pending.remove(&envelope.id) {
+                    if let Some(admission) = pending.admission {
+                        let _ = admission.send(Err(PeerError::Protocol));
+                    }
                     if pending.world != envelope.world || pending.operation != envelope.operation {
                         return Err(PeerError::Protocol);
                     }
@@ -123,6 +191,17 @@ impl Driver {
                     .push(Box::pin(async move { (header, completion.await) }));
                 self.events
                     .try_send(PeerEvent::Invocation(IncomingCall {
+                        stream_scope: if self.peer.streams.has_scope(envelope.world, envelope.id, 1)
+                        {
+                            Some(self.peer.streams.scope(
+                                self.peer.clone(),
+                                envelope.world.ok_or(PeerError::Protocol)?,
+                                envelope.id,
+                                1,
+                            )?)
+                        } else {
+                            None
+                        },
                         request: envelope,
                         cancellation: Cancellation { receiver },
                         response: Some(response),
@@ -132,6 +211,69 @@ impl Driver {
             Kind::Notification => {
                 if envelope.id != 0 {
                     return Err(PeerError::Protocol);
+                }
+                if envelope.operation == op::STREAM_SCOPE {
+                    let mut v = protocol::into_tuple(
+                        self.protocol
+                            .decode_body(&protocol::stream_scope_type(), &envelope.body)
+                            .map_err(|_| PeerError::Protocol)?,
+                    )
+                    .map_err(|_| PeerError::Protocol)?
+                    .into_iter();
+                    let request = protocol::u64_value(v.next()).map_err(|_| PeerError::Protocol)?;
+                    let call = protocol::u64_value(v.next()).map_err(|_| PeerError::Protocol)?;
+                    let role = protocol::u8_value(v.next()).map_err(|_| PeerError::Protocol)?;
+                    let scope = self.peer.streams.scope(
+                        self.peer.clone(),
+                        envelope.world.ok_or(PeerError::Protocol)?,
+                        call,
+                        role,
+                    )?;
+                    if role == 0 {
+                        if let Some(pending) = self.pending.get_mut(&request) {
+                            if let Some(admission) = pending.admission.take() {
+                                let _ = admission.send(Ok(scope));
+                            }
+                        }
+                    }
+                    return Ok(());
+                }
+                if envelope.operation == op::STREAM_SCOPE_END {
+                    let mut v = protocol::into_tuple(
+                        self.protocol
+                            .decode_body(&protocol::stream_scope_end_type(), &envelope.body)
+                            .map_err(|_| PeerError::Protocol)?,
+                    )
+                    .map_err(|_| PeerError::Protocol)?
+                    .into_iter();
+                    let call = protocol::u64_value(v.next()).map_err(|_| PeerError::Protocol)?;
+                    let role = protocol::u8_value(v.next()).map_err(|_| PeerError::Protocol)?;
+                    let reason = protocol::text_value(v.next()).map_err(|_| PeerError::Protocol)?;
+                    self.peer.streams.end(
+                        envelope.world.ok_or(PeerError::Protocol)?,
+                        call,
+                        role,
+                        reason,
+                    )?;
+                    return Ok(());
+                }
+                if matches!(
+                    envelope.operation,
+                    op::STREAM_OPEN | op::STREAM_CREDITED | op::STREAM_DATA | op::STREAM_EOF
+                ) {
+                    if let Some((operation, value)) =
+                        self.peer
+                            .streams
+                            .receive(&envelope, &self.protocol, &self.config)?
+                    {
+                        self.automatic_request(
+                            envelope.world,
+                            operation,
+                            protocol::stream_credit_type(),
+                            value,
+                        )?;
+                    }
+                    return Ok(());
                 }
                 if envelope.operation == op::CANCEL_DISPATCH {
                     let mut values = protocol::into_tuple(
@@ -149,6 +291,25 @@ impl Driver {
                             return Err(PeerError::Protocol);
                         }
                         signal.send_replace(Some(reason));
+                    } else if self.peer.streams.has_scope(envelope.world, id, 1) {
+                        let ack = Envelope {
+                            version: protocol::VERSION,
+                            kind: Kind::Error,
+                            id,
+                            world: envelope.world,
+                            operation: op::DISPATCH,
+                            body: self
+                                .protocol
+                                .encode_body(
+                                    &types(vec![text(), text()]),
+                                    &tuple(vec![
+                                        Value::String("cancelled".into()),
+                                        Value::String(reason),
+                                    ]),
+                                )
+                                .map_err(|_| PeerError::Protocol)?,
+                        };
+                        self.send(&ack)?;
                     }
                 } else {
                     self.events
@@ -199,7 +360,80 @@ impl Driver {
         }
         result
     }
+    fn automatic_request(
+        &mut self,
+        world: Option<u64>,
+        operation: u16,
+        shape: ValueType,
+        value: Value,
+    ) -> Result<(), PeerError> {
+        if self.writer.capacity() <= usize::from(self.writer.max_capacity() > 1) {
+            if self.deferred.len()
+                >= self
+                    .config
+                    .max_streams
+                    .saturating_mul(usize::from(self.config.stream_window) + 3)
+            {
+                return Err(PeerError::Limit);
+            }
+            self.deferred
+                .push_back(Deferred::Automatic(world, operation, shape, value));
+            return Ok(());
+        }
+        if self.automatic.len()
+            >= self
+                .config
+                .max_streams
+                .saturating_mul(usize::from(self.config.stream_window) + 2)
+        {
+            return Err(PeerError::Limit);
+        }
+        let id = self.id()?;
+        let request = self
+            .protocol
+            .request(id, world, operation, &shape, &value)
+            .map_err(|_| PeerError::Protocol)?;
+        self.send(&request)?;
+        self.automatic.insert(id);
+        Ok(())
+    }
     fn maintain(&mut self) -> Result<(), PeerError> {
+        if self.peer.weak_lease.strong_count() == 0 {
+            return Err(PeerError::Closed);
+        }
+        for (world, key, operation, count) in self.peer.streams.controls() {
+            let (shape, value) = if operation == op::STREAM_CREDIT {
+                (
+                    protocol::stream_credit_type(),
+                    tuple(vec![key.value(), Value::U64(count)]),
+                )
+            } else {
+                (
+                    types(vec![protocol::stream_key_type()]),
+                    tuple(vec![key.value()]),
+                )
+            };
+            self.automatic_request(Some(world), operation, shape, value)?;
+        }
+        for (world, key) in self.peer.streams.withdrawals() {
+            self.automatic_request(
+                Some(world),
+                op::STREAM_CANCEL,
+                types(vec![protocol::stream_key_type()]),
+                tuple(vec![key.value()]),
+            )?;
+        }
+        while self.writer.capacity() > usize::from(self.writer.max_capacity() > 1) {
+            match self.deferred.pop_front() {
+                Some(Deferred::Request(command)) => {
+                    self.request(command)?;
+                }
+                Some(Deferred::Automatic(world, operation, shape, value)) => {
+                    self.automatic_request(world, operation, shape, value)?
+                }
+                None => break,
+            }
+        }
         let now = Instant::now();
         let retired: Vec<_> = self
             .pending
@@ -210,6 +444,14 @@ impl Driver {
         for id in retired {
             if let Some(pending) = self.pending.remove(&id) {
                 let _ = pending.response.send(Err(PeerError::Timeout));
+                if let Some(key) = pending.stream_key {
+                    self.automatic_request(
+                        pending.world,
+                        op::STREAM_CANCEL,
+                        types(vec![protocol::stream_key_type()]),
+                        tuple(vec![key.value()]),
+                    )?;
+                }
                 if pending.operation == op::INVOKE {
                     let cancel_id = self.id()?;
                     let cancel = self
@@ -237,6 +479,7 @@ pub(super) async fn run(
     protocol: Arc<Protocol>,
     config: PeerConfig,
     worlds: Vec<u64>,
+    peer: Peer,
 ) {
     let (mut sink, mut stream) = socket.split();
     let (writer, mut writes) = mpsc::channel::<Message>(config.write_queue);
@@ -253,6 +496,9 @@ pub(super) async fn run(
     let mut tick = tokio::time::interval(config.poll_interval);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut driver = Driver {
+        deferred: std::collections::VecDeque::new(),
+        peer,
+        automatic: std::collections::BTreeSet::new(),
         protocol,
         config,
         worlds,
@@ -285,6 +531,7 @@ pub(super) async fn run(
             break;
         }
     }
+    driver.peer.streams.close();
     for (_, pending) in driver.pending {
         let _ = pending.response.send(Err(PeerError::Closed));
     }

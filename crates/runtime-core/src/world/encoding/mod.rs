@@ -188,3 +188,82 @@ impl ValueCodec<'_> {
         Ok(value)
     }
 }
+
+/// One transient handle occurrence and its exact schema element type.
+#[derive(Debug, Clone)]
+pub struct StreamValue {
+    pub id: u64,
+    pub element: ValueType,
+}
+/// A decoded call value and stream declarations requiring transport ownership validation.
+#[derive(Debug)]
+pub struct CallValue {
+    pub value: Value,
+    pub streams: Vec<StreamValue>,
+}
+/// Explicit transient call profile. Stream nodes use nonzero U64 handles, never stored values.
+/// Handle lifetime, uniqueness, roles and world/session ownership belong to the transport.
+#[derive(Debug)]
+pub struct CallValueCodec<'a> {
+    stream_limit: usize,
+    world: &'a World,
+    limits: EncodingLimits,
+}
+impl World {
+    /// Borrows a transient call codec; ordinary value/component codecs still reject streams.
+    pub fn call_value_codec(
+        &self,
+        limits: EncodingLimits,
+    ) -> Result<CallValueCodec<'_>, EncodingError> {
+        bound(limits.max_depth, 128, "configured depth")?;
+        Ok(CallValueCodec {
+            stream_limit: limits.max_array_len,
+            world: self,
+            limits,
+        })
+    }
+}
+impl CallValueCodec<'_> {
+    /// Independently bounds handle declarations before cloning their element schemas.
+    pub fn with_stream_limit(mut self, limit: usize) -> Self {
+        self.stream_limit = limit;
+        self
+    }
+
+    /// Encodes transient handles only at schema stream nodes; all other validation is unchanged.
+    pub fn encode(&self, ty: &ValueType, value: &Value) -> Result<Vec<u8>, EncodingError> {
+        validate::call_value(
+            &self.world.schemas,
+            self.world.id,
+            ty,
+            value,
+            WorldLimits {
+                max_value_depth: self.limits.max_depth,
+            },
+        )?;
+        let mut encoder = encode::Encoder::new(self.world, self.limits);
+        encoder.streams = true;
+        encoder.ty(ty, value, 0)?;
+        Ok(encoder.finish())
+    }
+    /// Decodes a value and enumerates introduced handles through arbitrary containers/aliases.
+    /// The caller must validate/register every returned handle before accepting the value.
+    pub fn decode(&self, ty: &ValueType, bytes: &[u8]) -> Result<CallValue, EncodingError> {
+        let mut decoder = decode::Decoder::new(self.world, self.limits, bytes)?;
+        decoder.streams = Some(Vec::new());
+        decoder.stream_limit = self.stream_limit;
+        let value = decoder.ty(ty, 0)?;
+        let streams = decoder.streams.take().unwrap_or_default();
+        decoder.finish()?;
+        validate::call_value(
+            &self.world.schemas,
+            self.world.id,
+            ty,
+            &value,
+            WorldLimits {
+                max_value_depth: self.limits.max_depth,
+            },
+        )?;
+        Ok(CallValue { value, streams })
+    }
+}

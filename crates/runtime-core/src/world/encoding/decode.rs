@@ -4,6 +4,8 @@ use framework_schema::{DeclarationKind, MemberKind, ValueType};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) struct Decoder<'a, 'b> {
+    pub streams: Option<Vec<super::StreamValue>>,
+    pub stream_limit: usize,
     world: &'a World,
     limits: EncodingLimits,
     reader: Reader<'b>,
@@ -16,6 +18,8 @@ impl<'a, 'b> Decoder<'a, 'b> {
         bytes: &'b [u8],
     ) -> Result<Self, EncodingError> {
         Ok(Self {
+            streams: None,
+            stream_limit: limits.max_array_len,
             world,
             limits,
             reader: Reader::new(bytes, limits)?,
@@ -187,6 +191,24 @@ impl<'a, 'b> Decoder<'a, 'b> {
                     world: self.world.id,
                     concrete,
                 }))
+            }
+            ValueType::Stream(element) if self.streams.is_some() => {
+                let id = self.reader.uint()?;
+                if id == 0 {
+                    return Err(self.reader.error("stream handle zero is reserved"));
+                }
+                if let Some(streams) = &mut self.streams {
+                    bound(
+                        streams.len().saturating_add(1),
+                        self.stream_limit,
+                        "stream handles",
+                    )?;
+                    streams.push(super::StreamValue {
+                        id,
+                        element: element.as_ref().clone(),
+                    });
+                }
+                Ok(Value::U64(id))
             }
             ValueType::Stream(_) => Err(EncodingError::Unsupported(
                 "stream handles use a separate protocol".into(),

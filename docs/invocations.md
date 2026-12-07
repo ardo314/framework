@@ -5,8 +5,8 @@ singleton in one authorized world. They do not select an arbitrary interface pro
 The host resolves inherited functions, checks the installed package fingerprint and
 decodes the parameter tuple before dispatch. It validates encoded return values before
 forwarding them. A function without a return uses the empty tuple. IDL `result` errors
-are ordinary typed Reply values; framework failures use Error envelopes. Streams remain
-outside this inline invocation path.
+are ordinary typed Reply values; framework failures use Error envelopes. Stream-bearing
+values use the explicit transient call profile described in [streams.md](streams.md).
 
 Admission requires a running world, a ready current owner and available call capacity.
 Start does not wait for every plugin to become ready. Invoke is capability 5 and is
@@ -80,3 +80,9 @@ self calls, nested calls across two plugins, out-of-order results, simultaneous 
 frames, permission/schema validation, replacement, cancellation, deadlines, teardown,
 capacity limits and forged-response fencing. Wire layouts and default host bounds are
 in the [protocol reference](protocol.md).
+
+Stream-bearing calls use [typed invocation streams](streams.md). A result can arrive
+before streams finish; their invocation slot, owner binding and original deadline are
+retained until EOF acknowledgement or abort. Pause permits their completion, while
+stop/cancellation/disconnect/deadline abort them. Stream scopes do not migrate to a
+replacement implementation or resume after reconnection.

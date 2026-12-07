@@ -85,6 +85,7 @@ pub(crate) struct State {
     pub last_session: u64,
     pub calls: CallSet,
     pub subscriptions: Subscriptions,
+    pub streams: crate::streams::Streams,
     pub next_call_poll: std::time::Instant,
 }
 impl State {
@@ -114,8 +115,19 @@ impl State {
                         closing.push_back(id);
                     }
                 }
+                let deliveries = self.streams.reconcile(&mut self.calls);
+                for delivery in deliveries {
+                    if let Some(id) = self.try_delivery(delivery) {
+                        closing.push_back(id);
+                    }
+                }
             }
         }
+    }
+    pub fn reconcile_streams(&mut self) {
+        let deliveries = self.streams.reconcile(&mut self.calls);
+        self.deliver(deliveries);
+        self.streams.flush(&self.sessions);
     }
     pub fn refresh_subscriptions(&mut self, handle: u64) {
         if let Some(world) = self
@@ -166,6 +178,7 @@ impl State {
         for id in failed {
             self.disconnect(&id);
         }
+        self.reconcile_streams();
     }
     pub fn notify(&mut self, world: u64, envelope: Envelope) {
         let mut failed = Vec::new();
@@ -235,6 +248,7 @@ impl Host {
                 last_session: 0,
                 calls: CallSet::new(&config, protocol.clone()),
                 subscriptions: Subscriptions::new(protocol.clone(), config.clone()),
+                streams: crate::streams::Streams::new(protocol.clone(), config.clone()),
                 next_call_poll: std::time::Instant::now(),
             }),
             config,

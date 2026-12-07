@@ -59,12 +59,13 @@ The [value encoding reference](docs/value-encoding.md) specifies schema-directed
 resource limits and shared Rust/Python/TypeScript conformance vectors.
 `framework-transport` exposes an authenticated `/v1/ws` adapter for schema reflection,
 world state, structural queries and subscriptions, typed application events, registration,
-lifecycle messages and bounded behaviour/service invocation. The low-level Rust `Peer` supports duplex and nested calls.
+lifecycle messages and bounded behaviour/service invocation with typed duplex streams. The low-level Rust `Peer` supports duplex and nested calls.
 See [the protocol reference](docs/protocol.md) for embedding, wire layouts and limits.
 See [invocation semantics](docs/invocations.md) for ownership, cancellation and peer use.
 See [subscription semantics](docs/subscriptions.md) for atomic snapshots, ordered changes
 and explicit resync after slow consumers or reconnect.
 See [application events](docs/events.md) for typed live delivery, ownership and event gaps.
+See [typed streams](docs/streams.md) for receiver credit, multiplexing and invocation lifetime.
 
 ```sh
 cargo test -p framework-runtime-core

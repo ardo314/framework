@@ -5,7 +5,9 @@ mod mutations;
 mod query;
 mod relationships;
 
-pub use encoding::{EncodingError, EncodingLimits, ValueCodec};
+pub use encoding::{
+    CallValue, CallValueCodec, EncodingError, EncodingLimits, StreamValue, ValueCodec,
+};
 use executables::Executables;
 pub use executables::InstanceStatus;
 use lifecycle::Lifecycle;

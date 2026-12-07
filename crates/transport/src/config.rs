@@ -99,6 +99,11 @@ pub struct ServerConfig {
     pub subscription_queue: usize,
     /// Effective payload cap is also clamped to half the assembled message limit.
     pub max_event_bytes: usize,
+    pub max_streams: usize,
+    /// Total introduced handles per invocation, including retired handles.
+    pub streams_per_call: usize,
+    pub stream_window: u16,
+    pub max_stream_item_bytes: usize,
     pub handshake_timeout: Duration,
     pub io_timeout: Duration,
     /// Ping interval; a matching Pong must arrive before the following interval.
@@ -126,6 +131,10 @@ impl Default for ServerConfig {
             subscriptions_per_session: 16,
             subscription_queue: 8,
             max_event_bytes: 16 * 1024,
+            max_streams: 256,
+            streams_per_call: 16,
+            stream_window: 8,
+            max_stream_item_bytes: 64 * 1024,
             handshake_timeout: Duration::from_secs(5),
             io_timeout: Duration::from_secs(10),
             heartbeat_interval: Duration::from_secs(15),
@@ -160,6 +169,14 @@ impl ServerConfig {
             || self.subscription_queue > 1024
             || self.max_event_bytes == 0
             || self.max_event_bytes > 256 * 1024
+            || self.max_streams == 0
+            || self.max_streams > 4096
+            || self.streams_per_call == 0
+            || self.streams_per_call > self.max_streams
+            || self.stream_window == 0
+            || self.stream_window > 256
+            || self.max_stream_item_bytes == 0
+            || self.max_stream_item_bytes > 1024 * 1024
             || self.handshake_timeout.is_zero()
             || self.io_timeout.is_zero()
             || self.heartbeat_interval.is_zero()

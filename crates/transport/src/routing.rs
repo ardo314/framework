@@ -1,5 +1,5 @@
 use crate::{
-    Capability, ServerConfig,
+    Capability, MethodSchema, ServerConfig,
     operations::{check_fingerprint, core},
     protocol::{
         self, Envelope, Kind, Protocol, ProtocolError, bytes, op, primitive, text, tuple, types,
@@ -7,9 +7,9 @@ use crate::{
     state::Host,
 };
 use framework_runtime_core::{
-    EncodingLimits, EntityId, ExecutionDirective, ExecutionPermit, Value, World,
+    EncodingLimits, EntityId, ExecutionDirective, ExecutionPermit, Value,
 };
-use framework_schema::{DeclarationKind, MemberKind, ValueType};
+use framework_schema::DeclarationKind;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -80,19 +80,22 @@ pub(crate) struct Delivery {
     pub session: Vec<u8>,
     pub envelope: Result<Envelope, ProtocolError>,
 }
-struct Call {
-    caller: Vec<u8>,
-    callee: Vec<u8>,
-    request: Envelope,
-    permit: ExecutionPermit,
+pub(crate) struct Call {
+    pub(crate) caller: Vec<u8>,
+    pub(crate) callee: Vec<u8>,
+    pub(crate) request: Envelope,
+    pub(crate) permit: ExecutionPermit,
     concrete: String,
     method: String,
-    deadline: Instant,
-    cancelled: Option<Instant>,
+    pub(crate) deadline: Instant,
+    pub(crate) cancelled: Option<Instant>,
+    pub(crate) cancel_code: Option<&'static str>,
+    pub(crate) response_sent: bool,
+    streaming: bool,
 }
 pub(crate) struct CallSet {
     protocol: Arc<Protocol>,
-    entries: BTreeMap<u64, Call>,
+    pub(crate) entries: BTreeMap<u64, Call>,
     next: u64,
     max: usize,
     per_caller: usize,
@@ -137,7 +140,12 @@ impl CallSet {
             ),
         }
     }
-    fn cancel(&mut self, id: u64, code: &'static str, now: Instant) -> (bool, Vec<Delivery>) {
+    pub(crate) fn cancel(
+        &mut self,
+        id: u64,
+        code: &'static str,
+        now: Instant,
+    ) -> (bool, Vec<Delivery>) {
         let Some(call) = self.entries.get_mut(&id) else {
             return (false, vec![]);
         };
@@ -145,6 +153,7 @@ impl CallSet {
             return (false, vec![]);
         }
         call.cancelled = Some(now.checked_add(self.grace).unwrap_or(now));
+        call.cancel_code = Some(code);
         let cancellation = self
             .protocol
             .encode_body(
@@ -170,7 +179,14 @@ impl CallSet {
                 ProtocolError::new(code, format!("invocation ended: {code}")),
             ),
         };
-        (true, vec![failure, delivery])
+        (
+            true,
+            if call.response_sent {
+                vec![delivery]
+            } else {
+                vec![failure, delivery]
+            },
+        )
     }
     pub fn disconnected(&mut self, session: &[u8], now: Instant) -> Vec<Delivery> {
         let ids: Vec<_> = self
@@ -183,7 +199,7 @@ impl CallSet {
         for id in ids {
             if self.entries.get(&id).is_some_and(|c| c.callee == session) {
                 if let Some(call) = self.entries.remove(&id) {
-                    if call.caller != session && call.cancelled.is_none() {
+                    if call.caller != session && call.cancelled.is_none() && !call.response_sent {
                         deliveries.push(self.failure(&call, "callee_disconnected"));
                     }
                 }
@@ -229,79 +245,6 @@ impl CallSet {
         }
         (deliveries, failed)
     }
-}
-
-fn function<'a>(
-    world: &'a World,
-    concrete: &str,
-    name: &str,
-) -> Result<&'a MemberKind, ProtocolError> {
-    crate::contracts::callable(
-        world,
-        concrete,
-        name,
-        crate::contracts::CallableKind::Function,
-    )
-    .map(|member| member.definition)
-}
-
-fn inline<'a>(
-    world: &'a World,
-    roots: impl Iterator<Item = &'a ValueType>,
-) -> Result<(), ProtocolError> {
-    let mut pending: Vec<_> = roots.take(32769).collect();
-    let mut visited = BTreeSet::new();
-    let mut work = 0usize;
-    while let Some(ty) = pending.pop() {
-        work += 1;
-        if work.saturating_add(pending.len()) > 32768 {
-            return Err(ProtocolError::new(
-                "schema_limit",
-                "callable value graph exceeds limit",
-            ));
-        }
-        match ty {
-            ValueType::Stream(_) => {
-                return Err(ProtocolError::new(
-                    "stream_unsupported",
-                    "stream handles belong to the stream protocol",
-                ));
-            }
-            ValueType::List(v) | ValueType::Option(v) => pending.push(v),
-            ValueType::Tuple(values) => pending.extend(values.iter().take(32769)),
-            ValueType::Result { ok, error } => {
-                pending.extend(ok.iter().chain(error).map(|v| v.as_ref()))
-            }
-            ValueType::Named(id) if visited.insert(id.as_str()) => {
-                let (declaration, member) =
-                    id.rsplit_once('/').ok_or_else(ProtocolError::malformed)?;
-                let definition = world
-                    .declaration(declaration)
-                    .and_then(|d| d.members.iter().find(|m| m.name == member))
-                    .ok_or_else(|| {
-                        ProtocolError::new("schema_error", "named callable value missing")
-                    })?;
-                match &definition.definition {
-                    MemberKind::Alias { value } => pending.push(value),
-                    MemberKind::Record { fields } => {
-                        pending.extend(fields.iter().take(32769).map(|f| &f.value))
-                    }
-                    MemberKind::Variant { cases } => {
-                        pending.extend(cases.iter().filter_map(|c| c.payload.as_ref()).take(32769))
-                    }
-                    MemberKind::Enum { .. } | MemberKind::Flags { .. } => {}
-                    _ => {
-                        return Err(ProtocolError::new(
-                            "schema_error",
-                            "not a named value definition",
-                        ));
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
 }
 
 impl Host {
@@ -378,23 +321,18 @@ impl Host {
                 ));
             }
         };
-        let MemberKind::Function { parameters, result } =
-            function(world, &invocation.concrete, &invocation.method)?
-        else {
-            return Err(ProtocolError::malformed());
-        };
-        inline(
-            world,
-            parameters.iter().map(|p| &p.value).chain(result.iter()),
-        )?;
-        let parameters = ValueType::Tuple(parameters.iter().map(|p| p.value.clone()).collect());
-        world
-            .value_codec(EncodingLimits {
+        let schema = MethodSchema::resolve(world, &invocation.concrete, &invocation.method)?;
+        let streaming = !schema.stream_elements(world)?.is_empty();
+        let arguments = world
+            .call_value_codec(EncodingLimits {
                 max_bytes: self.config.max_message_bytes,
                 ..Default::default()
             })
-            .map_err(|e| ProtocolError::new("invalid_arguments", e.to_string()))?
-            .decode(&parameters, &invocation.arguments)
+            .and_then(|codec| {
+                codec
+                    .with_stream_limit(self.config.streams_per_call)
+                    .decode(&schema.parameters, &invocation.arguments)
+            })
             .map_err(|e| ProtocolError::new("invalid_arguments", e.to_string()))?;
         let callee = state
             .sessions
@@ -431,6 +369,14 @@ impl Host {
                 "deadline expired before dispatch",
             ));
         }
+        state.streams.check(dispatch, 0, &arguments.streams)?;
+        let mut stream_deliveries = Vec::new();
+        if streaming {
+            stream_deliveries = state
+                .streams
+                .create_scope(dispatch, handle, caller, &callee, request.id)?;
+            state.streams.register(dispatch, 0, arguments.streams)?;
+        }
         state.calls.next = dispatch;
         state.calls.entries.insert(
             dispatch,
@@ -450,12 +396,17 @@ impl Host {
                 method: invocation.method,
                 deadline,
                 cancelled: None,
+                cancel_code: None,
+                response_sent: false,
+                streaming,
             },
         );
-        state.deliver(vec![Delivery {
+        stream_deliveries.push(Delivery {
             session: callee,
             envelope: Ok(frame),
-        }]);
+        });
+        state.deliver(stream_deliveries);
+        state.reconcile_streams();
         Ok(())
     }
     pub fn cancel_call(
@@ -502,6 +453,7 @@ impl Host {
             Some((id, _)) => {
                 let (changed, deliveries) = state.calls.cancel(id, "cancelled", Instant::now());
                 state.deliver(deliveries);
+                state.reconcile_streams();
                 changed
             }
             None => false,
@@ -548,6 +500,10 @@ impl Host {
         }
         if call.cancelled.is_some() {
             state.calls.entries.remove(&reply.id);
+            state.reconcile_streams();
+            return Ok(());
+        }
+        if call.response_sent {
             return Ok(());
         }
         let result = if reply.kind == Kind::Error {
@@ -572,24 +528,23 @@ impl Host {
                     .and_then(|h| state.worlds.get(&h))
                     .and_then(|id| state.store.world(*id).ok())
                     .ok_or_else(ProtocolError::malformed)?;
-                let MemberKind::Function { result, .. } =
-                    function(world, &call.concrete, &call.method)?
-                else {
-                    return Err(ProtocolError::malformed());
-                };
-                let unit = ValueType::Tuple(vec![]);
-                world
-                    .value_codec(EncodingLimits {
+                let schema = MethodSchema::resolve(world, &call.concrete, &call.method)?;
+                let decoded = world
+                    .call_value_codec(EncodingLimits {
                         max_bytes: self.config.max_message_bytes,
                         ..Default::default()
                     })
-                    .map_err(|e| ProtocolError::new("invalid_result", e.to_string()))?
-                    .decode(result.as_ref().unwrap_or(&unit), &encoded)
+                    .and_then(|codec| {
+                        codec
+                            .with_stream_limit(self.config.streams_per_call)
+                            .decode(&schema.result, &encoded)
+                    })
                     .map_err(|e| ProtocolError::new("invalid_result", e.to_string()))?;
-                Ok(encoded)
+                state.streams.check(reply.id, 1, &decoded.streams)?;
+                Ok((encoded, decoded.streams))
             })()
         };
-        let call = state
+        let mut call = state
             .calls
             .entries
             .remove(&reply.id)
@@ -603,18 +558,22 @@ impl Host {
             result
         };
         let frame = match result {
-            Ok(encoded) => self
-                .protocol
-                .encode_body(&types(vec![bytes()]), &tuple(vec![Value::Bytes(encoded)]))
-                .map(|body| Envelope {
-                    version: protocol::VERSION,
-                    kind: Kind::Reply,
-                    id: call.request.id,
-                    world: call.request.world,
-                    operation: op::INVOKE,
-                    body,
-                })
-                .and_then(|frame| self.protocol.encode(&frame).map(|_| frame)),
+            Ok((encoded, bindings)) => {
+                if call.streaming {
+                    state.streams.register(reply.id, 1, bindings)?;
+                }
+                self.protocol
+                    .encode_body(&types(vec![bytes()]), &tuple(vec![Value::Bytes(encoded)]))
+                    .map(|body| Envelope {
+                        version: protocol::VERSION,
+                        kind: Kind::Reply,
+                        id: call.request.id,
+                        world: call.request.world,
+                        operation: op::INVOKE,
+                        body,
+                    })
+                    .and_then(|frame| self.protocol.encode(&frame).map(|_| frame))
+            }
             Err(error) => self.protocol.error(&call.request, error),
         };
         let frame = match frame {
@@ -624,10 +583,17 @@ impl Host {
                 ProtocolError::new("result_limit", "result exceeds response frame limit"),
             ),
         };
+        let caller = call.caller.clone();
+        let successful = frame.as_ref().is_ok_and(|f| f.kind == Kind::Reply);
+        if call.streaming && successful {
+            call.response_sent = true;
+            state.calls.entries.insert(reply.id, call);
+        }
         state.deliver(vec![Delivery {
-            session: call.caller,
+            session: caller,
             envelope: frame,
         }]);
+        state.reconcile_streams();
         Ok(())
     }
 }
