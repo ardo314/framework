@@ -25,6 +25,7 @@ pub(crate) struct Revision {
     pub revision: ComponentRevision,
 }
 pub(crate) struct Session {
+    pub bulk: bool,
     pub worlds: BTreeSet<u64>,
     pub capabilities: BTreeSet<Capability>,
     pub last_request: u64,
@@ -79,6 +80,9 @@ impl Session {
 }
 
 pub(crate) struct State {
+    pub protocol: Arc<Protocol>,
+    pub max_frame: usize,
+    pub transfers: Arc<crate::bulk::Transfers>,
     pub store: WorldStore,
     pub worlds: BTreeMap<u64, WorldId>,
     pub sessions: BTreeMap<Vec<u8>, Session>,
@@ -94,6 +98,7 @@ impl State {
         while let Some(id) = closing.pop_front() {
             if let Some(session) = self.sessions.remove(&id) {
                 let _ = session.kill.send(true);
+                self.transfers.disconnected(&id);
                 self.subscriptions.disconnected(&id);
                 let mut changed_worlds = Vec::new();
                 for (handle, connection) in session.connections {
@@ -156,7 +161,39 @@ impl State {
     fn try_delivery(&self, delivery: Delivery) -> Option<Vec<u8>> {
         let session = self.sessions.get(&delivery.session)?;
         let failed = match delivery.envelope {
-            Ok(frame) => session.output.try_send(frame).is_err(),
+            Ok(mut frame) => {
+                if frame.operation == protocol::op::CANCEL_DISPATCH {
+                    if let Ok(framework_runtime_core::Value::Tuple(v)) = self
+                        .protocol
+                        .decode_body(&types(vec![primitive("u64"), text()]), &frame.body)
+                    {
+                        if let Some(framework_runtime_core::Value::U64(id)) = v.first() {
+                            self.transfers.cancel(&delivery.session, frame.world, *id);
+                        }
+                    }
+                }
+                let deadline = self
+                    .calls
+                    .entries
+                    .get(&frame.id)
+                    .map(|c| c.deadline)
+                    .unwrap_or_else(std::time::Instant::now);
+                if crate::bulk::external(&frame, self.max_frame / 2)
+                    && (!session.bulk
+                        || self
+                            .transfers
+                            .outgoing_until(
+                                &delivery.session,
+                                session.kill.subscribe(),
+                                &mut frame,
+                                deadline,
+                            )
+                            .is_err())
+                {
+                    return Some(delivery.session);
+                }
+                session.output.try_send(frame).is_err()
+            }
             Err(_) => true,
         };
         failed.then_some(delivery.session)
@@ -198,11 +235,11 @@ impl State {
 }
 
 pub(crate) struct Host {
+    pub transfers: Arc<crate::bulk::Transfers>,
     pub state: Mutex<State>,
     pub config: ServerConfig,
     pub grants: Vec<CredentialGrant>,
     pub protocol: Arc<Protocol>,
-    pub nonce: [u8; 16],
     pub slots: Arc<Semaphore>,
     pub closing: AtomicBool,
     pub shutdown: watch::Sender<bool>,
@@ -234,14 +271,19 @@ impl Host {
                 ));
             }
         }
-        let mut nonce = [0; 16];
-        getrandom::fill(&mut nonce).map_err(|_| ConfigError::Entropy)?;
-        let protocol =
-            Arc::new(Protocol::new(config.max_message_bytes).map_err(|_| ConfigError::Metadata)?);
+        let protocol = Arc::new(
+            Protocol::with_body_limit(config.max_message_bytes, config.max_bulk_bytes)
+                .map_err(|_| ConfigError::Metadata)?,
+        );
+        let transfers = Arc::new(crate::bulk::Transfers::new(&config));
         let slots = Arc::new(Semaphore::new(config.max_sessions));
         let (shutdown, _) = watch::channel(false);
         Ok(Self {
+            transfers: transfers.clone(),
             state: Mutex::new(State {
+                protocol: protocol.clone(),
+                max_frame: config.max_message_bytes,
+                transfers,
                 store,
                 worlds,
                 sessions: BTreeMap::new(),
@@ -254,7 +296,6 @@ impl Host {
             config,
             grants,
             protocol,
-            nonce,
             slots,
             closing: AtomicBool::new(false),
             shutdown,
@@ -342,7 +383,14 @@ impl Host {
             .last_session
             .checked_add(1)
             .ok_or_else(|| ProtocolError::new("exhausted", "session identity exhausted"))?;
-        let id = [&self.nonce[..], &next.to_be_bytes()].concat();
+        // HTTP uses the live session as a bearer: another session must not be able
+        // to derive it by incrementing a server-wide counter.
+        let mut id = vec![0; 24];
+        getrandom::fill(&mut id)
+            .map_err(|_| ProtocolError::new("internal", "session entropy unavailable"))?;
+        if state.sessions.contains_key(&id) {
+            return Err(ProtocolError::new("internal", "session identity collision"));
+        }
         let worlds: BTreeSet<_> = state
             .worlds
             .iter()
@@ -350,6 +398,7 @@ impl Host {
             .map(|(handle, _)| *handle)
             .collect();
         use framework_runtime_core::Value;
+        let bulk = profiles.contains(&Value::String(protocol::BULK_PROFILE.into()));
         let reply_body = self.protocol.encode_body(
             &types(vec![
                 bytes(),
@@ -365,13 +414,21 @@ impl Host {
                 Value::List(worlds.iter().copied().map(Value::U64).collect()),
                 Value::U32(self.config.max_message_bytes as u32),
                 Value::U16(self.config.calls_per_caller as u16),
-                Value::String(protocol::VALUE_PROFILE.into()),
+                Value::String(
+                    if bulk {
+                        protocol::BULK_PROFILE
+                    } else {
+                        protocol::VALUE_PROFILE
+                    }
+                    .into(),
+                ),
             ]),
         )?;
         state.last_session = next;
         state.sessions.insert(
             id.clone(),
             Session {
+                bulk,
                 worlds,
                 capabilities,
                 last_request: request.id,

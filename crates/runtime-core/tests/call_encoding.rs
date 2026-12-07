@@ -37,6 +37,11 @@ fn transient_call_handles_round_trip_nested_schema_values_without_widening_store
     let bytes = codec.encode(&ty, &value).unwrap();
     assert_eq!(bytes, vec![0x83, 0x81, 7, 8, 1]);
     let decoded = codec.decode(&ty, &bytes).unwrap();
+    let inspected = codec.inspect(&ty, &bytes).unwrap();
+    assert_eq!(
+        inspected.iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![7, 8]
+    );
     assert_eq!(decoded.value, value);
     assert_eq!(
         decoded.streams.iter().map(|s| s.id).collect::<Vec<_>>(),
@@ -91,6 +96,7 @@ fn call_handles_reject_zero_wrong_types_noncanonical_values_and_byte_or_handle_l
     let codec = world.call_value_codec(EncodingLimits::default()).unwrap();
     for invalid in [vec![0], vec![0xf5], vec![0x18, 1], vec![1, 0]] {
         assert!(codec.decode(&ty, &invalid).is_err());
+        assert!(codec.inspect(&ty, &invalid).is_err());
     }
     assert!(codec.encode(&ty, &Value::U64(0)).is_err());
     assert!(codec.encode(&ty, &Value::U8(1)).is_err());
@@ -112,4 +118,38 @@ fn call_handles_reject_zero_wrong_types_noncanonical_values_and_byte_or_handle_l
             .decode(&ty, &[1])
             .is_err()
     );
+}
+
+#[test]
+fn inspecting_packed_call_bytes_preserves_schema_and_actual_encoded_length_validation() {
+    let mut store = WorldStore::new().unwrap();
+    let id = store.create_world().unwrap();
+    let world = store.world(id).unwrap();
+    let ty = ValueType::Tuple(vec![
+        ValueType::List(Box::new(ValueType::Primitive("u8".into()))),
+        ValueType::Stream(Box::new(ValueType::Primitive("u64".into()))),
+    ]);
+    let value = Value::Tuple(vec![Value::Bytes(vec![0x5a; 1024 * 1024]), Value::U64(9)]);
+    let codec = world.call_value_codec(EncodingLimits::default()).unwrap();
+    let encoded = codec.encode(&ty, &value).unwrap();
+    assert_eq!(codec.inspect(&ty, &encoded).unwrap()[0].id, 9);
+    assert!(codec.inspect(&ty, &encoded[..encoded.len() - 1]).is_err());
+    let mut trailing = encoded.clone();
+    trailing.push(0);
+    assert!(codec.inspect(&ty, &trailing).is_err());
+    assert!(
+        world
+            .call_value_codec(EncodingLimits {
+                max_bytes: encoded.len() - 1,
+                ..Default::default()
+            })
+            .unwrap()
+            .inspect(&ty, &encoded)
+            .is_err()
+    );
+    let wrong = ValueType::Tuple(vec![
+        ValueType::List(Box::new(ValueType::Primitive("u16".into()))),
+        ValueType::Stream(Box::new(ValueType::Primitive("u64".into()))),
+    ]);
+    assert!(codec.inspect(&wrong, &encoded).is_err());
 }

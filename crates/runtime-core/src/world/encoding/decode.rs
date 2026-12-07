@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) struct Decoder<'a, 'b> {
     pub streams: Option<Vec<super::StreamValue>>,
     pub stream_limit: usize,
+    pub inspect_bytes: bool,
     world: &'a World,
     limits: EncodingLimits,
     reader: Reader<'b>,
@@ -20,6 +21,7 @@ impl<'a, 'b> Decoder<'a, 'b> {
         Ok(Self {
             streams: None,
             stream_limit: limits.max_array_len,
+            inspect_bytes: false,
             world,
             limits,
             reader: Reader::new(bytes, limits)?,
@@ -134,8 +136,14 @@ impl<'a, 'b> Decoder<'a, 'b> {
                     self.definition(definition, depth + 1)?,
                 ))
             }
-            ValueType::List(element) if matches!(element.as_ref(), ValueType::Primitive(name) if name == "u8") => {
-                Ok(Value::Bytes(self.reader.bytes()?.to_vec()))
+            ValueType::List(element) if matches!(element.as_ref(), ValueType::Primitive(name) if name == "u8") =>
+            {
+                let bytes = self.reader.bytes()?;
+                Ok(Value::Bytes(if self.inspect_bytes {
+                    Vec::new()
+                } else {
+                    bytes.to_vec()
+                }))
             }
             ValueType::List(element) => {
                 let len = self.reader.array()?;

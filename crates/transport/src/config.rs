@@ -87,6 +87,12 @@ pub(crate) fn valid_token(token: &str) -> bool {
 #[derive(Debug, Clone)]
 pub struct ServerConfig {
     pub max_message_bytes: usize,
+    /// Maximum encoded finite operation body, distinct from WebSocket frame size.
+    pub max_bulk_bytes: usize,
+    /// Reserved bytes across uploads, downloads and slow HTTP consumers.
+    pub bulk_total_bytes: usize,
+    pub max_transfers: usize,
+    pub transfer_ttl: Duration,
     pub max_sessions: usize,
     pub max_worlds: usize,
     pub output_queue: usize,
@@ -122,6 +128,10 @@ impl Default for ServerConfig {
     fn default() -> Self {
         Self {
             max_message_bytes: 1024 * 1024,
+            max_bulk_bytes: 64 * 1024 * 1024,
+            bulk_total_bytes: 128 * 1024 * 1024,
+            max_transfers: 8,
+            transfer_ttl: Duration::from_secs(60),
             max_sessions: 64,
             max_worlds: 64,
             output_queue: 16,
@@ -151,6 +161,14 @@ impl Default for ServerConfig {
 impl ServerConfig {
     pub(crate) fn validate(&self) -> Result<(), ConfigError> {
         if !(4096..=16 * 1024 * 1024).contains(&self.max_message_bytes)
+            || self.max_bulk_bytes < self.max_message_bytes
+            || self.max_bulk_bytes > 2 * 1024 * 1024 * 1024
+            || self.bulk_total_bytes < self.max_bulk_bytes
+            || self.bulk_total_bytes > u32::MAX as usize
+            || self.bulk_total_bytes > tokio::sync::Semaphore::MAX_PERMITS
+            || !(1..=256).contains(&self.max_transfers)
+            || self.transfer_ttl.is_zero()
+            || self.transfer_ttl > Duration::from_secs(3600)
             || self.max_sessions == 0
             || self.max_sessions > 4096
             || self.max_worlds == 0

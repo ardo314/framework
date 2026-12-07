@@ -1,8 +1,9 @@
 # WebSocket protocol and authenticated world operations
 
 `framework-transport` is an embeddable Rust adapter around the synchronous world
-engine. It provides only `/v1/ws`; there is no duplicate REST world API. HTTP bulk
-transfer is #16/#17. Reactive query and instance subscriptions are described in
+engine. It provides `/v1/ws` and temporary HTTP bodies at `/v1/transfers/{token}`;
+there is no duplicate REST world API. Finite typed invocation transfers are described
+in [http-values.md](http-values.md); durable blobs remain #17. Reactive query and instance subscriptions are described in
 [subscriptions.md](subscriptions.md), and typed application events in
 [events.md](events.md). Typed invocation streams are described in [streams.md](streams.md).
 A configured standalone runtime, complete SDKs and deployment operations
@@ -69,15 +70,21 @@ Hello replies with:
 
 `[session:bytes, negotiated_caps:list<u8>, authorized_worlds:list<u64>, max_message_bytes:u32, max_pending:u16, value_profile:text]`
 
-The session is a fresh 24-byte execution-local identity (random server nonce plus a
-checked session counter). World handles are nonzero opaque server-lifetime numbers
+The session is a fresh independently random 24-byte execution-local identity. For
+sessions negotiating `framework-value-cbor-v1+http-v1`, it also authorizes temporary
+HTTP transfers and must be kept secret. Offer both the ordinary value profile and
+that optional composite profile; the server echoes the composite profile only when
+offered. Peers offering only the ordinary profile retain inline frame limits.
+World handles are nonzero opaque server-lifetime numbers
 assigned to loaded worlds and filtered by the grant. They expose no core store/world
 counters and are not portable identities. All later world operations require an
 authorized world handle; absent, unknown and unauthorized handles return the same
 `world_forbidden` error. Hello and Worlds use world None. Hosts provision worlds;
 this protocol does not create/delete worlds or automatically extend grants.
 
-Bearer credentials travel only in Hello, not URLs, cookies or HTTP headers. Grants
+Host-issued bearer credentials travel only in Hello, not URLs, cookies or HTTP headers.
+HTTP uses the independently random live session credential in a header; transfer
+tokens in paths never authorize access on their own. Grants
 store token hashes and compare fixed-size digests in constant time. Debug output
 omits envelope bodies and credential hashes; handshake buffers are released after
 authentication. Invalid authentication/negotiation closes the socket after an error

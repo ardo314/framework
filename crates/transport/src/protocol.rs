@@ -8,6 +8,9 @@ use std::fmt;
 pub const VERSION: u16 = 1;
 /// The application value profile implemented by this protocol slice.
 pub const VALUE_PROFILE: &str = "framework-value-cbor-v1";
+/// Negotiated optional transport for finite Invoke/Dispatch bodies.
+pub const BULK_PROFILE: &str = "framework-value-cbor-v1+http-v1";
+pub const BULK_BIT: u16 = 0x8000;
 
 /// Message direction/purpose. IDs are correlated within each WebSocket session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,10 +70,15 @@ pub struct Protocol {
     store: WorldStore,
     world: WorldId,
     limits: EncodingLimits,
+    frame_limit: usize,
 }
 impl Protocol {
     /// Constructs an isolated metadata context, never an application world.
     pub fn new(max_bytes: usize) -> Result<Self, ProtocolError> {
+        Self::with_body_limit(max_bytes, max_bytes)
+    }
+    /// Keeps assembled WebSocket frames bounded independently of finite HTTP bodies.
+    pub fn with_body_limit(frame_limit: usize, max_bytes: usize) -> Result<Self, ProtocolError> {
         let mut store = WorldStore::new()
             .map_err(|_| ProtocolError::new("internal", "metadata context unavailable"))?;
         let world = store
@@ -79,6 +87,7 @@ impl Protocol {
         Ok(Self {
             store,
             world,
+            frame_limit,
             limits: EncodingLimits {
                 max_bytes,
                 max_depth: 32,
@@ -109,7 +118,13 @@ impl Protocol {
             .map_err(|_| ProtocolError::malformed())
     }
     pub fn encode(&self, envelope: &Envelope) -> Result<Vec<u8>, ProtocolError> {
-        self.encode_body(
+        if envelope.body.len() > self.frame_limit {
+            return Err(ProtocolError::new(
+                "message_limit",
+                "body requires HTTP transfer",
+            ));
+        }
+        let encoded = self.encode_body(
             &envelope_type(),
             &tuple(vec![
                 Value::U16(envelope.version),
@@ -119,9 +134,19 @@ impl Protocol {
                 Value::U16(envelope.operation),
                 Value::Bytes(envelope.body.clone()),
             ]),
-        )
+        )?;
+        if encoded.len() > self.frame_limit {
+            return Err(ProtocolError::new(
+                "message_limit",
+                "frame exceeds configured limit",
+            ));
+        }
+        Ok(encoded)
     }
     pub fn decode(&self, bytes: &[u8]) -> Result<Envelope, ProtocolError> {
+        if bytes.len() > self.frame_limit {
+            return Err(ProtocolError::malformed());
+        }
         let values = into_tuple(self.decode_body(&envelope_type(), bytes)?)?;
         let mut values = values.into_iter();
         let version = u16_value(values.next())?;

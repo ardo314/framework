@@ -249,7 +249,22 @@ impl CallValueCodec<'_> {
     /// Decodes a value and enumerates introduced handles through arbitrary containers/aliases.
     /// The caller must validate/register every returned handle before accepting the value.
     pub fn decode(&self, ty: &ValueType, bytes: &[u8]) -> Result<CallValue, EncodingError> {
+        self.decode_inner(ty, bytes, false)
+    }
+    /// Validates encoded call data and discovers handles without copying packed byte payloads.
+    /// Container metadata is still bounded by the configured item and nesting limits.
+    pub fn inspect(&self, ty: &ValueType, bytes: &[u8]) -> Result<Vec<StreamValue>, EncodingError> {
+        self.decode_inner(ty, bytes, true)
+            .map(|value| value.streams)
+    }
+    fn decode_inner(
+        &self,
+        ty: &ValueType,
+        bytes: &[u8],
+        inspect_bytes: bool,
+    ) -> Result<CallValue, EncodingError> {
         let mut decoder = decode::Decoder::new(self.world, self.limits, bytes)?;
+        decoder.inspect_bytes = inspect_bytes;
         decoder.streams = Some(Vec::new());
         decoder.stream_limit = self.stream_limit;
         let value = decoder.ty(ty, 0)?;

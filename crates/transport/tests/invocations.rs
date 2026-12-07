@@ -14,6 +14,8 @@ const READER: &str = "reader-invocation-test-token-00000000001";
 const DEVICE: &str = "test:calls@1.0.0/device";
 const SERVICE: &str = "test:calls@1.0.0/worker";
 const SCHEMA: &str = "package test:calls@1.0.0; interface base { run: func(value: u64) -> u64; domain: func() -> result<u64, string>; echo: func(data: list<u8>) -> list<u8>; unit: func(); streaming: func() -> stream<u8>; input-stream: func(data: stream<u64>) -> u64; nested-stream: func(data: stream<stream<u64>>) -> u64; duplex-stream: func(data: stream<u64>) -> stream<u64>; multiple-streams: func(a: stream<u64>, b: stream<string>) -> tuple<stream<u64>, stream<string>>; changed: event<u64>; referenced: event<entity-ref>; bytes-changed: event<list<u8>>; } interface left implements base; interface right implements base; interface combined implements left, right; behaviour device implements combined { local: event<bool>; } service worker implements combined { finished: event<string>; }";
+#[path = "invocations/bulk.rs"]
+mod bulk;
 #[path = "invocations/events.rs"]
 mod events;
 #[path = "invocations/streams.rs"]

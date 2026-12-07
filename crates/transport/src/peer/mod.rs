@@ -24,7 +24,11 @@ use tokio_tungstenite::{
 /// Local queue and wait bounds for the native duplex transport driver.
 #[derive(Debug, Clone)]
 pub struct PeerConfig {
+    /// Offer temporary HTTP bodies during the WebSocket handshake.
+    pub http_transfers: bool,
     pub max_message_bytes: usize,
+    pub max_bulk_bytes: usize,
+    pub max_transfers: usize,
     pub max_pending: usize,
     pub max_incoming: usize,
     pub event_queue: usize,
@@ -39,7 +43,10 @@ pub struct PeerConfig {
 impl Default for PeerConfig {
     fn default() -> Self {
         Self {
+            http_transfers: true,
             max_message_bytes: 1024 * 1024,
+            max_bulk_bytes: 64 * 1024 * 1024,
+            max_transfers: 8,
             max_pending: 32,
             max_incoming: 64,
             event_queue: 64,
@@ -56,6 +63,9 @@ impl Default for PeerConfig {
 impl PeerConfig {
     fn validate(&self) -> Result<(), PeerError> {
         if !(4096..=16 * 1024 * 1024).contains(&self.max_message_bytes)
+            || self.max_bulk_bytes < self.max_message_bytes
+            || self.max_bulk_bytes > 2 * 1024 * 1024 * 1024
+            || !(1..=256).contains(&self.max_transfers)
             || [
                 self.max_pending,
                 self.max_incoming,
@@ -219,6 +229,8 @@ pub struct Peer {
     max_scopes: usize,
     lease: Option<Arc<()>>,
     weak_lease: std::sync::Weak<()>,
+    bulk: Option<Arc<crate::bulk::Client>>,
+    bulk_threshold: usize,
 }
 impl Peer {
     /// Connects a native WebSocket peer and performs the first-message handshake.
@@ -268,7 +280,14 @@ impl Peer {
                 &tuple(vec![
                     Value::String(token.into()),
                     Value::List(vec![Value::U16(protocol::VERSION)]),
-                    Value::List(vec![Value::String(protocol::VALUE_PROFILE.into())]),
+                    Value::List(if config.http_transfers {
+                        vec![
+                            Value::String(protocol::VALUE_PROFILE.into()),
+                            Value::String(protocol::BULK_PROFILE.into()),
+                        ]
+                    } else {
+                        vec![Value::String(protocol::VALUE_PROFILE.into())]
+                    }),
                     Value::List(requested.iter().map(|c| Value::U8(*c as u8)).collect()),
                 ]),
             )
@@ -348,7 +367,7 @@ impl Peer {
         let profile = protocol::text_value(values.next()).map_err(|_| PeerError::Protocol)?;
         if max_bytes < 4096
             || max_pending == 0
-            || profile != protocol::VALUE_PROFILE
+            || ![protocol::VALUE_PROFILE, protocol::BULK_PROFILE].contains(&profile.as_str())
             || worlds.contains(&0)
         {
             return Err(PeerError::Protocol);
@@ -356,13 +375,29 @@ impl Peer {
         config.max_message_bytes = config.max_message_bytes.min(max_bytes);
         let control_pending = config.max_pending;
         config.max_pending = config.max_pending.min(max_pending);
-        let protocol =
-            Arc::new(Protocol::new(config.max_message_bytes).map_err(|_| PeerError::Protocol)?);
+        let bulk = if profile == protocol::BULK_PROFILE {
+            Some(Arc::new(crate::bulk::Client::new(url, &session, &config)?))
+        } else {
+            None
+        };
+        let protocol = Arc::new(
+            Protocol::with_body_limit(
+                config.max_message_bytes,
+                if bulk.is_some() {
+                    config.max_bulk_bytes
+                } else {
+                    config.max_message_bytes
+                },
+            )
+            .map_err(|_| PeerError::Protocol)?,
+        );
         let (commands, receiver) =
             mpsc::channel(config.max_pending + control_pending + config.max_streams);
         let (events, incoming) = mpsc::channel(config.event_queue);
         let lease = Arc::new(());
         let peer = Self {
+            bulk,
+            bulk_threshold: config.max_message_bytes / 2,
             lease: Some(lease.clone()),
             weak_lease: Arc::downgrade(&lease),
             commands,
@@ -422,12 +457,35 @@ impl Peer {
             .clone()
             .try_acquire_owned()
             .map_err(|_| PeerError::Limit)?;
-        let body = self
+        let mut body = self
             .protocol
             .encode_body(shape, value)
             .map_err(|_| PeerError::Protocol)?;
+        let mut operation = operation;
+        let mut withdrawal = None;
+        if operation == op::INVOKE && body.len() > self.bulk_threshold {
+            let envelope = self
+                .bulk
+                .as_ref()
+                .ok_or(PeerError::Limit)?
+                .upload(Envelope {
+                    version: protocol::VERSION,
+                    kind: Kind::Request,
+                    id: 1,
+                    world,
+                    operation,
+                    body,
+                })
+                .await?;
+            withdrawal = Some(crate::bulk::Withdrawal::new(
+                self.bulk.clone().ok_or(PeerError::Limit)?,
+                &envelope,
+            )?);
+            body = envelope.body;
+            operation = envelope.operation;
+        }
         let (admission_tx, admission_rx) = oneshot::channel();
-        let admission = (operation == op::INVOKE).then_some(admission_rx);
+        let admission = (operation & !protocol::BULK_BIT == op::INVOKE).then_some(admission_rx);
         let (response, receiver) = oneshot::channel();
         let (started, id) = oneshot::channel();
         self.commands
@@ -438,11 +496,14 @@ impl Peer {
                 response,
                 started,
                 permit,
-                admission: (operation == op::INVOKE).then_some(admission_tx),
+                admission: (operation & !protocol::BULK_BIT == op::INVOKE).then_some(admission_tx),
             })
             .await
             .map_err(|_| PeerError::Closed)?;
         let id = id.await.map_err(|_| PeerError::Closed)??;
+        if let Some(withdrawal) = &mut withdrawal {
+            withdrawal.disarm();
+        }
         Ok(RequestHandle {
             id,
             receiver,
