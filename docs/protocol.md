@@ -3,7 +3,8 @@
 `framework-transport` is an embeddable Rust adapter around the synchronous world
 engine. It provides only `/v1/ws`; there is no duplicate REST world API. HTTP bulk
 transfer is #16/#17. Reactive query and instance subscriptions are described in
-[subscriptions.md](subscriptions.md); application events and streams remain #14/#15.
+[subscriptions.md](subscriptions.md), and typed application events in
+[events.md](events.md). Streams remain #15.
 A configured standalone runtime, complete SDKs and deployment operations
 remain #20–#25.
 
@@ -87,7 +88,7 @@ Browser credentials can never grant Execute, even when used without Origin. Any
 connection supplying an Origin must match the host's exact allowlist and is further
 restricted from Execute, even with a native credential. Native credentials are issued
 by the host; no client-supplied role declaration or SDK convention grants execution.
-Registration/unregistration and lifecycle reports require negotiated Execute on the
+Registration/unregistration, lifecycle reports and event publication require negotiated Execute on the
 server, including raw protocol attempts. Browser read/write/invocation grants remain possible.
 
 ## Operation bodies
@@ -124,6 +125,8 @@ confirm in-memory application, not disk durability.
 | 23 | SubscribeQuery, Read | same body as Query | `[subscription:U,sequence:U,snapshot:QueryResult]` |
 | 24 | SubscribeInstances, Read | `[]` | `[subscription:U,sequence:U,snapshot:Instances]` |
 | 25 | Unsubscribe, Read | `[subscription:U]` | removed `bool` |
+| 26 | SubscribeEvent, Read | `EventSource` as in [events.md](events.md) | `[subscription:U,sequence:U,[]]` |
+| 27 | PublishEvent, Execute and current source ownership | `[source:EventSource,payload:B]` | `[]` |
 
 Invoke/Dispatch arguments encode the ordered parameter tuple; results encode the
 declared return type (empty tuple for no return). The world supplies reference context.
@@ -192,10 +195,11 @@ idempotent operations do not emit another request. Per-connection readiness is r
 by the core. Pending/failed peers do not delay start. These are lifecycle notifications,
 separate from reactive query subscriptions and application events.
 
-QueryChanged (102), InstancesChanged (103) and SubscriptionEnded (104) are
+QueryChanged (102), InstancesChanged (103), SubscriptionEnded (104) and ApplicationEvent (105) are
 session/world-scoped subscription notifications. Their atomic snapshot, ordering,
 cancellation, bounded queues and explicit resync rules are specified in
-[subscriptions.md](subscriptions.md).
+[subscriptions.md](subscriptions.md). [Application events](events.md) use distinct typed
+payloads and an unrecoverable `event_gap` terminal instead of state resync.
 
 Defaults are 1 MiB per assembled message/frame, 64 upgraded connections (including
 unauthenticated handshakes), 64 hosted worlds, 16 queued outgoing envelopes,
@@ -220,8 +224,8 @@ State access is synchronous and released before queued output or application wor
 Invoke queues a bounded dispatch and resumes reading immediately; replies can complete
 out of order and notifications can precede operation acknowledgements. Clients must
 correlate by direction, ID, world and operation. TCP/WebSocket flow control and
-timeouts bound a stalled peer. Subscription queues end with explicit resync-required
-on overflow. A full shared output queue for ordinary replies, calls or lifecycle
+timeouts bound a stalled peer. State subscription queues end with explicit resync-required
+on overflow; application event feeds end with an unrecoverable gap. A full shared output queue for ordinary replies, calls or lifecycle
 notifications still disconnects the session and immediately releases its registrations.
 There is no unbounded event history or automatic replay.
 
@@ -246,13 +250,15 @@ schema/state/query round trips, exact fingerprints, lost-update prevention, raw 
 registration denial, Origin restrictions, cross-world attempts, reconnect ownership,
 stale lifecycle reports, unsolicited notifications, atomic subscription/write races,
 ordered membership/value changes, plugin-loss availability, cancellation/reconnect,
-subscription admission and result limits, heartbeat expiry, malformed/oversize
+subscription admission and result limits, typed inherited events, event ownership and
+lifecycle gating, event order/isolation/reconnect and deterministic event gaps,
+heartbeat expiry, malformed/oversize
 messages, connection limits and query/revision bounds. A deterministic stalled-queue
 test verifies teardown preserves world data. Deterministic subscription tests hold
 output full to verify bounded overflow, terminal resync and cancellation fences.
 Envelope bytes are pinned independently.
 
-The adapter exposes the operations listed above. Stream/event routing,
+The adapter exposes the operations listed above. Stream routing,
 transparent bulk HTTP values, durable blobs, persistence, full SDKs and production host
 configuration remain in their milestone issues. Wire batch mutation and pagination
 are not advertised; their extensions must preserve the established core consistency

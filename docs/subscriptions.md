@@ -3,6 +3,8 @@
 The WebSocket adapter provides bounded live observations of hosted worlds. These
 are runtime notifications, separate from typed application events. Both subscription
 operations require Read and an authorized world; browsers can subscribe.
+[Application event feeds](events.md) share subscription admission, queues and cancellation
+but use live payloads and unrecoverable gaps rather than state resync.
 
 `SubscribeQuery` (23) accepts the same body as Query (9), with the same structural
 filters, exact fingerprinted component columns and directed relationship paths.
@@ -51,7 +53,8 @@ Code needing a current consistent read can issue Query or Instances again.
 
 ## Bounds, cancellation and recovery
 
-Defaults admit at most 256 subscriptions globally and 16 per session. A pending terminal
+Defaults admit at most 256 subscriptions globally and 16 per session across query,
+instance and application event feeds. A pending terminal
 notification still occupies a slot. Initial snapshot or admission failures return a
 framework Error and create no subscription. Query result/work, metadata and frame limits
 are the same as for ordinary queries. Each subscription retains one bounded observation

@@ -13,7 +13,10 @@ const BROWSER: &str = "browser-invocation-test-token-0000000001";
 const READER: &str = "reader-invocation-test-token-00000000001";
 const DEVICE: &str = "test:calls@1.0.0/device";
 const SERVICE: &str = "test:calls@1.0.0/worker";
-const SCHEMA: &str = "package test:calls@1.0.0; interface base { run: func(value: u64) -> u64; domain: func() -> result<u64, string>; echo: func(data: list<u8>) -> list<u8>; unit: func(); streaming: func() -> stream<u8>; } interface left implements base; interface right implements base; interface combined implements left, right; behaviour device implements combined; service worker implements combined;";
+const SCHEMA: &str = "package test:calls@1.0.0; interface base { run: func(value: u64) -> u64; domain: func() -> result<u64, string>; echo: func(data: list<u8>) -> list<u8>; unit: func(); streaming: func() -> stream<u8>; changed: event<u64>; referenced: event<entity-ref>; bytes-changed: event<list<u8>>; } interface left implements base; interface right implements base; interface combined implements left, right; behaviour device implements combined { local: event<bool>; } service worker implements combined { finished: event<string>; }";
+#[path = "invocations/events.rs"]
+mod events;
+
 const CAPS: &[Capability] = &[
     Capability::Read,
     Capability::Write,
@@ -60,8 +63,13 @@ impl Fixture {
                 CAPS.iter().copied(),
             )
             .unwrap(),
-            CredentialGrant::new(BROWSER, ParticipantKind::Browser, [a], [Capability::Invoke])
-                .unwrap(),
+            CredentialGrant::new(
+                BROWSER,
+                ParticipantKind::Browser,
+                [a],
+                [Capability::Read, Capability::Invoke],
+            )
+            .unwrap(),
             CredentialGrant::new(READER, ParticipantKind::Native, [a], [Capability::Read]).unwrap(),
         ];
         let server = Server::new(store, grants, config).unwrap();

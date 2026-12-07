@@ -3,6 +3,8 @@
 #![doc = include_str!("../../../docs/protocol.md")]
 
 mod config;
+mod contracts;
+mod events;
 mod operations;
 mod peer;
 pub mod protocol;
@@ -13,6 +15,7 @@ mod subscriptions;
 mod task;
 
 pub use config::{Capability, ConfigError, CredentialGrant, ParticipantKind, ServerConfig};
+pub use events::EventSource;
 pub use peer::{Cancellation, IncomingCall, Peer, PeerConfig, PeerError, PeerEvent, RequestHandle};
 pub use routing::Invocation;
 pub use server::Server;

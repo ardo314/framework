@@ -306,6 +306,26 @@ pub fn invocation_type() -> ValueType {
         primitive("u32"),
     ])
 }
+/// Concrete instance, exact concrete/contract fingerprints and typed event member.
+pub fn event_source_type() -> ValueType {
+    types(vec![
+        primitive("u8"),
+        option_type(primitive("u64")),
+        text(),
+        text(),
+        text(),
+        text(),
+        text(),
+    ])
+}
+/// Source metadata and one small schema-directed payload value.
+pub fn publish_event_type() -> ValueType {
+    types(vec![event_source_type(), bytes()])
+}
+/// Subscription identity, consecutive sequence and encoded event payload.
+pub fn event_notification_type() -> ValueType {
+    subscription_snapshot_type(bytes())
+}
 pub fn into_list(value: Value) -> Result<Vec<Value>, ProtocolError> {
     match value {
         Value::List(v) => Ok(v),
@@ -372,6 +392,9 @@ pub mod op {
     pub const SUBSCRIBE_QUERY: u16 = 23;
     pub const SUBSCRIBE_INSTANCES: u16 = 24;
     pub const UNSUBSCRIBE: u16 = 25;
+    pub const SUBSCRIBE_EVENT: u16 = 26;
+    pub const PUBLISH_EVENT: u16 = 27;
+    pub const APPLICATION_EVENT: u16 = 105;
     pub const QUERY_CHANGED: u16 = 102;
     pub const INSTANCES_CHANGED: u16 = 103;
     pub const SUBSCRIPTION_ENDED: u16 = 104;

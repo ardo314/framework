@@ -77,7 +77,7 @@ fn local_id(id: u64) -> Result<EntityId, ProtocolError> {
     EntityId::from_u64(id)
         .ok_or_else(|| ProtocolError::new("bad_entity", "entity ID zero is reserved"))
 }
-fn entity(world: &World, id: u64) -> Result<EntityHandle, ProtocolError> {
+pub(crate) fn entity(world: &World, id: u64) -> Result<EntityHandle, ProtocolError> {
     world.entity(local_id(id)?).map_err(core)
 }
 fn component(world: &World, id: &str, fingerprint: &str) -> Result<ComponentType, ProtocolError> {
