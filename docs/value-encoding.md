@@ -165,3 +165,15 @@ decoders. Rust tests additionally cover malformed encodings, all truncated fixtu
 limits on encode/decode, adversarial prefixes, nominal/reference scope, contract errors,
 packed-byte normalization and pure decoding. CI runs both reference checks on Windows
 and Linux, alongside the Rust toolchain matrix. SDK integration remains #20/#21/#22.
+
+## Transient call values
+
+The ordinary value/component/event profile above still rejects schema stream nodes.
+`World::call_value_codec` is an explicit separate transient call boundary: a `stream<T>`
+node uses a nonzero U64 handle represented dynamically as `Value::U64`. Its decoder
+returns the value and introduced handle/element-schema pairs, with an independent
+`with_stream_limit` guard. All non-stream value mapping and world/reference checks are
+reused. The codec does not register channels or grant ownership; the invocation transport
+must bind every declaration to a call, world, session and producer before accepting it.
+See [streams.md](streams.md) for keys, credit, lifecycle, errors and cancellation.
+Persisting an ordinary integer never persists or restores a stream resource.

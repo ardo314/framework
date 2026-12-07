@@ -13,9 +13,11 @@ const BROWSER: &str = "browser-invocation-test-token-0000000001";
 const READER: &str = "reader-invocation-test-token-00000000001";
 const DEVICE: &str = "test:calls@1.0.0/device";
 const SERVICE: &str = "test:calls@1.0.0/worker";
-const SCHEMA: &str = "package test:calls@1.0.0; interface base { run: func(value: u64) -> u64; domain: func() -> result<u64, string>; echo: func(data: list<u8>) -> list<u8>; unit: func(); streaming: func() -> stream<u8>; changed: event<u64>; referenced: event<entity-ref>; bytes-changed: event<list<u8>>; } interface left implements base; interface right implements base; interface combined implements left, right; behaviour device implements combined { local: event<bool>; } service worker implements combined { finished: event<string>; }";
+const SCHEMA: &str = "package test:calls@1.0.0; interface base { run: func(value: u64) -> u64; domain: func() -> result<u64, string>; echo: func(data: list<u8>) -> list<u8>; unit: func(); streaming: func() -> stream<u8>; input-stream: func(data: stream<u64>) -> u64; nested-stream: func(data: stream<stream<u64>>) -> u64; duplex-stream: func(data: stream<u64>) -> stream<u64>; multiple-streams: func(a: stream<u64>, b: stream<string>) -> tuple<stream<u64>, stream<string>>; changed: event<u64>; referenced: event<entity-ref>; bytes-changed: event<list<u8>>; } interface left implements base; interface right implements base; interface combined implements left, right; behaviour device implements combined { local: event<bool>; } service worker implements combined { finished: event<string>; }";
 #[path = "invocations/events.rs"]
 mod events;
+#[path = "invocations/streams.rs"]
+mod streams;
 
 const CAPS: &[Capability] = &[
     Capability::Read,
@@ -448,7 +450,7 @@ async fn invalid_calls_are_rejected_and_invalid_results_are_framework_errors() {
         (2, "unknown_method"),
         (3, "bad_target"),
         (4, "bad_deadline"),
-        (5, "stream_unsupported"),
+        (5, "invalid_arguments"),
     ] {
         let mut invalid = call.clone();
         match field {
@@ -458,8 +460,8 @@ async fn invalid_calls_are_rejected_and_invalid_results_are_framework_errors() {
             3 => invalid.target = 9,
             4 => invalid.timeout = Duration::ZERO,
             _ => {
-                invalid.method = "streaming".into();
-                invalid.arguments = vec![0x80];
+                invalid.method = "input-stream".into();
+                invalid.arguments = vec![0x81, 0];
             }
         }
         let reply = peer.invoke(1, &invalid).await.unwrap();

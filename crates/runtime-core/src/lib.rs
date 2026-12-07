@@ -19,9 +19,9 @@ pub use identity::{
 };
 pub use value::Value;
 pub use world::{
-    ComponentBatchError, ComponentMutation, ComponentRead, ComponentRevision, EncodingError,
-    EncodingLimits, EntityFilter, ExecutionDirective, ExecutionPermit, InstanceStatus,
-    LifecycleRequest, PluginLifecycleStatus, Presence, Query, QueryDirection, QueryLimits,
-    QueryPage, QueryResult, QueryRow, Relationship, RelationshipMatch, RelationshipStep,
-    ValueCodec, World, WorldLimits, WorldState, WorldStore,
+    CallValue, CallValueCodec, ComponentBatchError, ComponentMutation, ComponentRead,
+    ComponentRevision, EncodingError, EncodingLimits, EntityFilter, ExecutionDirective,
+    ExecutionPermit, InstanceStatus, LifecycleRequest, PluginLifecycleStatus, Presence, Query,
+    QueryDirection, QueryLimits, QueryPage, QueryResult, QueryRow, Relationship, RelationshipMatch,
+    RelationshipStep, StreamValue, ValueCodec, World, WorldLimits, WorldState, WorldStore,
 };

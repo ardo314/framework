@@ -1,5 +1,7 @@
 //! Low-level duplex Rust peer; generated and ergonomic world SDKs remain separate.
 mod driver;
+mod streams;
+pub use streams::{StreamError, StreamReceiver, StreamScope, StreamSender};
 
 use crate::{
     Capability, Invocation,
@@ -26,6 +28,8 @@ pub struct PeerConfig {
     pub max_pending: usize,
     pub max_incoming: usize,
     pub event_queue: usize,
+    pub max_streams: usize,
+    pub stream_window: u16,
     pub write_queue: usize,
     pub request_timeout: Duration,
     pub io_timeout: Duration,
@@ -39,6 +43,8 @@ impl Default for PeerConfig {
             max_pending: 32,
             max_incoming: 64,
             event_queue: 64,
+            max_streams: 256,
+            stream_window: 8,
             write_queue: 128,
             request_timeout: Duration::from_secs(35),
             io_timeout: Duration::from_secs(10),
@@ -54,10 +60,13 @@ impl PeerConfig {
                 self.max_pending,
                 self.max_incoming,
                 self.event_queue,
+                self.max_streams,
                 self.write_queue,
             ]
             .iter()
             .any(|v| *v == 0 || *v > 4096)
+            || self.stream_window == 0
+            || self.stream_window > 256
             || [self.request_timeout, self.io_timeout, self.poll_interval]
                 .iter()
                 .any(|d| d.is_zero() || *d > Duration::from_secs(3600))
@@ -119,6 +128,7 @@ pub(super) struct ResponsePacket {
 /// cancellation alone does not falsely acknowledge that application work stopped.
 pub struct IncomingCall {
     pub request: Envelope,
+    pub stream_scope: Option<StreamScope>,
     cancellation: Cancellation,
     response: Option<oneshot::Sender<ResponsePacket>>,
 }
@@ -164,8 +174,17 @@ pub enum PeerEvent {
 pub struct RequestHandle {
     pub id: u64,
     receiver: oneshot::Receiver<Result<Envelope, PeerError>>,
+    admission: Option<oneshot::Receiver<Result<StreamScope, PeerError>>>,
 }
 impl RequestHandle {
+    /// Waits for admission of a stream-bearing invocation, before the final method result.
+    pub async fn streams(&mut self) -> Result<StreamScope, PeerError> {
+        self.admission
+            .take()
+            .ok_or(PeerError::Protocol)?
+            .await
+            .map_err(|_| PeerError::Closed)?
+    }
     pub async fn wait(self) -> Result<Envelope, PeerError> {
         self.receiver.await.map_err(|_| PeerError::Closed)?
     }
@@ -178,6 +197,7 @@ pub(super) enum Command {
         body: Vec<u8>,
         response: oneshot::Sender<Result<Envelope, PeerError>>,
         started: oneshot::Sender<Result<u64, PeerError>>,
+        admission: Option<oneshot::Sender<Result<StreamScope, PeerError>>>,
         permit: OwnedSemaphorePermit,
     },
     Close(oneshot::Sender<()>),
@@ -189,10 +209,16 @@ pub(super) enum Command {
 pub struct Peer {
     commands: mpsc::Sender<Command>,
     slots: Arc<Semaphore>,
+    controls: Arc<Semaphore>,
+    stream_slots: Arc<Semaphore>,
     protocol: Arc<Protocol>,
     session: Arc<[u8]>,
     capabilities: Arc<BTreeSet<Capability>>,
     worlds: Arc<[u64]>,
+    streams: Arc<streams::Hub>,
+    max_scopes: usize,
+    lease: Option<Arc<()>>,
+    weak_lease: std::sync::Weak<()>,
 }
 impl Peer {
     /// Connects a native WebSocket peer and performs the first-message handshake.
@@ -328,21 +354,38 @@ impl Peer {
             return Err(PeerError::Protocol);
         }
         config.max_message_bytes = config.max_message_bytes.min(max_bytes);
+        let control_pending = config.max_pending;
         config.max_pending = config.max_pending.min(max_pending);
         let protocol =
             Arc::new(Protocol::new(config.max_message_bytes).map_err(|_| PeerError::Protocol)?);
-        let (commands, receiver) = mpsc::channel(config.max_pending);
+        let (commands, receiver) =
+            mpsc::channel(config.max_pending + control_pending + config.max_streams);
         let (events, incoming) = mpsc::channel(config.event_queue);
+        let lease = Arc::new(());
         let peer = Self {
+            lease: Some(lease.clone()),
+            weak_lease: Arc::downgrade(&lease),
             commands,
+            streams: Arc::new(streams::Hub::new()),
+            max_scopes: config.max_streams + config.max_pending + config.max_incoming,
             slots: Arc::new(Semaphore::new(config.max_pending)),
+            controls: Arc::new(Semaphore::new(control_pending)),
+            stream_slots: Arc::new(Semaphore::new(config.max_streams)),
             protocol: protocol.clone(),
             session: session.into(),
             capabilities: Arc::new(capabilities),
             worlds: worlds.clone().into(),
         };
+        let mut driver_peer = peer.clone();
+        driver_peer.lease = None;
         tokio::spawn(driver::run(
-            socket, receiver, events, protocol, config, worlds,
+            socket,
+            receiver,
+            events,
+            protocol,
+            config,
+            worlds,
+            driver_peer,
         ));
         Ok((peer, incoming))
     }
@@ -366,8 +409,16 @@ impl Peer {
         shape: &ValueType,
         value: &Value,
     ) -> Result<RequestHandle, PeerError> {
-        let permit = self
-            .slots
+        let slots = match operation {
+            op::INVOKE => &self.slots,
+            op::STREAM_CREDIT
+            | op::STREAM_ITEM
+            | op::STREAM_END
+            | op::STREAM_FINISH
+            | op::STREAM_CANCEL => &self.stream_slots,
+            _ => &self.controls,
+        };
+        let permit = slots
             .clone()
             .try_acquire_owned()
             .map_err(|_| PeerError::Limit)?;
@@ -375,6 +426,8 @@ impl Peer {
             .protocol
             .encode_body(shape, value)
             .map_err(|_| PeerError::Protocol)?;
+        let (admission_tx, admission_rx) = oneshot::channel();
+        let admission = (operation == op::INVOKE).then_some(admission_rx);
         let (response, receiver) = oneshot::channel();
         let (started, id) = oneshot::channel();
         self.commands
@@ -385,11 +438,16 @@ impl Peer {
                 response,
                 started,
                 permit,
+                admission: (operation == op::INVOKE).then_some(admission_tx),
             })
             .await
             .map_err(|_| PeerError::Closed)?;
         let id = id.await.map_err(|_| PeerError::Closed)??;
-        Ok(RequestHandle { id, receiver })
+        Ok(RequestHandle {
+            id,
+            receiver,
+            admission,
+        })
     }
     pub async fn request(
         &self,

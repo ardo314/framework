@@ -39,7 +39,14 @@ pub(crate) fn component<'a>(
     value: &'a Value,
     limits: WorldLimits,
 ) -> Result<(), ValueError> {
-    run(schemas, world, Expected::Component(members), value, limits)
+    run(
+        schemas,
+        world,
+        Expected::Component(members),
+        value,
+        limits,
+        false,
+    )
 }
 
 pub(crate) fn value<'a>(
@@ -49,7 +56,31 @@ pub(crate) fn value<'a>(
     value: &'a Value,
     limits: WorldLimits,
 ) -> Result<(), ValueError> {
-    run(schemas, world, Expected::Type(expected), value, limits)
+    run(
+        schemas,
+        world,
+        Expected::Type(expected),
+        value,
+        limits,
+        false,
+    )
+}
+
+pub(crate) fn call_value<'a>(
+    schemas: &'a Registry,
+    world: WorldId,
+    expected: &'a ValueType,
+    value: &'a Value,
+    limits: WorldLimits,
+) -> Result<(), ValueError> {
+    run(
+        schemas,
+        world,
+        Expected::Type(expected),
+        value,
+        limits,
+        true,
+    )
 }
 
 fn run<'a>(
@@ -58,8 +89,10 @@ fn run<'a>(
     expected: Expected<'a>,
     value: &'a Value,
     limits: WorldLimits,
+    streams: bool,
 ) -> Result<(), ValueError> {
     let mut validator = Validator {
+        streams,
         schemas,
         world,
         limits,
@@ -103,6 +136,7 @@ fn run<'a>(
 }
 
 struct Validator<'a> {
+    streams: bool,
     schemas: &'a Registry,
     world: WorldId,
     limits: WorldLimits,
@@ -395,6 +429,13 @@ impl<'a> Validator<'a> {
                 };
                 self.same_world(&frame.path, value.world())?;
                 self.reference_contract(frame, value.concrete_type(), expected)
+            }
+            ValueType::Stream(_) if self.streams => {
+                if matches!(frame.value, Value::U64(id) if *id != 0) {
+                    Ok(())
+                } else {
+                    Err(Self::mismatch(frame, "nonzero stream handle"))
+                }
             }
             ValueType::Stream(_) => Err(Self::error(&frame.path, Kind::StreamInState)),
         }

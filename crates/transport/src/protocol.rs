@@ -326,6 +326,37 @@ pub fn publish_event_type() -> ValueType {
 pub fn event_notification_type() -> ValueType {
     subscription_snapshot_type(bytes())
 }
+/// Server dispatch identity, producer role (caller 0 / callee 1), and producer-local handle.
+pub fn stream_key_type() -> ValueType {
+    types(vec![primitive("u64"), primitive("u8"), primitive("u64")])
+}
+pub fn stream_scope_type() -> ValueType {
+    types(vec![primitive("u64"), primitive("u64"), primitive("u8")])
+}
+pub fn stream_open_type() -> ValueType {
+    types(vec![
+        stream_key_type(),
+        primitive("u8"),
+        primitive("u32"),
+        primitive("u16"),
+    ])
+}
+pub fn stream_credit_type() -> ValueType {
+    types(vec![stream_key_type(), primitive("u64")])
+}
+pub fn stream_item_type() -> ValueType {
+    types(vec![stream_key_type(), primitive("u64"), bytes()])
+}
+pub fn stream_end_type() -> ValueType {
+    types(vec![
+        stream_key_type(),
+        primitive("u64"),
+        option_type(text()),
+    ])
+}
+pub fn stream_scope_end_type() -> ValueType {
+    types(vec![primitive("u64"), primitive("u8"), text()])
+}
 pub fn into_list(value: Value) -> Result<Vec<Value>, ProtocolError> {
     match value {
         Value::List(v) => Ok(v),
@@ -394,6 +425,17 @@ pub mod op {
     pub const UNSUBSCRIBE: u16 = 25;
     pub const SUBSCRIBE_EVENT: u16 = 26;
     pub const PUBLISH_EVENT: u16 = 27;
+    pub const STREAM_CREDIT: u16 = 28;
+    pub const STREAM_ITEM: u16 = 29;
+    pub const STREAM_END: u16 = 30;
+    pub const STREAM_FINISH: u16 = 31;
+    pub const STREAM_CANCEL: u16 = 32;
+    pub const STREAM_SCOPE: u16 = 106;
+    pub const STREAM_OPEN: u16 = 107;
+    pub const STREAM_CREDITED: u16 = 108;
+    pub const STREAM_DATA: u16 = 109;
+    pub const STREAM_EOF: u16 = 110;
+    pub const STREAM_SCOPE_END: u16 = 111;
     pub const APPLICATION_EVENT: u16 = 105;
     pub const QUERY_CHANGED: u16 = 102;
     pub const INSTANCES_CHANGED: u16 = 103;

@@ -223,6 +223,7 @@ async fn session(
                 }
                 let result = match request.operation {
                     op::SUBSCRIBE_QUERY | op::SUBSCRIBE_INSTANCES | op::SUBSCRIBE_EVENT | op::UNSUBSCRIBE => host.subscription(&id, &request).map(|_| None),
+                    op::STREAM_CREDIT | op::STREAM_ITEM | op::STREAM_END | op::STREAM_FINISH | op::STREAM_CANCEL => host.stream_operation(&id, &request).map(Some),
                     op::PUBLISH_EVENT => host.publish_event(&id, &request).map(Some),
                     op::INVOKE => host.invoke(&id, &request).map(|_| None),
                     op::CANCEL_CALL => host.cancel_call(&id, &request).map(Some),

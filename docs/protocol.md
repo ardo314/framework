@@ -4,7 +4,7 @@
 engine. It provides only `/v1/ws`; there is no duplicate REST world API. HTTP bulk
 transfer is #16/#17. Reactive query and instance subscriptions are described in
 [subscriptions.md](subscriptions.md), and typed application events in
-[events.md](events.md). Streams remain #15.
+[events.md](events.md). Typed invocation streams are described in [streams.md](streams.md).
 A configured standalone runtime, complete SDKs and deployment operations
 remain #20–#25.
 
@@ -127,13 +127,15 @@ confirm in-memory application, not disk durability.
 | 25 | Unsubscribe, Read | `[subscription:U]` | removed `bool` |
 | 26 | SubscribeEvent, Read | `EventSource` as in [events.md](events.md) | `[subscription:U,sequence:U,[]]` |
 | 27 | PublishEvent, Execute and current source ownership | `[source:EventSource,payload:B]` | `[]` |
+| 28?32 | Stream credit/item/end/finish/cancel, owning invocation endpoints | See [streams.md](streams.md) | `[]` |
 
 Invoke/Dispatch arguments encode the ordered parameter tuple; results encode the
 declared return type (empty tuple for no return). The world supplies reference context.
 Target 0 is an attached concrete behaviour and requires an entity; target 1 is a
 declared concrete service singleton and requires entity None. Interfaces are not
 provider selectors. The fingerprint must match the concrete type's installed package.
-Inherited functions are callable. Stream-bearing signatures are rejected pending #15.
+Inherited functions are callable. Stream-bearing signatures use the transient call
+profile and invocation-owned channels described in [streams.md](streams.md).
 Timeout is positive and bounded by host configuration, measured from server receipt.
 
 Dispatch IDs belong to the server's independent request space. Only the admitted
@@ -252,14 +254,16 @@ stale lifecycle reports, unsolicited notifications, atomic subscription/write ra
 ordered membership/value changes, plugin-loss availability, cancellation/reconnect,
 subscription admission and result limits, typed inherited events, event ownership and
 lifecycle gating, event order/isolation/reconnect and deterministic event gaps,
+typed input/output/duplex and nested streams, bounded credit and tiny-queue control
+fairness, stream EOF/failure/cancellation/deadline/stop/disconnect,
 heartbeat expiry, malformed/oversize
 messages, connection limits and query/revision bounds. A deterministic stalled-queue
 test verifies teardown preserves world data. Deterministic subscription tests hold
 output full to verify bounded overflow, terminal resync and cancellation fences.
 Envelope bytes are pinned independently.
 
-The adapter exposes the operations listed above. Stream routing,
-transparent bulk HTTP values, durable blobs, persistence, full SDKs and production host
+The adapter exposes the operations listed above.
+Transparent bulk HTTP values, durable blobs, persistence, full SDKs and production host
 configuration remain in their milestone issues. Wire batch mutation and pagination
 are not advertised; their extensions must preserve the established core consistency
 contracts rather than silently adding transaction or retained-snapshot guarantees.

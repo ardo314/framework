@@ -3,6 +3,7 @@ use crate::{Value, World};
 use framework_schema::{MemberKind, ValueType};
 
 pub(super) struct Encoder<'a> {
+    pub streams: bool,
     world: &'a World,
     limits: EncodingLimits,
     writer: Writer,
@@ -11,6 +12,7 @@ pub(super) struct Encoder<'a> {
 impl<'a> Encoder<'a> {
     pub fn new(world: &'a World, limits: EncodingLimits) -> Self {
         Self {
+            streams: false,
             world,
             limits,
             writer: Writer::new(limits),
@@ -100,6 +102,10 @@ impl<'a> Encoder<'a> {
     pub fn ty(&mut self, ty: &ValueType, value: &Value, depth: usize) -> Result<(), EncodingError> {
         bound(depth, self.limits.max_depth, "depth")?;
         match (ty, value) {
+            (ValueType::Stream(_), Value::U64(id)) if self.streams && *id != 0 => {
+                self.writer.uint(*id)
+            }
+
             (ValueType::Named(id), Value::Named { value, .. }) => {
                 let definition = self
                     .world
