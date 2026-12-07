@@ -236,41 +236,15 @@ fn function<'a>(
     concrete: &str,
     name: &str,
 ) -> Result<&'a MemberKind, ProtocolError> {
-    let mut pending = vec![concrete];
-    let mut visited = BTreeSet::new();
-    let mut work = 0usize;
-    while let Some(id) = pending.pop() {
-        if !visited.insert(id) {
-            continue;
-        }
-        let declaration = world
-            .declaration(id)
-            .ok_or_else(|| ProtocolError::new("schema_error", "callable declaration missing"))?;
-        for member in &declaration.members {
-            work += 1;
-            if work > 32768 {
-                return Err(ProtocolError::new(
-                    "schema_limit",
-                    "callable lookup exceeds work limit",
-                ));
-            }
-            if member.name == name && matches!(member.definition, MemberKind::Function { .. }) {
-                return Ok(&member.definition);
-            }
-        }
-        if visited.len() > 32768 {
-            return Err(ProtocolError::new(
-                "schema_limit",
-                "callable lookup exceeds work limit",
-            ));
-        }
-        pending.extend(declaration.implements.iter().map(String::as_str));
-    }
-    Err(ProtocolError::new(
-        "unknown_method",
-        "function is not declared by the concrete type or its interfaces",
-    ))
+    crate::contracts::callable(
+        world,
+        concrete,
+        name,
+        crate::contracts::CallableKind::Function,
+    )
+    .map(|member| member.definition)
 }
+
 fn inline<'a>(
     world: &'a World,
     roots: impl Iterator<Item = &'a ValueType>,

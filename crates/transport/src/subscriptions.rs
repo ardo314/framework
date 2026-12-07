@@ -1,6 +1,7 @@
 //! Bounded transport observations. Every method runs under the host State mutex.
 use crate::{
-    Capability, ServerConfig,
+    Capability, EventSource, ServerConfig,
+    events::EventKey,
     operations::{core, decode_query, instance_snapshot, query_rows},
     protocol::{self, Envelope, Kind, Protocol, ProtocolError, op, primitive, tuple, types},
     state::{Host, Session},
@@ -15,6 +16,7 @@ use tokio::sync::mpsc::error::TrySendError;
 enum Observation {
     Query { query: Query, rows: Vec<Value> },
     Instances(Value),
+    Event(EventKey),
 }
 struct Subscription {
     world: u64,
@@ -61,36 +63,18 @@ impl Subscriptions {
                 continue;
             }
             let result = subscription.update(*id, world, &self.protocol, &self.config);
-            let cause = match result {
-                Ok(None) => continue,
-                Ok(Some(frame)) if subscription.pending.len() < self.config.subscription_queue => {
-                    subscription.pending.push_back(frame);
-                    continue;
-                }
-                Ok(Some(_)) => "slow_consumer",
-                Err(_) => "observation_limit",
-            };
-            // Release the query and retained values immediately; retain only a bounded terminal.
-            subscription.observation = None;
-            subscription.pending.clear();
-            let terminal = frame(
-                &self.protocol,
-                Kind::Notification,
-                0,
-                handle,
-                op::SUBSCRIPTION_ENDED,
-                &protocol::subscription_ended_type(),
-                &tuple(vec![
-                    Value::U64(*id),
-                    Value::U64(subscription.sequence.saturating_add(1)),
-                    Value::String("resync_required".into()),
-                    Value::String(cause.into()),
-                ]),
-            );
-            match terminal {
-                Ok(terminal) => subscription.pending.push_back(terminal),
-                Err(_) => subscription.terminal_failed = true,
+            subscription.enqueue(*id, result, &self.protocol, &self.config, "resync_required");
+        }
+    }
+    pub fn publish_event(&mut self, handle: u64, key: &EventKey, encoded: &[u8]) {
+        for ((_, id), subscription) in &mut self.entries {
+            if subscription.world != handle
+                || !matches!(&subscription.observation, Some(Observation::Event(source)) if source == key)
+            {
+                continue;
             }
+            let result = subscription.event(*id, encoded, &self.protocol);
+            subscription.enqueue(*id, result, &self.protocol, &self.config, "event_gap");
         }
     }
     pub fn flush(&mut self, sessions: &BTreeMap<Vec<u8>, Session>) {
@@ -118,6 +102,70 @@ impl Subscriptions {
 }
 
 impl Subscription {
+    fn enqueue(
+        &mut self,
+        id: u64,
+        result: Result<Option<Envelope>, ProtocolError>,
+        protocol: &Protocol,
+        config: &ServerConfig,
+        terminal_code: &str,
+    ) {
+        let cause = match result {
+            Ok(None) => return,
+            Ok(Some(frame)) if self.pending.len() < config.subscription_queue => {
+                self.pending.push_back(frame);
+                return;
+            }
+            Ok(Some(_)) => "slow_consumer",
+            Err(_) => "observation_limit",
+        };
+        self.observation = None;
+        self.pending.clear();
+        let terminal = frame(
+            protocol,
+            Kind::Notification,
+            0,
+            self.world,
+            op::SUBSCRIPTION_ENDED,
+            &protocol::subscription_ended_type(),
+            &tuple(vec![
+                Value::U64(id),
+                Value::U64(self.sequence.saturating_add(1)),
+                Value::String(terminal_code.into()),
+                Value::String(cause.into()),
+            ]),
+        );
+        match terminal {
+            Ok(terminal) => self.pending.push_back(terminal),
+            Err(_) => self.terminal_failed = true,
+        }
+    }
+    fn event(
+        &mut self,
+        id: u64,
+        encoded: &[u8],
+        protocol: &Protocol,
+    ) -> Result<Option<Envelope>, ProtocolError> {
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| ProtocolError::new("exhausted", "subscription sequence exhausted"))?;
+        frame(
+            protocol,
+            Kind::Notification,
+            0,
+            self.world,
+            op::APPLICATION_EVENT,
+            &protocol::event_notification_type(),
+            &tuple(vec![
+                Value::U64(id),
+                Value::U64(self.sequence),
+                Value::Bytes(encoded.to_vec()),
+            ]),
+        )
+        .map(Some)
+    }
+
     fn update(
         &mut self,
         id: u64,
@@ -128,6 +176,9 @@ impl Subscription {
         let Some(observation) = &mut self.observation else {
             return Ok(None);
         };
+        if matches!(observation, Observation::Event(_)) {
+            return Ok(None);
+        }
         let next = self
             .sequence
             .checked_add(1)
@@ -164,6 +215,7 @@ impl Subscription {
                     tuple(vec![Value::U64(id), Value::U64(next), current]),
                 )
             }
+            Observation::Event(_) => return Ok(None),
         };
         self.sequence = next;
         frame(
@@ -211,7 +263,7 @@ fn diff(previous: &[Value], current: &[Value]) -> Result<RowChanges, ProtocolErr
     Ok((added, removed, updated))
 }
 
-fn frame(
+pub(crate) fn frame(
     protocol: &Protocol,
     kind: Kind,
     id: u64,
@@ -310,6 +362,12 @@ impl Host {
                     snapshot,
                 )
             }
+            op::SUBSCRIBE_EVENT => {
+                let source = EventSource::decode(&self.protocol, &request.body)?;
+                let (key, _) = source.resolve_contract(world)?;
+                source.instance_owner(world)?; // Existing but unavailable instances are valid.
+                (Observation::Event(key), types(vec![]), tuple(vec![]))
+            }
             _ => return Err(ProtocolError::malformed()),
         };
         let reply = frame(
@@ -373,7 +431,7 @@ mod tests {
                     Value::String(TOKEN.into()),
                     Value::List(vec![Value::U16(1)]),
                     Value::List(vec![Value::String(protocol::VALUE_PROFILE.into())]),
-                    Value::List(vec![Value::U8(0), Value::U8(1)]),
+                    Value::List(vec![Value::U8(0), Value::U8(1), Value::U8(3)]),
                 ]),
             )
             .unwrap();
@@ -517,6 +575,183 @@ mod tests {
         create(&host, &owner, 7);
         host.state.lock().unwrap().flush_subscriptions();
         assert!(output.try_recv().is_err());
+        assert!(host.state.lock().unwrap().subscriptions.entries.is_empty());
+    }
+
+    fn event_host() -> (
+        Host,
+        Vec<u8>,
+        Vec<u8>,
+        mpsc::Receiver<Envelope>,
+        EventSource,
+    ) {
+        use framework_runtime_core::PluginLifecycleStatus;
+        use framework_schema::{SchemaSource, compile_packages};
+        let host = host(
+            ServerConfig {
+                output_queue: 1,
+                subscription_queue: 2,
+                max_message_bytes: 4096,
+                max_subscriptions: 1,
+                subscriptions_per_session: 1,
+                ..Default::default()
+            },
+            vec![Capability::Read, Capability::Write, Capability::Execute],
+        );
+        let (publisher, _) = authenticate(&host);
+        let (reader, output) = authenticate(&host);
+        let packages = compile_packages(&[SchemaSource {
+            name: "event-queue.framework",
+            text: "package test:queue@1.0.0; behaviour source { changed: event<u64>; }",
+        }])
+        .unwrap();
+        let fingerprint = packages.packages()[0].fingerprint().to_owned();
+        let entity = {
+            let mut state = host.state.lock().unwrap();
+            let world_id = state.worlds[&1];
+            let world = state.store.world_mut(world_id).unwrap();
+            world.install_packages(&packages).unwrap();
+            let entity = world.create_entity().unwrap();
+            world
+                .attach_behaviour(entity, "test:queue@1.0.0/source")
+                .unwrap();
+            let connection = world.connect_execution().unwrap();
+            let executable = world.executable_type("test:queue@1.0.0/source").unwrap();
+            world
+                .register_implementation(connection, &executable)
+                .unwrap();
+            let request = world.start().unwrap();
+            world
+                .report_lifecycle(connection, request, PluginLifecycleStatus::Ready)
+                .unwrap();
+            state
+                .sessions
+                .get_mut(&publisher)
+                .unwrap()
+                .connections
+                .insert(1, connection);
+            entity.id().to_u64()
+        };
+        let source = EventSource {
+            target: 0,
+            entity: Some(entity),
+            concrete: "test:queue@1.0.0/source".into(),
+            fingerprint: fingerprint.clone(),
+            contract: "test:queue@1.0.0/source".into(),
+            contract_fingerprint: fingerprint,
+            event: "changed".into(),
+        };
+        (host, publisher, reader, output, source)
+    }
+    fn subscribe_event(host: &Host, reader: &[u8], id: u64, source: &EventSource) {
+        let request = host
+            .protocol
+            .request(
+                id,
+                Some(1),
+                op::SUBSCRIBE_EVENT,
+                &protocol::event_source_type(),
+                &source.value(),
+            )
+            .unwrap();
+        host.subscription(reader, &request).unwrap();
+    }
+    fn publish_event(host: &Host, publisher: &[u8], id: u64, source: &EventSource, value: u8) {
+        let request = host
+            .protocol
+            .request(
+                id,
+                Some(1),
+                op::PUBLISH_EVENT,
+                &protocol::publish_event_type(),
+                &tuple(vec![source.value(), Value::Bytes(vec![value])]),
+            )
+            .unwrap();
+        assert_eq!(
+            host.publish_event(publisher, &request).unwrap().kind,
+            Kind::Reply
+        );
+    }
+
+    #[test]
+    fn stalled_event_feed_has_one_unrecoverable_gap_and_new_feeds_receive_only_future_events() {
+        let (host, publisher, reader, mut output, source) = event_host();
+        subscribe_event(&host, &reader, 2, &source);
+        // The subscribe acknowledgement keeps the output queue full; no network timing is involved.
+        for id in 2..=5 {
+            publish_event(&host, &publisher, id, &source, 7);
+        }
+        {
+            let state = host.state.lock().unwrap();
+            let entry = state
+                .subscriptions
+                .entries
+                .get(&(reader.clone(), 2))
+                .unwrap();
+            assert!(entry.observation.is_none());
+            assert_eq!(entry.pending.len(), 1);
+            assert_eq!(entry.pending[0].operation, op::SUBSCRIPTION_ENDED);
+        }
+        assert_eq!(output.try_recv().unwrap().operation, op::SUBSCRIBE_EVENT);
+        host.state.lock().unwrap().flush_subscriptions();
+        let terminal = output.try_recv().unwrap();
+        let fields = protocol::into_tuple(
+            host.protocol
+                .decode_body(&protocol::subscription_ended_type(), &terminal.body)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            fields[2..],
+            [
+                Value::String("event_gap".into()),
+                Value::String("slow_consumer".into())
+            ]
+        );
+        assert!(host.state.lock().unwrap().subscriptions.entries.is_empty());
+        publish_event(&host, &publisher, 6, &source, 8);
+        subscribe_event(&host, &reader, 3, &source);
+        output.try_recv().unwrap();
+        publish_event(&host, &publisher, 7, &source, 9);
+        let delivered = output.try_recv().unwrap();
+        let fields = protocol::into_tuple(
+            host.protocol
+                .decode_body(&protocol::event_notification_type(), &delivered.body)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            fields,
+            vec![Value::U64(3), Value::U64(1), Value::Bytes(vec![9])]
+        );
+    }
+
+    #[test]
+    fn event_sequence_exhaustion_ends_with_gap_without_wrapping_or_reacting_to_world_mutations() {
+        let (host, publisher, reader, mut output, source) = event_host();
+        subscribe_event(&host, &reader, 2, &source);
+        output.try_recv().unwrap();
+        host.state
+            .lock()
+            .unwrap()
+            .subscriptions
+            .entries
+            .get_mut(&(reader.clone(), 2))
+            .unwrap()
+            .sequence = u64::MAX;
+        create(&host, &publisher, 2); // Must not turn an event subscription into a state resync.
+        assert!(output.try_recv().is_err());
+        publish_event(&host, &publisher, 3, &source, 7);
+        let terminal = output.try_recv().unwrap();
+        assert_eq!(terminal.operation, op::SUBSCRIPTION_ENDED);
+        let fields = protocol::into_tuple(
+            host.protocol
+                .decode_body(&protocol::subscription_ended_type(), &terminal.body)
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(fields[1], Value::U64(u64::MAX));
+        assert_eq!(fields[2], Value::String("event_gap".into()));
         assert!(host.state.lock().unwrap().subscriptions.entries.is_empty());
     }
 
