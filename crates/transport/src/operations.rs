@@ -191,7 +191,7 @@ impl Host {
             .get_mut(id)
             .ok_or_else(|| ProtocolError::new("invalid_session", "session has ended"))?;
         let before = world.lifecycle_request();
-        let (shape, value) = execute(
+        let result = execute(
             &self.protocol,
             &self.config,
             id,
@@ -199,7 +199,7 @@ impl Host {
             session,
             world,
             request,
-        )?;
+        );
         let changed = before != world.lifecycle_request();
         let notification = if changed {
             Some(
@@ -209,7 +209,28 @@ impl Host {
         } else {
             None
         };
-        let reply = self.reply(request, &shape, &value)?;
+        let reply = result.and_then(|(shape, value)| self.reply(request, &shape, &value));
+        // Publish even on operation/reply errors: an execution connection may already
+        // have been created, or a mutation committed before response encoding failed.
+        if matches!(
+            request.operation,
+            op::INSTALL
+                | op::CREATE_ENTITY
+                | op::DELETE_ENTITY
+                | op::SET_COMPONENT
+                | op::REMOVE_COMPONENT
+                | op::ATTACH_BEHAVIOUR
+                | op::DETACH_BEHAVIOUR
+                | op::DECLARE_SINGLETON
+                | op::REMOVE_SINGLETON
+                | op::REGISTER
+                | op::UNREGISTER
+                | op::LIFECYCLE
+                | op::REPORT_LIFECYCLE
+                | op::RELATIONSHIP
+        ) {
+            state.refresh_subscriptions(handle);
+        }
         if let Some(body) = notification {
             state.notify(
                 handle,
@@ -224,7 +245,7 @@ impl Host {
             );
         }
         state.maintain_calls(std::time::Instant::now());
-        Ok(reply)
+        reply
     }
     fn reply(
         &self,
@@ -605,9 +626,21 @@ fn query(
     world: &World,
     request: &Envelope,
 ) -> Result<(ValueType, Value), ProtocolError> {
+    let (query, columns) = decode_query(protocol, world, &request.body)?;
+    let rows = query_rows(config, world, &query)?;
+    Ok((
+        protocol::query_result_type(),
+        tuple(vec![Value::List(columns), Value::List(rows)]),
+    ))
+}
+
+pub(crate) fn decode_query(
+    protocol: &Protocol,
+    world: &World,
+    encoded: &[u8],
+) -> Result<(Query, Vec<Value>), ProtocolError> {
     let mut values =
-        protocol::into_tuple(protocol.decode_body(&protocol::query_type(), &request.body)?)?
-            .into_iter();
+        protocol::into_tuple(protocol.decode_body(&protocol::query_type(), encoded)?)?.into_iter();
     let root_filter = filter(world, next(&mut values)?)?;
     let columns = array(next(&mut values)?)?;
     let mut project = Vec::new();
@@ -644,9 +677,17 @@ fn query(
         project,
         related,
     };
+    Ok((query, columns))
+}
+
+pub(crate) fn query_rows(
+    config: &ServerConfig,
+    world: &World,
+    query: &Query,
+) -> Result<Vec<Value>, ProtocolError> {
     let result = world
         .query_with_limits(
-            &query,
+            query,
             QueryLimits {
                 max_results: config.max_query_results,
                 ..Default::default()
@@ -679,13 +720,7 @@ fn query(
             Value::List(cells),
         ]));
     }
-    Ok((
-        types(vec![
-            list(types(vec![text(), text()])),
-            list(types(vec![primitive("u64"), list(option_type(bytes()))])),
-        ]),
-        tuple(vec![Value::List(columns), Value::List(rows)]),
-    ))
+    Ok(rows)
 }
 
 fn instances(
@@ -702,6 +737,17 @@ fn instances(
         Some(id) => Some(entity(world, protocol::u64_value(Some(*id))?)?),
         None => None,
     };
+    Ok((
+        protocol::instances_type(),
+        instance_snapshot(config, world, selected)?,
+    ))
+}
+
+pub(crate) fn instance_snapshot(
+    config: &ServerConfig,
+    world: &World,
+    selected: Option<EntityHandle>,
+) -> Result<Value, ProtocolError> {
     let work_limit = QueryLimits::default().max_work;
     let entities = selected
         .into_iter()
@@ -785,20 +831,12 @@ fn instances(
         };
         reports.push(tuple(vec![Value::U8(kind), checked_name(message)?]));
     }
-    Ok((
-        types(vec![
-            list(types(vec![primitive("u64"), text(), primitive("u8")])),
-            list(types(vec![text(), primitive("u8")])),
-            list(types(vec![text(), primitive("u8")])),
-            list(types(vec![primitive("u8"), text()])),
-        ]),
-        tuple(vec![
-            Value::List(behaviours),
-            Value::List(services),
-            Value::List(systems),
-            Value::List(reports),
-        ]),
-    ))
+    Ok(tuple(vec![
+        Value::List(behaviours),
+        Value::List(services),
+        Value::List(systems),
+        Value::List(reports),
+    ]))
 }
 
 fn relationships(

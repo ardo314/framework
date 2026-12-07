@@ -252,6 +252,41 @@ pub fn query_type() -> ValueType {
         ])),
     ])
 }
+/// Encoded structural rows: entity identity and optional component bytes in column order.
+pub fn query_rows_type() -> ValueType {
+    list(types(vec![primitive("u64"), list(option_type(bytes()))]))
+}
+/// Exact projection columns and structural query rows.
+pub fn query_result_type() -> ValueType {
+    types(vec![list(types(vec![text(), text()])), query_rows_type()])
+}
+/// Behaviour availability, service/system availability and cooperative lifecycle reports.
+pub fn instances_type() -> ValueType {
+    types(vec![
+        list(types(vec![primitive("u64"), text(), primitive("u8")])),
+        list(types(vec![text(), primitive("u8")])),
+        list(types(vec![text(), primitive("u8")])),
+        list(types(vec![primitive("u8"), text()])),
+    ])
+}
+/// A subscription identity, initial sequence zero, and its consistent snapshot.
+pub fn subscription_snapshot_type(snapshot: ValueType) -> ValueType {
+    types(vec![primitive("u64"), primitive("u64"), snapshot])
+}
+/// Subscription identity/sequence, added rows, removed identities and updated rows.
+pub fn query_changed_type() -> ValueType {
+    types(vec![
+        primitive("u64"),
+        primitive("u64"),
+        query_rows_type(),
+        list(primitive("u64")),
+        query_rows_type(),
+    ])
+}
+/// Terminal subscription identity/sequence, recovery code and diagnostic cause.
+pub fn subscription_ended_type() -> ValueType {
+    types(vec![primitive("u64"), primitive("u64"), text(), text()])
+}
 pub fn into_tuple(value: Value) -> Result<Vec<Value>, ProtocolError> {
     match value {
         Value::Tuple(v) => Ok(v),
@@ -334,6 +369,12 @@ pub mod op {
     pub const INVOKE: u16 = 20;
     pub const CANCEL_CALL: u16 = 21;
     pub const DISPATCH: u16 = 22;
+    pub const SUBSCRIBE_QUERY: u16 = 23;
+    pub const SUBSCRIBE_INSTANCES: u16 = 24;
+    pub const UNSUBSCRIBE: u16 = 25;
+    pub const QUERY_CHANGED: u16 = 102;
+    pub const INSTANCES_CHANGED: u16 = 103;
+    pub const SUBSCRIPTION_ENDED: u16 = 104;
     pub const LIFECYCLE_CHANGED: u16 = 100;
     pub const CANCEL_DISPATCH: u16 = 101;
 }

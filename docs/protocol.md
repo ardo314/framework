@@ -2,8 +2,9 @@
 
 `framework-transport` is an embeddable Rust adapter around the synchronous world
 engine. It provides only `/v1/ws`; there is no duplicate REST world API. HTTP bulk
-transfer is #16/#17. Subscriptions, events and streams remain
-#13–#15. A configured standalone runtime, complete SDKs and deployment operations
+transfer is #16/#17. Reactive query and instance subscriptions are described in
+[subscriptions.md](subscriptions.md); application events and streams remain #14/#15.
+A configured standalone runtime, complete SDKs and deployment operations
 remain #20–#25.
 
 ```rust,no_run
@@ -120,6 +121,9 @@ confirm in-memory application, not disk durability.
 | 20 | Invoke, Invoke | `[target:u8,entity:O<U>,concrete:T,fingerprint:T,method:T,arguments:B,timeout_ms:u32]` | `[result:B]`, deferred |
 | 21 | CancelCall, Invoke | `[client_request_id:U]` | changed `bool` |
 | 22 | Dispatch, server to Execute owner | same body as Invoke | `[result:B]` from owner |
+| 23 | SubscribeQuery, Read | same body as Query | `[subscription:U,sequence:U,snapshot:QueryResult]` |
+| 24 | SubscribeInstances, Read | `[]` | `[subscription:U,sequence:U,snapshot:Instances]` |
+| 25 | Unsubscribe, Read | `[subscription:U]` | removed `bool` |
 
 Invoke/Dispatch arguments encode the ordered parameter tuple; results encode the
 declared return type (empty tuple for no return). The world supplies reference context.
@@ -158,7 +162,8 @@ incoming:bool]>, target:Filter]`; false follows outgoing edges. Root entities ap
 once, with optional cells in projection order. Each query observes one consistent
 world read, materializes owned bounded response bytes and releases world access before
 network I/O. Results exceeding limits fail rather than silently truncate. There are
-no retained wire cursors/snapshots; large scans require narrower queries or host limits.
+no paging cursors; large scans require narrower queries or host limits. Subscriptions
+retain bounded observations for changes, as described in [subscriptions.md](subscriptions.md).
 
 Singleton kind is service 0 or system 1. Lifecycle action 0 inspects, 1 starts/resumes,
 2 pauses and 3 stops; state is Inactive 0, Running 1, Paused 2. Report status is Pending
@@ -185,7 +190,12 @@ Lifecycle target changes push operation 100 notifications with body
 `[state:u8,generation:U]` to authorized Read/Execute sessions in that world. Same-target
 idempotent operations do not emit another request. Per-connection readiness is reset
 by the core. Pending/failed peers do not delay start. These are lifecycle notifications,
-not reactive query subscriptions or application events.
+separate from reactive query subscriptions and application events.
+
+QueryChanged (102), InstancesChanged (103) and SubscriptionEnded (104) are
+session/world-scoped subscription notifications. Their atomic snapshot, ordering,
+cancellation, bounded queues and explicit resync rules are specified in
+[subscriptions.md](subscriptions.md).
 
 Defaults are 1 MiB per assembled message/frame, 64 upgraded connections (including
 unauthenticated handshakes), 64 hosted worlds, 16 queued outgoing envelopes,
@@ -210,9 +220,10 @@ State access is synchronous and released before queued output or application wor
 Invoke queues a bounded dispatch and resumes reading immediately; replies can complete
 out of order and notifications can precede operation acknowledgements. Clients must
 correlate by direction, ID, world and operation. TCP/WebSocket flow control and
-timeouts bound a stalled peer. A full outgoing queue disconnects that session and
-immediately releases its registrations.
-There is no unbounded event history or automatic silent notification drop/resync.
+timeouts bound a stalled peer. Subscription queues end with explicit resync-required
+on overflow. A full shared output queue for ordinary replies, calls or lifecycle
+notifications still disconnects the session and immediately releases its registrations.
+There is no unbounded event history or automatic replay.
 
 EOF, protocol failure, heartbeat/write timeout, task cancellation, queue overflow and
 explicit server shutdown release every execution connection owned by the session.
@@ -233,11 +244,15 @@ IDL domain results belong to invocation Reply payloads and are not framework err
 `cargo test -p framework-transport` exercises actual loopback WebSockets, including
 schema/state/query round trips, exact fingerprints, lost-update prevention, raw browser
 registration denial, Origin restrictions, cross-world attempts, reconnect ownership,
-stale lifecycle reports, unsolicited notifications, heartbeat expiry, malformed/oversize
+stale lifecycle reports, unsolicited notifications, atomic subscription/write races,
+ordered membership/value changes, plugin-loss availability, cancellation/reconnect,
+subscription admission and result limits, heartbeat expiry, malformed/oversize
 messages, connection limits and query/revision bounds. A deterministic stalled-queue
-test verifies teardown preserves world data. Envelope bytes are pinned independently.
+test verifies teardown preserves world data. Deterministic subscription tests hold
+output full to verify bounded overflow, terminal resync and cancellation fences.
+Envelope bytes are pinned independently.
 
-The adapter exposes the operations listed above. Stream/event/subscription routing,
+The adapter exposes the operations listed above. Stream/event routing,
 transparent bulk HTTP values, durable blobs, persistence, full SDKs and production host
 configuration remain in their milestone issues. Wire batch mutation and pagination
 are not advertised; their extensions must preserve the established core consistency

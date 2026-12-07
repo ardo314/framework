@@ -222,6 +222,7 @@ async fn session(
                     continue;
                 }
                 let result = match request.operation {
+                    op::SUBSCRIBE_QUERY | op::SUBSCRIBE_INSTANCES | op::UNSUBSCRIBE => host.subscription(&id, &request).map(|_| None),
                     op::INVOKE => host.invoke(&id, &request).map(|_| None),
                     op::CANCEL_CALL => host.cancel_call(&id, &request).map(Some),
                     _ => host.dispatch(&id, &request).map(Some),

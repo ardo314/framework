@@ -1,4 +1,5 @@
 use crate::routing::{CallSet, Delivery};
+use crate::subscriptions::Subscriptions;
 use crate::{
     Capability, ConfigError, CredentialGrant, ParticipantKind, ServerConfig,
     protocol::{
@@ -83,6 +84,7 @@ pub(crate) struct State {
     pub sessions: BTreeMap<Vec<u8>, Session>,
     pub last_session: u64,
     pub calls: CallSet,
+    pub subscriptions: Subscriptions,
     pub next_call_poll: std::time::Instant,
 }
 impl State {
@@ -91,6 +93,8 @@ impl State {
         while let Some(id) = closing.pop_front() {
             if let Some(session) = self.sessions.remove(&id) {
                 let _ = session.kill.send(true);
+                self.subscriptions.disconnected(&id);
+                let mut changed_worlds = Vec::new();
                 for (handle, connection) in session.connections {
                     if let Some(world) = self
                         .worlds
@@ -98,7 +102,11 @@ impl State {
                         .and_then(|id| self.store.world_mut(*id).ok())
                     {
                         let _ = world.disconnect_execution(connection);
+                        changed_worlds.push(handle);
                     }
+                }
+                for handle in changed_worlds {
+                    self.refresh_subscriptions(handle);
                 }
                 let deliveries = self.calls.disconnected(&id, std::time::Instant::now());
                 for delivery in deliveries {
@@ -108,6 +116,19 @@ impl State {
                 }
             }
         }
+    }
+    pub fn refresh_subscriptions(&mut self, handle: u64) {
+        if let Some(world) = self
+            .worlds
+            .get(&handle)
+            .and_then(|id| self.store.world(*id).ok())
+        {
+            self.subscriptions.refresh(handle, world);
+        }
+        self.flush_subscriptions();
+    }
+    pub fn flush_subscriptions(&mut self) {
+        self.subscriptions.flush(&self.sessions);
     }
     pub fn deliver(&mut self, deliveries: Vec<Delivery>) {
         let mut failed = Vec::new();
@@ -213,6 +234,7 @@ impl Host {
                 sessions: BTreeMap::new(),
                 last_session: 0,
                 calls: CallSet::new(&config, protocol.clone()),
+                subscriptions: Subscriptions::new(protocol.clone(), config.clone()),
                 next_call_poll: std::time::Instant::now(),
             }),
             config,
