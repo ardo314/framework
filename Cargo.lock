@@ -124,6 +124,7 @@ name = "framework-runtime-core"
 version = "0.1.0"
 dependencies = [
  "framework-schema",
+ "serde",
  "serde_json",
  "sha2",
  "thiserror",

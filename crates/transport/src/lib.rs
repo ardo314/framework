@@ -9,6 +9,8 @@ mod contracts;
 mod events;
 mod method_schema;
 mod operations;
+mod persistence;
+pub use persistence::{PersistenceStatus, PersistenceTask};
 mod peer;
 pub mod protocol;
 mod routing;

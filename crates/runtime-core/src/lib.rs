@@ -7,6 +7,8 @@
 #![doc = include_str!("../../../docs/world-store.md")]
 
 mod blobs;
+mod checkpoints;
+pub use checkpoints::CheckpointStore;
 mod error;
 mod identity;
 mod registry;
@@ -28,3 +30,4 @@ pub use world::{
     QueryDirection, QueryLimits, QueryPage, QueryResult, QueryRow, Relationship, RelationshipMatch,
     RelationshipStep, StreamValue, ValueCodec, World, WorldLimits, WorldState, WorldStore,
 };
+pub use world::{PersistenceError, SnapshotLimits};

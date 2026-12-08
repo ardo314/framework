@@ -63,6 +63,7 @@ pub struct BlobStore {
     limits: BlobLimits,
     sizes: BTreeMap<Key, u64>,
     grants: BTreeMap<WorldId, BTreeMap<Key, Instant>>,
+    checkpoint_roots: BTreeSet<Key>,
     next_upload: u64,
 }
 
@@ -92,6 +93,7 @@ impl BlobStore {
             limits,
             sizes: BTreeMap::new(),
             grants: BTreeMap::new(),
+            checkpoint_roots: BTreeSet::new(),
             next_upload: 0,
         };
         let mut total = 0u64;
@@ -255,7 +257,7 @@ impl BlobStore {
             return Err(BlobError::Unavailable);
         }
         let now = Instant::now();
-        let mut live = BTreeSet::new();
+        let mut live = self.checkpoint_roots.clone();
         for (id, grants) in &mut self.grants {
             let world = worlds.world(*id).map_err(|_| BlobError::Unavailable)?;
             let roots = world.blob_keys()?;
@@ -303,6 +305,39 @@ impl BlobStore {
             && self.grants.values().map(BTreeMap::len).sum::<usize>() >= self.limits.max_grants
         {
             return Err(BlobError::Limit);
+        }
+        Ok(())
+    }
+
+    /// Host-only: protects all content reachable from retained recovery checkpoints.
+    /// Call while excluding collection and replace only after checkpoint publication.
+    /// This grants no client/world access. All keys must name existing objects.
+    pub fn set_checkpoint_roots(&mut self, roots: BTreeSet<[u8; 32]>) -> Result<(), BlobError> {
+        if roots.iter().any(|key| !self.sizes.contains_key(key)) {
+            return Err(BlobError::Unavailable);
+        }
+        self.checkpoint_roots = roots;
+        Ok(())
+    }
+
+    /// Checks that current world roots have actual content and world authorization
+    /// before the host checkpoints them. Storing a digest never grants authority.
+    pub fn validate_world_roots(&self, worlds: &WorldStore) -> Result<(), BlobError> {
+        for id in worlds.worlds() {
+            for key in worlds
+                .world(id)
+                .map_err(|_| BlobError::Unavailable)?
+                .blob_keys()?
+            {
+                let reference = BlobRef {
+                    world: id,
+                    key: key.to_vec().into(),
+                };
+                let key = self.authorized(id, &reference)?;
+                if !self.sizes.contains_key(&key) {
+                    return Err(BlobError::Unavailable);
+                }
+            }
         }
         Ok(())
     }

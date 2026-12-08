@@ -183,7 +183,8 @@ fn link(
                 fingerprint: packages[package].fingerprint().into(),
             })
             .collect();
-        let package = CompiledPackage::new(schemas[identity.as_str()], dependencies)?;
+        let schema = schemas[identity.as_str()];
+        let package = CompiledPackage::new(schema, dependencies, sources[schema.span.source].text)?;
         packages.insert(identity, package);
     }
     Ok(CompiledPackages {
