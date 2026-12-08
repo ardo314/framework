@@ -7,6 +7,9 @@ decodes the parameter tuple before dispatch. It validates encoded return values 
 forwarding them. A function without a return uses the empty tuple. IDL `result` errors
 are ordinary typed Reply values; framework failures use Error envelopes. Stream-bearing
 values use the explicit transient call profile described in [streams.md](streams.md).
+Negotiated peers transparently move large finite argument/result bodies over HTTP;
+the IDL types and schema checks are unchanged. See [http-values.md](http-values.md)
+for thresholds, operation binding, expiry and resource limits.
 
 Admission requires a running world, a ready current owner and available call capacity.
 Start does not wait for every plugin to become ready. Invoke is capability 5 and is

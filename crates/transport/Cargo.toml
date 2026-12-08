@@ -10,7 +10,11 @@ publish.workspace = true
 framework-runtime-core = { path = "../runtime-core" }
 framework-schema = { path = "../schema" }
 axum = { version = "0.8.9", default-features = false, features = ["ws", "http1", "tokio"] }
-tokio = { version = "1.48", features = ["net", "rt-multi-thread", "macros", "sync", "time"] }
+tokio = { version = "1.48", features = ["net", "rt-multi-thread", "macros", "sync", "time", "io-util"] }
+bytes = "1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
 futures-util = { version = "0.3.31", default-features = false, features = ["sink", "std", "async-await"] }
 getrandom = "0.3.4"
 subtle = "2.6.1"

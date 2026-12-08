@@ -66,6 +66,8 @@ See [subscription semantics](docs/subscriptions.md) for atomic snapshots, ordere
 and explicit resync after slow consumers or reconnect.
 See [application events](docs/events.md) for typed live delivery, ownership and event gaps.
 See [typed streams](docs/streams.md) for receiver credit, multiplexing and invocation lifetime.
+See [finite HTTP values](docs/http-values.md) for transparent large arguments/results,
+temporary session-bound transfers and the opt-in 1 GiB workload test.
 
 ```sh
 cargo test -p framework-runtime-core

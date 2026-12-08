@@ -22,7 +22,7 @@ use tokio::{
     time::{Instant, MissedTickBehavior, interval_at, timeout},
 };
 
-/// Embeddable network adapter. Its router exposes only `/v1/ws`, with no REST world API.
+/// Embeddable WebSocket adapter with temporary HTTP operation-body transfer.
 #[derive(Clone)]
 pub struct Server {
     host: Arc<Host>,
@@ -43,6 +43,18 @@ impl Server {
     pub fn router(&self) -> Router {
         Router::new()
             .route("/v1/ws", get(upgrade))
+            .route(
+                "/v1/transfers/{token}",
+                get(crate::bulk::download)
+                    .put(crate::bulk::upload)
+                    .delete(crate::bulk::withdraw)
+                    .options(|| async { StatusCode::NO_CONTENT }),
+            )
+            .layer(axum::extract::DefaultBodyLimit::disable())
+            .layer(axum::middleware::from_fn_with_state(
+                self.host.clone(),
+                crate::bulk::cors,
+            ))
             .with_state(self.host.clone())
     }
     /// Rejects new sessions, disconnects existing sessions and releases their registrations.
@@ -166,11 +178,19 @@ async fn session(
     let (controls, mut control_frames) = mpsc::channel::<Message>(4);
     let (finished, mut writer_finished) = watch::channel(false);
     let writer_host = host.clone();
+    let writer_id = id.clone();
+    let writer_live = killed.clone();
     let _writer = AbortOnDrop(tokio::spawn(async move {
         loop {
             let message = tokio::select! {
                 envelope = outgoing.recv() => match envelope {
-                    Some(envelope) => match writer_host.protocol.encode(&envelope) { Ok(bytes) => Message::Binary(bytes.into()), Err(_) => break },
+                    Some(mut envelope) => {
+                        if crate::bulk::external(&envelope, writer_host.config.max_message_bytes / 2) {
+                            let enabled = writer_host.state.lock().ok().and_then(|s| s.sessions.get(&writer_id).map(|s| s.bulk)).unwrap_or(false);
+                            if !enabled || writer_host.transfers.outgoing(&writer_id, writer_live.clone(), &mut envelope).is_err() { break; }
+                        }
+                        match writer_host.protocol.encode(&envelope) { Ok(bytes) => Message::Binary(bytes.into()), Err(_) => break }
+                    },
                     None => break,
                 },
                 message = control_frames.recv() => match message { Some(message) => message, None => break },
@@ -211,12 +231,17 @@ async fn session(
             _ = shutdown.changed() => break,
             _ = killed.changed() => break,
             frame = incoming.next() => {
-                let request = match frame {
+                let mut request = match frame {
                     Some(Ok(Message::Binary(bytes))) => match host.protocol.decode(&bytes) { Ok(request) => request, Err(_) => break },
                     Some(Ok(Message::Ping(payload))) => { if controls.try_send(Message::Pong(payload)).is_err() { break; } continue; },
                     Some(Ok(Message::Pong(payload))) => { if awaiting_pong.as_deref() == Some(payload.as_ref()) { awaiting_pong = None; } continue; }
                     _ => break,
                 };
+                let _bulk_lease = if request.operation & crate::protocol::BULK_BIT != 0 {
+                    let enabled = host.state.lock().ok().and_then(|s| s.sessions.get(&id).map(|s| s.bulk)).unwrap_or(false);
+                    if !enabled { break; }
+                    match host.transfers.incoming(&id, &mut request) { Ok(lease) => Some(lease), Err(_) => break }
+                } else { None };
                 if request.kind != Kind::Request {
                     if host.complete(&id, &request).is_err() { break; }
                     continue;

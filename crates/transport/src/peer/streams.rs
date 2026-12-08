@@ -665,6 +665,8 @@ mod tests {
         let lease = Arc::new(());
         (
             Peer {
+                bulk: None,
+                bulk_threshold: 512 * 1024,
                 commands,
                 slots: Arc::new(Semaphore::new(1)),
                 controls: Arc::new(Semaphore::new(1)),

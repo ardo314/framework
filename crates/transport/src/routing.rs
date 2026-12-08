@@ -250,6 +250,7 @@ impl CallSet {
 impl Host {
     /// A periodic wakeup is owned by live sessions, never by individual calls.
     pub fn maintain(&self) {
+        self.transfers.cleanup();
         if let Ok(mut state) = self.state.lock() {
             let now = Instant::now();
             if now >= state.next_call_poll {
@@ -274,6 +275,7 @@ impl Host {
             .ok_or_else(|| ProtocolError::new("invalid_session", "session has ended"))?;
         session.accept(request)?;
         session.require(Capability::Invoke)?;
+        let bulk = session.bulk;
         let handle = request
             .world
             .filter(|w| session.worlds.contains(w))
@@ -325,13 +327,17 @@ impl Host {
         let streaming = !schema.stream_elements(world)?.is_empty();
         let arguments = world
             .call_value_codec(EncodingLimits {
-                max_bytes: self.config.max_message_bytes,
+                max_bytes: if bulk {
+                    self.config.max_bulk_bytes
+                } else {
+                    self.config.max_message_bytes
+                },
                 ..Default::default()
             })
             .and_then(|codec| {
                 codec
                     .with_stream_limit(self.config.streams_per_call)
-                    .decode(&schema.parameters, &invocation.arguments)
+                    .inspect(&schema.parameters, &invocation.arguments)
             })
             .map_err(|e| ProtocolError::new("invalid_arguments", e.to_string()))?;
         let callee = state
@@ -359,7 +365,9 @@ impl Host {
             operation: op::DISPATCH,
             body: request.body.clone(),
         };
-        self.protocol.encode(&frame)?;
+        if !bulk || state.sessions.get(&callee).is_none_or(|s| !s.bulk) {
+            self.protocol.encode(&frame)?;
+        }
         let deadline = accepted_at
             .checked_add(invocation.timeout)
             .ok_or_else(|| ProtocolError::new("bad_deadline", "deadline overflow"))?;
@@ -369,13 +377,13 @@ impl Host {
                 "deadline expired before dispatch",
             ));
         }
-        state.streams.check(dispatch, 0, &arguments.streams)?;
+        state.streams.check(dispatch, 0, &arguments)?;
         let mut stream_deliveries = Vec::new();
         if streaming {
             stream_deliveries = state
                 .streams
                 .create_scope(dispatch, handle, caller, &callee, request.id)?;
-            state.streams.register(dispatch, 0, arguments.streams)?;
+            state.streams.register(dispatch, 0, arguments)?;
         }
         state.calls.next = dispatch;
         state.calls.entries.insert(
@@ -437,6 +445,7 @@ impl Host {
         )?
         .into_iter();
         let original = protocol::u64_value(args.next())?;
+        self.transfers.cancel(caller, request.world, original);
         let id = state
             .calls
             .entries
@@ -531,17 +540,17 @@ impl Host {
                 let schema = MethodSchema::resolve(world, &call.concrete, &call.method)?;
                 let decoded = world
                     .call_value_codec(EncodingLimits {
-                        max_bytes: self.config.max_message_bytes,
+                        max_bytes: self.config.max_bulk_bytes,
                         ..Default::default()
                     })
                     .and_then(|codec| {
                         codec
                             .with_stream_limit(self.config.streams_per_call)
-                            .decode(&schema.result, &encoded)
+                            .inspect(&schema.result, &encoded)
                     })
                     .map_err(|e| ProtocolError::new("invalid_result", e.to_string()))?;
-                state.streams.check(reply.id, 1, &decoded.streams)?;
-                Ok((encoded, decoded.streams))
+                state.streams.check(reply.id, 1, &decoded)?;
+                Ok((encoded, decoded))
             })()
         };
         let mut call = state
@@ -572,7 +581,27 @@ impl Host {
                         operation: op::INVOKE,
                         body,
                     })
-                    .and_then(|frame| self.protocol.encode(&frame).map(|_| frame))
+                    .and_then(|mut frame| {
+                        if state.sessions.get(&call.caller).is_some_and(|s| s.bulk) {
+                            if crate::bulk::external(&frame, self.config.max_message_bytes / 2) {
+                                let live = state
+                                    .sessions
+                                    .get(&call.caller)
+                                    .ok_or_else(ProtocolError::malformed)?
+                                    .kill
+                                    .subscribe();
+                                self.transfers.outgoing_until(
+                                    &call.caller,
+                                    live,
+                                    &mut frame,
+                                    call.deadline,
+                                )?;
+                            }
+                            Ok(frame)
+                        } else {
+                            self.protocol.encode(&frame).map(|_| frame)
+                        }
+                    })
             }
             Err(error) => self.protocol.error(&call.request, error),
         };

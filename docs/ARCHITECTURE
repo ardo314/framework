@@ -54,6 +54,11 @@ Use WebSocket for primary bidirectional communication and HTTP for bulk payloads
 Keep envelope encoding, schema value encoding and opaque binary content separate.
 Large typed values, durable blobs and ongoing streams are distinct concepts.
 
+Finite HTTP transfers are temporary representations of a single session's operation
+body, with integrity checks, bounded admission and expiry. They do not create a new
+schema type, persistent object or replay authority. HTTP I/O must release world access;
+decoding a finite value may still require substantial bounded application memory.
+
 Use a restricted schema-directed CBOR profile for application values, with exact
 schema context supplying widths and nominal identities. Values carry no protocol
 envelope or embedded store identity. Reference decoding requires an explicit world

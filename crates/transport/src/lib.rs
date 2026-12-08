@@ -2,6 +2,7 @@
 
 #![doc = include_str!("../../../docs/protocol.md")]
 
+mod bulk;
 mod config;
 mod contracts;
 mod events;
