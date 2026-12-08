@@ -84,6 +84,13 @@ transient ownership without replaying requests or restoring registrations/readin
 Rationale: one bounded session boundary can expose the same world engine to independent
 native plugins and browser inspection while preserving world and execution isolation.
 
+Immutable durable blob bytes are shared by content identity, while access and
+retention remain world-scoped. A digest is not a bearer capability. Only successful
+upload or trusted host clone/restore can grant access; storing a fabricated digest
+in world data cannot authorize reads. Collection follows stored references across
+all owning worlds and accounts for a bounded staging grace period. This permits
+clone sharing without shared mutable content or cross-world visibility.
+
 ## State and execution boundary
 
 Use authoritative in-memory world state initially, with regular persistence.

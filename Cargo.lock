@@ -125,6 +125,7 @@ version = "0.1.0"
 dependencies = [
  "framework-schema",
  "serde_json",
+ "sha2",
  "thiserror",
 ]
 

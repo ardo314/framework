@@ -235,6 +235,7 @@ impl State {
 }
 
 pub(crate) struct Host {
+    pub blobs: Option<Arc<Mutex<framework_runtime_core::BlobStore>>>,
     pub transfers: Arc<crate::bulk::Transfers>,
     pub state: Mutex<State>,
     pub config: ServerConfig,
@@ -279,6 +280,7 @@ impl Host {
         let slots = Arc::new(Semaphore::new(config.max_sessions));
         let (shutdown, _) = watch::channel(false);
         Ok(Self {
+            blobs: None,
             transfers: transfers.clone(),
             state: Mutex::new(State {
                 protocol: protocol.clone(),

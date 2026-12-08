@@ -1,10 +1,12 @@
 //! Authoritative local world state, independent of transport and execution.
 //!
 //! Schemas are installed from validated compiler objects. This crate defines no
-//! wire encoding, persistence format, plugin implementation or world scheduler.
+//! world snapshot format, plugin implementation or world scheduler. Immutable blob
+//! bytes have a separate filesystem content store.
 
 #![doc = include_str!("../../../docs/world-store.md")]
 
+mod blobs;
 mod error;
 mod identity;
 mod registry;
@@ -12,6 +14,7 @@ mod validate;
 mod value;
 mod world;
 
+pub use blobs::{BlobError, BlobLimits, BlobStore, BlobUpload};
 pub use error::{Error, ValueError, ValueErrorKind};
 pub use identity::{
     BehaviourRef, BlobRef, ComponentType, EntityHandle, EntityId, ExecutableType,

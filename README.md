@@ -68,6 +68,8 @@ See [application events](docs/events.md) for typed live delivery, ownership and 
 See [typed streams](docs/streams.md) for receiver credit, multiplexing and invocation lifetime.
 See [finite HTTP values](docs/http-values.md) for transparent large arguments/results,
 temporary session-bound transfers and the opt-in 1 GiB workload test.
+See [durable blobs](docs/blobs.md) for immutable filesystem content, world-scoped
+access, incremental HTTP upload/range reads, retention and clone sharing.
 
 ```sh
 cargo test -p framework-runtime-core
