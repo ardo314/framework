@@ -270,7 +270,9 @@ output full to verify bounded overflow, terminal resync and cancellation fences.
 Envelope bytes are pinned independently.
 
 The adapter exposes the operations listed above.
-Transparent bulk HTTP values, durable blobs, persistence, full SDKs and production host
-configuration remain in their milestone issues. Wire batch mutation and pagination
+See [HTTP values](http-values.md), [durable blobs](blobs.md) and
+[periodic persistence](persistence.md) for the corresponding embedding behavior.
+Full SDKs and production host configuration remain separate milestone issues.
+Wire batch mutation and pagination
 are not advertised; their extensions must preserve the established core consistency
 contracts rather than silently adding transaction or retained-snapshot guarantees.

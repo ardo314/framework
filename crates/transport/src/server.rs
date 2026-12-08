@@ -28,6 +28,16 @@ pub struct Server {
     host: Arc<Host>,
 }
 impl Server {
+    /// Starts opt-in periodic checkpoints. Replies still acknowledge in-memory
+    /// mutations; crashes can lose changes since the last completed checkpoint.
+    /// Retain the returned task and monitor its status for failed checkpoints.
+    pub fn start_persistence(
+        &self,
+        checkpoints: framework_runtime_core::CheckpointStore,
+        interval: std::time::Duration,
+    ) -> Result<crate::PersistenceTask, framework_runtime_core::PersistenceError> {
+        crate::persistence::start(self.host.clone(), checkpoints, interval)
+    }
     /// Runs explicit content collection against all hosted world roots. Uploads
     /// cause a busy error instead of queuing collection behind network I/O.
     pub async fn collect_blobs(&self) -> Result<usize, framework_runtime_core::BlobError> {

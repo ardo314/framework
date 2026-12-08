@@ -70,6 +70,8 @@ See [finite HTTP values](docs/http-values.md) for transparent large arguments/re
 temporary session-bound transfers and the opt-in 1 GiB workload test.
 See [durable blobs](docs/blobs.md) for immutable filesystem content, world-scoped
 access, incremental HTTP upload/range reads, retention and clone sharing.
+See [persistence and recovery](docs/persistence.md) for opt-in periodic checkpoints,
+memory acknowledgements, crash recovery, blob retention and inactive restoration.
 
 ```sh
 cargo test -p framework-runtime-core

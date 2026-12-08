@@ -37,15 +37,17 @@ that no owner is alive and remove the stale `.lock` before reopening. Opening
 cleans interrupted staging files and verifies every recognized object's length,
 resource limits and full digest in bounded memory. The directory is private runtime
 storage and must not be modified by other software. File sync and atomic visibility
-are provided; platform-specific power-loss acknowledgement and directory durability
-are part of #18. No stronger power-loss guarantee is claimed.
+are provided. The [checkpoint reference](persistence.md) specifies process-crash
+recovery and platform-specific directory durability; no stronger universal power-loss
+guarantee is claimed.
 
 Content files survive reopening. World grants are execution-local and are not an
 independent persistence format. Before collection or client access after recovery,
 the trusted host must restore **all** owning worlds and call `restore_world` on each.
 This verifies every referenced key exists before adding grants. It must never be
 called in response to an untrusted request or merely because a client stored a hash.
-World-state persistence and portable world identity remain #18/#19.
+[Periodic checkpoints](persistence.md) protect content referenced by retained recovery
+generations independently of live references. Portable world identity remains #19.
 
 Default limits: 16 GiB per object, 64 GiB total finalized bytes, 64 KiB per chunk,
 65,536 objects and 65,536 world grants. Staging reserves its declared length in

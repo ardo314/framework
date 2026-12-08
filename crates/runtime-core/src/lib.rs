@@ -1,12 +1,14 @@
 //! Authoritative local world state, independent of transport and execution.
 //!
-//! Schemas are installed from validated compiler objects. This crate defines no
-//! world snapshot format, plugin implementation or world scheduler. Immutable blob
-//! bytes have a separate filesystem content store.
+//! Schemas are installed from validated compiler objects. Versioned checkpoints
+//! preserve persistent world state; immutable blob bytes use a separate content
+//! store. Plugin implementation and world scheduling remain outside this crate.
 
 #![doc = include_str!("../../../docs/world-store.md")]
 
 mod blobs;
+mod checkpoints;
+pub use checkpoints::CheckpointStore;
 mod error;
 mod identity;
 mod registry;
@@ -28,3 +30,4 @@ pub use world::{
     QueryDirection, QueryLimits, QueryPage, QueryResult, QueryRow, Relationship, RelationshipMatch,
     RelationshipStep, StreamValue, ValueCodec, World, WorldLimits, WorldState, WorldStore,
 };
+pub use world::{PersistenceError, SnapshotLimits};

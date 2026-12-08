@@ -94,6 +94,11 @@ clone sharing without shared mutable content or cross-world visibility.
 ## State and execution boundary
 
 Use authoritative in-memory world state initially, with regular persistence.
+Mutation replies acknowledge memory. Periodic consistent snapshots establish recovery
+points; a crash may lose subsequent changes. Checkpoint failures remain observable.
+Retained checkpoints protect their referenced blob content independently of live
+references, so collection cannot invalidate a recovery point. Recovery restores
+persistent state into fresh execution-local contexts without activating execution.
 Behaviour implementation functions receive context for each call; durable application
 state belongs in world data. Plugin-owned device connections, caches and GPU contexts
 are transient. Plugins initially own system scheduling.

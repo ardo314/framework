@@ -2,6 +2,8 @@ mod encoding;
 mod executables;
 mod lifecycle;
 mod mutations;
+mod persistence;
+pub use persistence::{PersistenceError, SnapshotLimits};
 mod query;
 mod relationships;
 

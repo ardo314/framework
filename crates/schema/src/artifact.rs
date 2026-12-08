@@ -43,12 +43,18 @@ pub struct CanonicalSchema {
 /// Immutable validated package with cached canonical bytes and fingerprint.
 #[derive(Debug, Clone)]
 pub struct CompiledPackage {
+    source: String,
     schema: CanonicalSchema,
     fingerprint: String,
     canonical_bytes: Vec<u8>,
 }
 
 impl CompiledPackage {
+    /// Returns the validated input used to reconstruct this package on recovery.
+    /// Source text is excluded from canonical identity and fingerprints.
+    pub fn source(&self) -> &str {
+        &self.source
+    }
     /// Returns resolved metadata. Source names and import aliases are excluded.
     pub fn schema(&self) -> &CanonicalSchema {
         &self.schema
@@ -67,6 +73,7 @@ impl CompiledPackage {
     pub(crate) fn new(
         schema: &Schema,
         dependencies: Vec<PackageDependency>,
+        source: &str,
     ) -> Result<Self, serde_json::Error> {
         let schema = CanonicalSchema {
             format: "framework-schema-ir-v0.1".into(),
@@ -94,6 +101,7 @@ impl CompiledPackage {
         hash.update(&canonical_bytes);
         let fingerprint = format!("sha256:{:x}", hash.finalize());
         Ok(Self {
+            source: source.into(),
             schema,
             fingerprint,
             canonical_bytes,

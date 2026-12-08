@@ -3,9 +3,9 @@
 `framework-runtime-core` implements isolated in-memory worlds, identity-only entities,
 per-world schema installation, validated whole-component replacement, persistent
 executable declarations, typed relationships, reference resolution and transient
-registration availability. It is an
-internal runtime engine; the standalone server, network SDK and persistence are
-separate milestone issues.
+registration availability. It is an internal runtime engine with
+[versioned checkpoints and recovery](persistence.md). The standalone runtime
+application and public SDKs remain separate milestone issues.
 
 ```rust
 use std::collections::BTreeMap;
@@ -45,9 +45,10 @@ Store identities also remain distinct when stores are constructed concurrently.
 and reference constructors reject handles belonging to another world, even when both
 worlds have installed identical schemas. `world.entity(local_id)` explicitly resolves
 a local identity in the requested world. The [value profile](value-encoding.md) encodes
-local entity IDs with an explicit external world context. Store/world counters have
-no wire or persistence format; portable world identity and restoration remain future
-work. Behaviour/service
+local entity IDs with an explicit external world context. Checkpoints preserve world
+order and local entity high-water marks while recovery creates a fresh store identity.
+Globally portable world identity remains separate from these execution-local handles.
+Behaviour/service
 addresses deliberately identify their concrete type and containing entity/world
 without an attachment generation: removing and re-adding the same concrete
 declaration makes old references resolve again. Deleted entity IDs are never reused.
@@ -69,8 +70,9 @@ entire incoming bundle before any new package or type is published. There is no
 automatic version substitution or data migration. Metadata is immutable and shared
 through internal `Arc` references; mutable application data is not shared across worlds.
 
-This slice installs compiler objects, not arbitrary serialized JSON. Loading and
-validating external artifacts belongs to subsequent protocol/persistence work.
+Installation requires compiler objects. Recovery recompiles stored source and checks
+exact fingerprints before installing packages; arbitrary serialized metadata cannot
+bypass compiler validation.
 
 ## Dynamic values
 
@@ -109,8 +111,8 @@ and `behaviours_implementing` returns every attachment implementing an exact int
 including inherited contracts. Discovery does not select an implementation.
 `detach_behaviour(address)` removes an attachment after its concrete implementation
 has been unregistered. Here,
-"persistent" means world state independent of plugin lifetime; disk persistence is
-not yet implemented.
+"persistent" means world state independent of plugin lifetime. Opt-in checkpoints
+also retain these declarations on disk, independently of implementation registrations.
 
 `declare_service(concrete_type)` and `declare_system(concrete_type)` explicitly add
 world singletons with the same idempotent semantics. `services` and `systems` list
