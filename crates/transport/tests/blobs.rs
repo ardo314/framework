@@ -104,12 +104,9 @@ async fn websocket_session_authorizes_real_http_content_and_host_collection() {
     )
     .unwrap();
     let session = protocol::bytes_value(values.first().cloned()).unwrap();
-    let session: String = session.iter().map(|b| format!("{b:02x}")).collect();
+    let session = hex(&session);
     let payload = vec![0x5a; 2 * 1024 * 1024];
-    let digest: String = Sha256::digest(&payload)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
+    let digest = hex(&Sha256::digest(&payload));
     let stream = TcpStream::connect(address).await.unwrap();
     let (mut http, connection) = http1::handshake(TokioIo::new(stream)).await.unwrap();
     let connection = tokio::spawn(async move {
@@ -167,4 +164,13 @@ async fn websocket_session_authorizes_real_http_content_and_host_collection() {
     drop(fixture);
     tokio::task::yield_now().await;
     let _ = fs::remove_dir_all(cleanup);
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut result = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        write!(&mut result, "{byte:02x}").unwrap();
+    }
+    result
 }
