@@ -28,6 +28,35 @@ pub struct Server {
     host: Arc<Host>,
 }
 impl Server {
+    /// Runs explicit content collection against all hosted world roots. Uploads
+    /// cause a busy error instead of queuing collection behind network I/O.
+    pub async fn collect_blobs(&self) -> Result<usize, framework_runtime_core::BlobError> {
+        use framework_runtime_core::BlobError;
+        let host = self.host.clone();
+        tokio::task::spawn_blocking(move || {
+            let blobs = host.blobs.as_ref().ok_or(BlobError::Unavailable)?;
+            let mut blobs = blobs.try_lock().map_err(|_| BlobError::Busy)?;
+            let state = host.state.lock().map_err(|_| BlobError::Unavailable)?;
+            blobs.collect(&state.store)
+        })
+        .await
+        .map_err(|_| BlobError::Unavailable)?
+    }
+    /// Takes ownership of a durable content store. Content I/O runs on blocking
+    /// workers independently of world access. Existing worlds must have their
+    /// trusted content grants restored before handing the stores to this server.
+    pub fn with_blobs(
+        store: WorldStore,
+        blobs: framework_runtime_core::BlobStore,
+        grants: Vec<CredentialGrant>,
+        config: ServerConfig,
+    ) -> Result<Self, ConfigError> {
+        let mut host = Host::new(store, grants, config)?;
+        host.blobs = Some(Arc::new(std::sync::Mutex::new(blobs)));
+        Ok(Self {
+            host: Arc::new(host),
+        })
+    }
     /// Takes ownership of loaded worlds and explicit credential grants.
     /// No world is started by constructing the server.
     pub fn new(
@@ -43,6 +72,12 @@ impl Server {
     pub fn router(&self) -> Router {
         Router::new()
             .route("/v1/ws", get(upgrade))
+            .route(
+                "/v1/blobs/{world}/{digest}",
+                get(crate::blobs::read)
+                    .put(crate::blobs::upload)
+                    .options(|| async { StatusCode::NO_CONTENT }),
+            )
             .route(
                 "/v1/transfers/{token}",
                 get(crate::bulk::download)

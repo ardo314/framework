@@ -43,7 +43,9 @@ pub(crate) async fn cors(
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
-    let origin = if request.uri().path().starts_with("/v1/transfers/") {
+    let origin = if request.uri().path().starts_with("/v1/transfers/")
+        || request.uri().path().starts_with("/v1/blobs/")
+    {
         request.headers().get("origin").cloned()
     } else {
         None
@@ -66,10 +68,12 @@ pub(crate) async fn cors(
             "access-control-allow-methods",
             axum::http::HeaderValue::from_static("GET, PUT, DELETE, OPTIONS"),
         );
-        headers.insert("access-control-allow-headers", axum::http::HeaderValue::from_static("content-type, x-framework-session, x-framework-sha256, x-framework-world, x-framework-operation, x-framework-kind, x-framework-id"));
+        headers.insert("access-control-allow-headers", axum::http::HeaderValue::from_static("content-type, range, x-framework-session, x-framework-sha256, x-framework-world, x-framework-operation, x-framework-kind, x-framework-id"));
         headers.insert(
             "access-control-expose-headers",
-            axum::http::HeaderValue::from_static("content-length, x-framework-sha256"),
+            axum::http::HeaderValue::from_static(
+                "content-length, content-range, accept-ranges, x-framework-sha256",
+            ),
         );
     }
     response
@@ -103,7 +107,7 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
         })
         .collect()
 }
-fn unhex(value: &str, len: usize) -> Result<Vec<u8>, ProtocolError> {
+pub(crate) fn unhex(value: &str, len: usize) -> Result<Vec<u8>, ProtocolError> {
     if value.len() != len * 2 {
         return Err(failure());
     }
@@ -363,7 +367,7 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, StatusCode>
         .and_then(|v| v.to_str().ok())
         .ok_or(StatusCode::BAD_REQUEST)
 }
-fn authenticate(
+pub(crate) fn authenticate(
     host: &Host,
     headers: &HeaderMap,
 ) -> Result<(Vec<u8>, watch::Receiver<bool>), StatusCode> {

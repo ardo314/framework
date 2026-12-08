@@ -402,6 +402,41 @@ impl World {
     }
 }
 
+impl World {
+    pub(crate) fn blob_keys(
+        &self,
+    ) -> Result<std::collections::BTreeSet<[u8; 32]>, crate::BlobError> {
+        let mut keys = std::collections::BTreeSet::new();
+        let mut work: Vec<_> = self
+            .entities
+            .values()
+            .flat_map(|components| components.values())
+            .collect();
+        while let Some(value) = work.pop() {
+            match value {
+                Value::Blob(reference) => {
+                    keys.insert(
+                        reference
+                            .key()
+                            .try_into()
+                            .map_err(|_| crate::BlobError::Unavailable)?,
+                    );
+                }
+                Value::Record(fields) => work.extend(fields.values()),
+                Value::Tuple(values) | Value::List(values) => work.extend(values),
+                Value::Named { value, .. } => work.push(value),
+                Value::Option(Some(value))
+                | Value::Variant {
+                    payload: Some(value),
+                    ..
+                }
+                | Value::Result(Ok(Some(value)) | Err(Some(value))) => work.push(value),
+                _ => {}
+            }
+        }
+        Ok(keys)
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -183,7 +183,8 @@ impl ExecutionConnection {
     }
 }
 
-/// A world-bound opaque blob reference; no blob storage or key format is defined.
+/// A world-bound blob reference. The filesystem store uses 32-byte SHA-256 keys;
+/// constructing or decoding a reference does not grant content access.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlobRef {
     pub(crate) world: WorldId,
