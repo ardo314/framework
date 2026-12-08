@@ -357,9 +357,11 @@ impl BlobUpload<'_> {
         file.sync_all()?;
         drop(file);
         let destination = self.store.root.join(key_name(&self.sha256));
-        if !self.store.sizes.contains_key(&self.sha256) {
+        if let std::collections::btree_map::Entry::Vacant(entry) =
+            self.store.sizes.entry(self.sha256)
+        {
             fs::rename(&self.path, destination)?;
-            self.store.sizes.insert(self.sha256, self.length);
+            entry.insert(self.length);
         }
         self.store
             .grants
