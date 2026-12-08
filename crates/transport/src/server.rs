@@ -28,6 +28,73 @@ pub struct Server {
     host: Arc<Host>,
 }
 impl Server {
+    /// Explicitly retires an inactive source world. Sessions granted that world
+    /// are disconnected so their transient work/registrations cannot survive it.
+    /// Sessions spanning other worlds also lose their transient connections; other
+    /// worlds' persistent state is retained. Physical quiescence remains cooperative.
+    pub async fn retire_world(
+        &self,
+        world: framework_runtime_core::WorldId,
+    ) -> Result<(), framework_runtime_core::WorldPackageError> {
+        use framework_runtime_core::{Error, WorldPackageError, WorldState};
+        let host = self.host.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut blobs = host
+                .blobs
+                .as_ref()
+                .map(|blobs| blobs.try_lock().map_err(|_| WorldPackageError::Busy))
+                .transpose()?;
+            let mut state = host.state.lock().map_err(|_| WorldPackageError::Busy)?;
+            if state.store.world(world)?.state() != WorldState::Inactive {
+                return Err(Error::WorldInUse(world).into());
+            }
+            let handles: std::collections::BTreeSet<_> = state
+                .worlds
+                .iter()
+                .filter(|(_, id)| **id == world)
+                .map(|(handle, _)| *handle)
+                .collect();
+            let sessions: Vec<_> = state
+                .sessions
+                .iter()
+                .filter(|(_, session)| !session.worlds.is_disjoint(&handles))
+                .map(|(id, _)| id.clone())
+                .collect();
+            for session in sessions {
+                state.disconnect(&session);
+            }
+            state.store.retire_world(world, blobs.as_deref_mut())?;
+            state.worlds.retain(|_, id| *id != world);
+            Ok(())
+        })
+        .await
+        .map_err(|_| WorldPackageError::Busy)?
+    }
+    /// Captures a host-requested world package plan on a blocking worker. Write
+    /// the returned owned plan outside world access; content leases survive edits.
+    /// This grants no new client operation or cross-world session capability.
+    pub async fn prepare_world_export(
+        &self,
+        world: framework_runtime_core::WorldId,
+        limits: framework_runtime_core::WorldPackageLimits,
+    ) -> Result<framework_runtime_core::WorldExport, framework_runtime_core::WorldPackageError>
+    {
+        use framework_runtime_core::WorldPackageError;
+        let host = self.host.clone();
+        tokio::task::spawn_blocking(move || {
+            let blobs = host
+                .blobs
+                .as_ref()
+                .map(|blobs| blobs.try_lock().map_err(|_| WorldPackageError::Busy))
+                .transpose()?;
+            let state = host.state.lock().map_err(|_| WorldPackageError::Busy)?;
+            state
+                .store
+                .prepare_world_export(world, blobs.as_deref(), limits)
+        })
+        .await
+        .map_err(|_| WorldPackageError::Busy)?
+    }
     /// Starts opt-in periodic checkpoints. Replies still acknowledge in-memory
     /// mutations; crashes can lose changes since the last completed checkpoint.
     /// Retain the returned task and monitor its status for failed checkpoints.

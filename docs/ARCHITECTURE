@@ -99,6 +99,10 @@ points; a crash may lose subsequent changes. Checkpoint failures remain observab
 Retained checkpoints protect their referenced blob content independently of live
 references, so collection cannot invalidate a recovery point. Recovery restores
 persistent state into fresh execution-local contexts without activating execution.
+Clones and package imports also receive fresh inactive contexts, preserving local
+reference meaning without introducing persistent global world identity. Movement is
+host-coordinated: validate the destination before explicitly retiring the source.
+Export/import alone cannot delete the source or activate the destination.
 Behaviour implementation functions receive context for each call; durable application
 state belongs in world data. Plugin-owned device connections, caches and GPU contexts
 are transient. Plugins initially own system scheduling.

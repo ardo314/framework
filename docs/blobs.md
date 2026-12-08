@@ -28,7 +28,7 @@ The host-only `share(source_world, target_world, reference)` hook verifies sourc
 access and grants the target a reference to the same immutable object, with the
 same attachment grace period. No bytes are copied. Removing one world's references
 cannot remove content retained by the other. This is the content-sharing primitive
-for world cloning; full world clone/export is implemented separately in #19.
+for [full world cloning and package export](world-packages.md).
 Clients cannot invoke this hook to broaden their session's world access.
 
 The directory has one exclusive owner, enforced by a create-new `.lock` file.
@@ -47,7 +47,9 @@ the trusted host must restore **all** owning worlds and call `restore_world` on 
 This verifies every referenced key exists before adding grants. It must never be
 called in response to an untrusted request or merely because a client stored a hash.
 [Periodic checkpoints](persistence.md) protect content referenced by retained recovery
-generations independently of live references. Portable world identity remains #19.
+generations independently of live references. World packages add temporary export
+leases; these retain directory ownership and bytes until the last plan is dropped.
+Imports/clones use fresh inactive world contexts rather than persistent global identity.
 
 Default limits: 16 GiB per object, 64 GiB total finalized bytes, 64 KiB per chunk,
 65,536 objects and 65,536 world grants. Staging reserves its declared length in

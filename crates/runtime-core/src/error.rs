@@ -4,6 +4,8 @@ use framework_schema::DeclarationKind;
 /// Framework failures from local world operations, not application domain results.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("world must be inactive with no execution connections before retirement: {0}")]
+    WorldInUse(WorldId),
     /// Pause requires a running or already paused world.
     #[error("invalid world lifecycle transition from {from:?} to {to:?}")]
     InvalidLifecycleTransition {

@@ -6,6 +6,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -58,12 +59,13 @@ pub enum BlobError {
 #[derive(Debug)]
 pub struct BlobStore {
     root: PathBuf,
-    // Keep the lock handle for the entire lifetime; drop it before unlinking on Windows.
-    lock: Option<File>,
+    // Export/import leases keep exclusive directory ownership after this owner drops.
+    directory: Arc<DirectoryLock>,
     limits: BlobLimits,
     sizes: BTreeMap<Key, u64>,
     grants: BTreeMap<WorldId, BTreeMap<Key, Instant>>,
     checkpoint_roots: BTreeSet<Key>,
+    leases: Arc<Mutex<BTreeMap<Key, usize>>>,
     next_upload: u64,
 }
 
@@ -88,12 +90,16 @@ impl BlobStore {
             Err(e) => return Err(e.into()),
         };
         let mut store = Self {
+            directory: Arc::new(DirectoryLock {
+                root: root.clone(),
+                file: Some(lock),
+            }),
             root,
-            lock: Some(lock),
             limits,
             sizes: BTreeMap::new(),
             grants: BTreeMap::new(),
             checkpoint_roots: BTreeSet::new(),
+            leases: Arc::new(Mutex::new(BTreeMap::new())),
             next_upload: 0,
         };
         let mut total = 0u64;
@@ -258,6 +264,13 @@ impl BlobStore {
         }
         let now = Instant::now();
         let mut live = self.checkpoint_roots.clone();
+        live.extend(
+            self.leases
+                .lock()
+                .map_err(|_| BlobError::Unavailable)?
+                .keys()
+                .copied(),
+        );
         for (id, grants) in &mut self.grants {
             let world = worlds.world(*id).map_err(|_| BlobError::Unavailable)?;
             let roots = world.blob_keys()?;
@@ -341,12 +354,106 @@ impl BlobStore {
         }
         Ok(())
     }
+
+    pub fn limits(&self) -> BlobLimits {
+        self.limits
+    }
+
+    pub(crate) fn forget_world(&mut self, world: WorldId) {
+        self.grants.remove(&world);
+    }
+
+    /// Captures authority and lifetime without opening files or retaining a world borrow.
+    pub(crate) fn lease(
+        &self,
+        world: WorldId,
+        keys: &BTreeSet<Key>,
+    ) -> Result<BlobExport, BlobError> {
+        let mut objects = BTreeMap::new();
+        for key in keys {
+            let reference = BlobRef {
+                world,
+                key: key.to_vec().into(),
+            };
+            objects.insert(*key, self.length(world, &reference)?);
+        }
+        let mut counts = self.leases.lock().map_err(|_| BlobError::Unavailable)?;
+        if keys.iter().any(|key| counts.get(key) == Some(&usize::MAX)) {
+            return Err(BlobError::Limit);
+        }
+        for key in keys {
+            *counts.entry(*key).or_default() += 1;
+        }
+        drop(counts);
+        Ok(BlobExport {
+            directory: self.directory.clone(),
+            objects,
+            pins: BlobPins {
+                keys: keys.clone(),
+                counts: self.leases.clone(),
+            },
+        })
+    }
 }
 
-impl Drop for BlobStore {
+#[derive(Debug)]
+struct DirectoryLock {
+    root: PathBuf,
+    file: Option<File>,
+}
+impl Drop for DirectoryLock {
     fn drop(&mut self) {
-        drop(self.lock.take());
+        drop(self.file.take());
         let _ = fs::remove_file(self.root.join(".lock"));
+    }
+}
+
+#[derive(Debug)]
+struct BlobPins {
+    keys: BTreeSet<Key>,
+    counts: Arc<Mutex<BTreeMap<Key, usize>>>,
+}
+impl Drop for BlobPins {
+    fn drop(&mut self) {
+        if let Ok(mut counts) = self.counts.lock() {
+            for key in &self.keys {
+                if let std::collections::btree_map::Entry::Occupied(mut count) = counts.entry(*key)
+                {
+                    if *count.get() > 1 {
+                        *count.get_mut() -= 1;
+                    } else {
+                        count.remove();
+                    }
+                }
+            }
+        } // Poisoning retains roots rather than risking premature collection.
+    }
+}
+
+#[derive(Debug)]
+pub(crate) struct BlobExport {
+    directory: Arc<DirectoryLock>,
+    objects: BTreeMap<Key, u64>,
+    pins: BlobPins,
+}
+impl BlobExport {
+    pub(crate) fn objects(&self) -> &BTreeMap<Key, u64> {
+        &self.objects
+    }
+    pub(crate) fn belongs_to(&self, store: &BlobStore) -> bool {
+        Arc::ptr_eq(&self.pins.counts, &store.leases)
+            && self
+                .objects
+                .iter()
+                .all(|(key, size)| store.sizes.get(key) == Some(size))
+    }
+    pub(crate) fn write_object(&self, key: &Key, output: &mut impl Write) -> Result<(), BlobError> {
+        let size = self.objects.get(key).ok_or(BlobError::Unavailable)?;
+        let (actual, length) = copy_file(&self.directory.root.join(key_name(key)), *size, output)?;
+        if actual != *key || length != *size {
+            return Err(BlobError::Integrity);
+        }
+        Ok(())
     }
 }
 
@@ -439,6 +546,9 @@ fn parse_key(name: &str) -> Option<Key> {
     Some(key)
 }
 fn hash_file(path: &Path, limit: u64) -> Result<(Key, u64), BlobError> {
+    copy_file(path, limit, &mut std::io::sink())
+}
+fn copy_file(path: &Path, limit: u64, output: &mut impl Write) -> Result<(Key, u64), BlobError> {
     let mut file = File::open(path)?;
     let mut hash = Sha256::new();
     let mut size = 0u64;
@@ -453,6 +563,7 @@ fn hash_file(path: &Path, limit: u64) -> Result<(Key, u64), BlobError> {
             return Err(BlobError::Limit);
         }
         hash.update(&buffer[..count]);
+        output.write_all(&buffer[..count])?;
     }
     Ok((hash.finalize().into(), size))
 }

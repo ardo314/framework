@@ -11,6 +11,8 @@ mod checkpoints;
 pub use checkpoints::CheckpointStore;
 mod error;
 mod identity;
+mod packages;
+pub use packages::{PreparedWorld, WorldExport, WorldPackageError, WorldPackageLimits};
 mod registry;
 mod validate;
 mod value;

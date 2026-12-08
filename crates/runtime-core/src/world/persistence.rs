@@ -1,6 +1,6 @@
 //! Versioned, bounded snapshots; persistence scheduling/acknowledgement is separate.
-use super::{EncodingLimits, WorldStore};
-use crate::{EntityHandle, EntityId, Error};
+use super::{EncodingLimits, World, WorldStore};
+use crate::{EntityHandle, EntityId, Error, WorldId};
 use framework_schema::{SchemaSource, compile_packages};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -124,12 +124,37 @@ impl WorldStore {
     /// Captures a consistent store while immutably borrowed. No file/network I/O.
     /// Includes schemas and persistent declarations; excludes all execution state.
     pub fn snapshot(&self, limits: SnapshotLimits) -> Result<Vec<u8>, PersistenceError> {
-        if self.worlds.len() > limits.max_worlds || limits.max_bytes < HEADER {
+        self.snapshot_selected(None, limits)
+    }
+
+    pub(crate) fn snapshot_world(
+        &self,
+        id: WorldId,
+        limits: SnapshotLimits,
+    ) -> Result<Vec<u8>, PersistenceError> {
+        self.world(id)?;
+        self.snapshot_selected(Some(id), limits)
+    }
+
+    fn snapshot_selected(
+        &self,
+        selected: Option<WorldId>,
+        limits: SnapshotLimits,
+    ) -> Result<Vec<u8>, PersistenceError> {
+        let count = if selected.is_some() {
+            1
+        } else {
+            self.worlds.len()
+        };
+        if count > limits.max_worlds || limits.max_bytes < HEADER {
             return Err(PersistenceError::Limit);
         }
         let mut worlds = Vec::new();
         let mut budget = limits.max_bytes;
         for (id, world) in &self.worlds {
+            if selected.is_some_and(|selected| selected != *id) {
+                continue;
+            }
             if world.entities.len() > limits.max_entities_per_world
                 || world.packages().count() > limits.max_packages_per_world
             {
@@ -175,7 +200,7 @@ impl WorldStore {
                 });
             }
             worlds.push(StoredWorld {
-                local: id.local,
+                local: if selected.is_some() { 1 } else { id.local },
                 last_entity: world.last_entity,
                 packages,
                 entities,
@@ -202,7 +227,11 @@ impl WorldStore {
         }
         let snapshot = Snapshot {
             format: FORMAT.into(),
-            last_world: self.last_world,
+            last_world: if selected.is_some() {
+                1
+            } else {
+                self.last_world
+            },
             worlds,
         };
         let mut output = BoundedWriter {
@@ -229,34 +258,71 @@ impl WorldStore {
     /// Restored worlds are inactive. No connections, registrations, lifecycle readiness,
     /// revision tokens, calls, subscriptions or streams are recovered.
     pub fn from_snapshot(bytes: &[u8], limits: SnapshotLimits) -> Result<Self, PersistenceError> {
-        if bytes.len() > limits.max_bytes {
-            return Err(PersistenceError::Limit);
-        }
-        if bytes.len() < HEADER {
+        let snapshot = decode_snapshot(bytes, limits)?;
+        Self::restore_snapshot(snapshot, Self::new()?, limits)
+    }
+
+    /// Builds an unpublished world directly in the destination context. Schema
+    /// value decoding rebinds every address without copying an execution registry.
+    pub(crate) fn stage_world(
+        &self,
+        bytes: &[u8],
+        limits: SnapshotLimits,
+    ) -> Result<World, PersistenceError> {
+        let mut snapshot = decode_snapshot(bytes, limits)?;
+        if snapshot.worlds.len() != 1 || snapshot.last_world != 1 || snapshot.worlds[0].local != 1 {
             return Err(PersistenceError::Integrity);
         }
-        if &bytes[..8] != MAGIC {
-            return Err(PersistenceError::Version);
-        }
-        let length = u64::from_be_bytes(
-            bytes[8..16]
-                .try_into()
-                .map_err(|_| PersistenceError::Integrity)?,
-        );
-        let payload = &bytes[HEADER..];
-        if length != payload.len() as u64
-            || Sha256::digest(payload).as_slice() != &bytes[16..HEADER]
+        let local = self
+            .last_world
+            .checked_add(1)
+            .ok_or(Error::IdentifierExhausted { scope: "world" })?;
+        snapshot.last_world = local;
+        snapshot.worlds[0].local = local;
+        let staged = Self {
+            id: self.id,
+            last_world: self.last_world,
+            limits: self.limits,
+            worlds: BTreeMap::new(),
+        };
+        let mut staged = Self::restore_snapshot(snapshot, staged, limits)?;
+        let id = WorldId {
+            store: self.id,
+            local,
+        };
+        staged
+            .worlds
+            .remove(&id)
+            .ok_or_else(|| Error::WorldNotFound(id).into())
+    }
+
+    pub(crate) fn publish_world(&mut self, world: World) -> Result<WorldId, PersistenceError> {
+        let local = self
+            .last_world
+            .checked_add(1)
+            .ok_or(Error::IdentifierExhausted { scope: "world" })?;
+        if world.id
+            != (WorldId {
+                store: self.id,
+                local,
+            })
         {
             return Err(PersistenceError::Integrity);
         }
-        let snapshot: Snapshot = serde_json::from_slice(payload)?;
-        if snapshot.format != FORMAT {
-            return Err(PersistenceError::Version);
-        }
+        let id = world.id;
+        self.worlds.insert(id, world);
+        self.last_world = local;
+        Ok(id)
+    }
+
+    fn restore_snapshot(
+        snapshot: Snapshot,
+        mut store: Self,
+        limits: SnapshotLimits,
+    ) -> Result<Self, PersistenceError> {
         if snapshot.worlds.len() > limits.max_worlds {
             return Err(PersistenceError::Limit);
         }
-        let mut store = Self::new()?;
         let mut previous = 0;
         for stored in snapshot.worlds {
             if stored.local <= previous || stored.local > snapshot.last_world {
@@ -362,4 +428,33 @@ fn bounded_string(budget: &mut usize, value: &str) -> Result<String, Persistence
     charge(budget, value.len())?;
     charge(budget, 24)?;
     Ok(value.into())
+}
+
+fn decode_snapshot(bytes: &[u8], limits: SnapshotLimits) -> Result<Snapshot, PersistenceError> {
+    if bytes.len() > limits.max_bytes {
+        return Err(PersistenceError::Limit);
+    }
+    if bytes.len() < HEADER {
+        return Err(PersistenceError::Integrity);
+    }
+    if &bytes[..8] != MAGIC {
+        return Err(PersistenceError::Version);
+    }
+    let length = u64::from_be_bytes(
+        bytes[8..16]
+            .try_into()
+            .map_err(|_| PersistenceError::Integrity)?,
+    );
+    let payload = &bytes[HEADER..];
+    if length != payload.len() as u64 || Sha256::digest(payload).as_slice() != &bytes[16..HEADER] {
+        return Err(PersistenceError::Integrity);
+    }
+    let snapshot: Snapshot = serde_json::from_slice(payload)?;
+    if snapshot.format != FORMAT {
+        return Err(PersistenceError::Version);
+    }
+    if snapshot.worlds.len() > limits.max_worlds {
+        return Err(PersistenceError::Limit);
+    }
+    Ok(snapshot)
 }

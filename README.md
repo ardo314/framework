@@ -72,6 +72,8 @@ See [durable blobs](docs/blobs.md) for immutable filesystem content, world-scope
 access, incremental HTTP upload/range reads, retention and clone sharing.
 See [persistence and recovery](docs/persistence.md) for opt-in periodic checkpoints,
 memory acknowledgements, crash recovery, blob retention and inactive restoration.
+See [world packages](docs/world-packages.md) for complete exports, independent clones,
+cross-runtime restore and explicit host-controlled source retirement.
 
 ```sh
 cargo test -p framework-runtime-core
