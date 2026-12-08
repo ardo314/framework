@@ -47,6 +47,9 @@ impl ExecutionRegistry {
 }
 
 impl Executables {
+    pub(super) fn has_connections(&self) -> bool {
+        !self.execution.connections.is_empty()
+    }
     pub(super) fn has_any_behaviour(&self, entity: EntityId, types: &BTreeSet<Arc<str>>) -> bool {
         self.behaviours
             .get(&entity)

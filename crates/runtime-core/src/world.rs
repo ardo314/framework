@@ -62,6 +62,25 @@ pub struct WorldStore {
 }
 
 impl WorldStore {
+    /// Explicit host retirement. Export/import never invokes this automatically.
+    /// Cooperative stop and execution disconnect must finish before removal.
+    pub fn retire_world(
+        &mut self,
+        id: WorldId,
+        blobs: Option<&mut crate::BlobStore>,
+    ) -> Result<(), crate::PersistenceError> {
+        let world = self.world(id)?;
+        if world.state() != WorldState::Inactive || world.executables.has_connections() {
+            return Err(Error::WorldInUse(id).into());
+        }
+        if let Some(blobs) = blobs {
+            blobs.forget_world(id);
+        } else if !world.blob_keys()?.is_empty() {
+            return Err(crate::BlobError::Unavailable.into());
+        }
+        self.worlds.remove(&id);
+        Ok(())
+    }
     /// Creates an empty store using default resource limits.
     ///
     /// # Errors

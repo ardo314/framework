@@ -88,7 +88,9 @@ world order/high-water marks survive within it. Stored references are rebound to
 their recovered containing world, including dangling references permitted by the
 ordinary value semantics. Old runtime handles cannot address the recovered store.
 Credentials are supplied again by the host using the recovered world identities.
-Globally portable world identity, world movement and full clone/export remain #19.
+[World packages](world-packages.md) build on this state representation for complete
+exports, fresh-context cloning/import and host-controlled movement. No global world
+identity or automatic cutover is introduced.
 
 Blob bytes live separately. Every **retained checkpoint**, including the fallback
 generation, pins its referenced content, even after live components stop referring
