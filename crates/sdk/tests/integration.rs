@@ -1,0 +1,854 @@
+#![allow(dead_code)]
+mod generated {
+    include!("fixtures/generated.rs");
+}
+use framework_sdk::{CallContext, Result, SdkHost, SdkValue};
+use generated::test_sdk_v1_0_0 as schema;
+struct Implementation;
+impl schema::base::Calls<SdkHost, CallContext> for Implementation {
+    async fn read(context: CallContext) -> Result<u64> {
+        if let Some(entity) = context.entity {
+            Ok(context
+                .world
+                .get::<schema::counter::Value>(entity)
+                .await?
+                .value
+                .ok_or(framework_sdk::Error::Value)?
+                .value)
+        } else {
+            Ok(42)
+        }
+    }
+    async fn echo(_: CallContext, data: Vec<u8>) -> Result<Vec<u8>> {
+        Ok(data)
+    }
+    async fn domain(_: CallContext) -> Result<std::result::Result<u64, String>> {
+        Ok(Err("domain".into()))
+    }
+    async fn nested(context: CallContext) -> Result<u64> {
+        let client = schema::worker::Client::new(
+            context
+                .world
+                .callable(schema::worker::Type::TYPE_ID, None)?,
+        )?;
+        Ok(client.read().await?.wait().await?.value)
+    }
+    async fn wait(mut context: CallContext) -> Result<u64> {
+        context.cancellation.cancelled().await;
+        Err(framework_sdk::Error::Closed)
+    }
+    async fn input(context: CallContext, data: framework_sdk::StreamId<u64>) -> Result<u64> {
+        let scope = context.streams.ok_or(framework_sdk::Error::Value)?;
+        let mut receiver = scope
+            .receiver(data.id)
+            .await
+            .map_err(|_| framework_sdk::Error::Value)?;
+        let mut sum = 0;
+        while let Some(bytes) = receiver
+            .recv()
+            .await
+            .map_err(|_| framework_sdk::Error::Value)?
+        {
+            sum += context.world.decode_value::<u64>(&bytes)?;
+        }
+        Ok(sum)
+    }
+    async fn output(context: CallContext) -> Result<framework_sdk::StreamId<u64>> {
+        let id = framework_sdk::StreamId::new(1)?;
+        let scope = context.streams.ok_or(framework_sdk::Error::Value)?;
+        let world = context.world.clone();
+        tokio::spawn(async move {
+            let mut sender = scope.sender(1).await.unwrap();
+            sender
+                .send(world.encode_value(&9u64).unwrap())
+                .await
+                .unwrap();
+            sender.close().await.unwrap();
+        });
+        Ok(id)
+    }
+}
+impl schema::sensor::Calls<SdkHost, CallContext> for Implementation {}
+impl schema::device::Implementation<SdkHost> for Implementation {
+    async fn direct(context: CallContext, value: u64) -> Result<u64> {
+        context.entity()?;
+        Ok(value + 1)
+    }
+}
+impl schema::worker::Implementation<SdkHost> for Implementation {}
+#[test]
+fn generated_values_preserve_nominality_and_special_values() {
+    let point = schema::values::Point {
+        x: f64::INFINITY,
+        y: 2.0,
+    };
+    assert_eq!(
+        schema::values::Point::from_value(point.to_value()).unwrap(),
+        point
+    );
+}
+
+#[tokio::test]
+async fn local_contracts_support_execute_and_invoke_without_read() {
+    use framework_sdk::{Capability, Diagnostic, LifecycleAction, WorldState};
+    let fixture = Fixture::new().await;
+    let (controller, _events) = fixture.client().await;
+    let world = controller.world(1).await.unwrap();
+    world
+        .declare_service(schema::worker::Type::TYPE_ID)
+        .await
+        .unwrap();
+    let (plugin, mut events) = framework_sdk::Client::connect(
+        &fixture.url,
+        TOKEN,
+        &[Capability::Execute],
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        plugin.world(1).await,
+        Err(framework_sdk::Error::Remote { .. })
+    ));
+    let local = plugin
+        .world_with_schemas(1, generated::SCHEMA_SOURCES)
+        .unwrap();
+    let _registration = schema::worker::register::<Implementation>(&local)
+        .await
+        .unwrap();
+    assert_eq!(
+        local.cached_lifecycle().unwrap().unwrap().state,
+        WorldState::Inactive
+    );
+    world.lifecycle(LifecycleAction::Start).await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(Diagnostic::Notification(n)) = events.recv().await {
+                if n.frame.operation == framework_sdk::protocol::op::LIFECYCLE_CHANGED {
+                    break;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        local.cached_lifecycle().unwrap().unwrap().state,
+        WorldState::Running
+    );
+    local.ready().await.unwrap();
+    let (caller, _events) = framework_sdk::Client::connect(
+        &fixture.url,
+        TOKEN,
+        &[Capability::Invoke],
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let remote = caller
+        .world_with_schemas(1, generated::SCHEMA_SOURCES)
+        .unwrap();
+    let client = schema::worker::Client::new(
+        remote
+            .callable(schema::worker::Type::TYPE_ID, None)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(client.read().await.unwrap().wait().await.unwrap().value, 42);
+    // Same nominal IDs with a different package fingerprint must fail on the server.
+    let wrong = include_str!("fixtures/sdk.framework").replace("value: u64", "value: u32");
+    let (stale, _events) = framework_sdk::Client::connect(
+        &fixture.url,
+        TOKEN,
+        &[Capability::Execute, Capability::Invoke],
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let stale_world = stale.world_with_schemas(1, &[&wrong]).unwrap();
+    assert!(
+        matches!(stale_world.register(schema::worker::Type::TYPE_ID, |_,_,_| async { Ok(framework_sdk::Value::U64(0)) }).await,
+        Err(framework_sdk::Error::Remote { code, .. }) if code == "fingerprint_mismatch")
+    );
+    assert!(
+        matches!(stale_world.callable(schema::worker::Type::TYPE_ID, None).unwrap().call(
+        "read", framework_sdk::Value::Tuple(vec![]), std::time::Duration::from_secs(5)).await,
+        Err(framework_sdk::Error::Remote { code, .. }) if code == "fingerprint_mismatch")
+    );
+    stale.close().await;
+    caller.close().await;
+    plugin.close().await;
+    controller.close().await;
+}
+
+struct Fixture {
+    server: framework_transport::Server,
+    task: tokio::task::JoinHandle<()>,
+    url: String,
+}
+const TOKEN: &str = "native-sdk-test-credential-not-a-secret-000001";
+const CAPS: &[framework_sdk::Capability] = &[
+    framework_sdk::Capability::Read,
+    framework_sdk::Capability::Write,
+    framework_sdk::Capability::Invoke,
+    framework_sdk::Capability::Execute,
+    framework_sdk::Capability::Lifecycle,
+];
+impl Fixture {
+    async fn new() -> Self {
+        Self::with_schema(include_str!("fixtures/sdk.framework")).await
+    }
+    async fn with_schema(source: &str) -> Self {
+        let packages = framework_schema::compile_packages(&[framework_schema::SchemaSource {
+            name: "fixture",
+            text: source,
+        }])
+        .unwrap();
+        let mut store = framework_runtime_core::WorldStore::new().unwrap();
+        let id = store.create_world().unwrap();
+        store
+            .world_mut(id)
+            .unwrap()
+            .install_packages(&packages)
+            .unwrap();
+        let grant = framework_transport::CredentialGrant::new(
+            TOKEN,
+            framework_transport::ParticipantKind::Native,
+            [id],
+            CAPS.iter().copied(),
+        )
+        .unwrap();
+        let server = framework_transport::Server::new(
+            store,
+            vec![grant],
+            framework_transport::ServerConfig {
+                max_message_bytes: 4096,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let router = server.router();
+        let task = tokio::spawn(async move {
+            axum::serve(listener, router).await.unwrap();
+        });
+        Self {
+            server,
+            task,
+            url: format!("ws://{address}/v1/ws"),
+        }
+    }
+    async fn client(
+        &self,
+    ) -> (
+        framework_sdk::Client,
+        tokio::sync::mpsc::Receiver<framework_sdk::Diagnostic>,
+    ) {
+        framework_sdk::Client::connect(
+            &self.url,
+            TOKEN,
+            CAPS,
+            framework_sdk::PeerConfig {
+                max_message_bytes: 4096,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap()
+    }
+}
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        self.server.shutdown();
+        self.task.abort();
+    }
+}
+#[tokio::test]
+async fn generated_and_dynamic_components_queries_stateless_nested_and_large_calls() {
+    let fixture = Fixture::new().await;
+    let (owner, _owner_events) = fixture.client().await;
+    let world = owner.world(1).await.unwrap();
+    assert_eq!(world.reflection().unwrap().len(), 1);
+    let entity = world.create_entity().await.unwrap();
+    world
+        .set(entity, &schema::counter::Value { value: 7 })
+        .await
+        .unwrap();
+    let read = world.get::<schema::counter::Value>(entity).await.unwrap();
+    world
+        .compare_set(entity, &schema::counter::Value { value: 8 }, &read.revision)
+        .await
+        .unwrap();
+    assert!(
+        matches!(world.compare_set(entity,&schema::counter::Value{value:9},&read.revision).await,Err(framework_sdk::Error::Remote{code,..})if code=="revision_conflict")
+    );
+    world
+        .attach(entity, schema::device::Type::TYPE_ID)
+        .await
+        .unwrap();
+    world
+        .declare_service(schema::worker::Type::TYPE_ID)
+        .await
+        .unwrap();
+    let _device = schema::device::register::<Implementation>(&world)
+        .await
+        .unwrap();
+    let _worker = schema::worker::register::<Implementation>(&world)
+        .await
+        .unwrap();
+    world
+        .lifecycle(framework_sdk::LifecycleAction::Start)
+        .await
+        .unwrap();
+    world.ready().await.unwrap();
+    let (caller, _events) = fixture.client().await;
+    let remote = caller.world(1).await.unwrap();
+    assert!(remote.get::<schema::counter::Value>(entity).await.is_err());
+    let entity = remote.entity(entity.id().to_u64()).unwrap();
+    let client = schema::sensor::Client::new(
+        remote
+            .callable(schema::device::Type::TYPE_ID, Some(entity))
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(client.read().await.unwrap().wait().await.unwrap().value, 8);
+    let concrete = schema::device::Client::new(client.target.clone()).unwrap();
+    assert_eq!(
+        concrete
+            .direct(8)
+            .await
+            .unwrap()
+            .wait()
+            .await
+            .unwrap()
+            .value,
+        9
+    );
+    remote
+        .set(
+            entity,
+            &schema::callables::Value::<SdkHost> {
+                device: framework_sdk::binding::BehaviourRef::new(
+                    remote
+                        .behaviour_address(entity, schema::device::Type::TYPE_ID)
+                        .unwrap(),
+                ),
+                worker: framework_sdk::binding::ServiceRef::new(
+                    remote
+                        .service_address(schema::worker::Type::TYPE_ID)
+                        .unwrap(),
+                ),
+            },
+        )
+        .await
+        .unwrap();
+    let references = remote
+        .get::<schema::callables::Value<SdkHost>>(entity)
+        .await
+        .unwrap()
+        .value
+        .unwrap();
+    assert_eq!(references.device.address().entity(), entity);
+    assert_eq!(
+        client.nested().await.unwrap().wait().await.unwrap().value,
+        42
+    );
+    assert_eq!(
+        client.domain().await.unwrap().wait().await.unwrap().value,
+        Err("domain".into())
+    );
+    let data = vec![0x5a; 2 * 1024 * 1024];
+    assert_eq!(
+        client
+            .echo(data.clone())
+            .await
+            .unwrap()
+            .wait()
+            .await
+            .unwrap()
+            .value,
+        data
+    );
+    let rows = remote
+        .query_components::<schema::counter::Value>(Default::default())
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].0, entity);
+    assert_eq!(rows[0].1.as_ref().unwrap().value, 8);
+    let query = framework_sdk::Query {
+        project: vec![
+            remote
+                .component_type_dynamic(schema::counter::Value::TYPE_ID)
+                .unwrap(),
+        ],
+        ..Default::default()
+    };
+    let rows = remote.query(&query).await.unwrap();
+    assert_eq!(
+        rows[0].components[0],
+        Some(framework_sdk::Value::Record(
+            [("value".into(), framework_sdk::Value::U64(8))].into()
+        ))
+    );
+    caller.close().await;
+    owner.close().await;
+}
+#[tokio::test]
+async fn cancellation_stream_credit_and_reconnect_never_replay_or_accept_old_handles() {
+    let fixture = Fixture::new().await;
+    let (owner, _events) = fixture.client().await;
+    let world = owner.world(1).await.unwrap();
+    let entity = world.create_entity().await.unwrap();
+    world
+        .set(entity, &schema::counter::Value { value: 5 })
+        .await
+        .unwrap();
+    world
+        .attach(entity, schema::device::Type::TYPE_ID)
+        .await
+        .unwrap();
+    let _registration = schema::device::register::<Implementation>(&world)
+        .await
+        .unwrap();
+    world
+        .lifecycle(framework_sdk::LifecycleAction::Start)
+        .await
+        .unwrap();
+    world.ready().await.unwrap();
+    let (caller, _events) = fixture.client().await;
+    let remote = caller.world(1).await.unwrap();
+    let address = remote.entity(entity.id().to_u64()).unwrap();
+    let client = schema::device::Client::new(
+        remote
+            .callable(schema::device::Type::TYPE_ID, Some(address))
+            .unwrap(),
+    )
+    .unwrap();
+    let wait = client.wait().await.unwrap();
+    wait.cancel().await.unwrap();
+    assert!(
+        matches!(wait.wait().await,Err(framework_sdk::Error::Remote{code,..})if code=="cancelled")
+    );
+    let mut input = client
+        .input(framework_sdk::StreamId::new(1).unwrap())
+        .await
+        .unwrap();
+    let scope = input.streams().await.unwrap().unwrap();
+    let mut sender = scope.sender(1).await.unwrap();
+    sender
+        .send(remote.encode_value(&3u64).unwrap())
+        .await
+        .unwrap();
+    sender
+        .send(remote.encode_value(&4u64).unwrap())
+        .await
+        .unwrap();
+    sender.close().await.unwrap();
+    assert_eq!(input.wait().await.unwrap().value, 7);
+    let output = client.output().await.unwrap().wait().await.unwrap();
+    let mut receiver = output
+        .streams
+        .unwrap()
+        .receiver(output.value.id)
+        .await
+        .unwrap();
+    let bytes = receiver.recv().await.unwrap().unwrap();
+    assert_eq!(remote.decode_value::<u64>(&bytes).unwrap(), 9);
+    assert!(receiver.recv().await.unwrap().is_none());
+    let session = caller.session_id().to_vec();
+    caller.close().await;
+    let (reconnected, _events) = fixture.client().await;
+    assert_ne!(session, reconnected.session_id());
+    let fresh = reconnected.world(1).await.unwrap();
+    assert!(fresh.get::<schema::counter::Value>(address).await.is_err());
+    let rebound = fresh.entity(address.id().to_u64()).unwrap();
+    assert_eq!(
+        fresh
+            .get::<schema::counter::Value>(rebound)
+            .await
+            .unwrap()
+            .value
+            .unwrap()
+            .value,
+        5
+    );
+    owner.close().await;
+    assert!(client.read().await.is_err());
+    reconnected.close().await;
+}
+#[test]
+fn sdk_generation_fixture_is_current() {
+    let packages = framework_schema::compile_packages(&[framework_schema::SchemaSource {
+        name: "fixture",
+        text: include_str!("fixtures/sdk.framework"),
+    }])
+    .unwrap();
+    assert_eq!(
+        framework_schema::generate_rust_sdk(&packages),
+        include_str!("fixtures/generated.rs")
+    );
+}
+
+#[tokio::test]
+async fn shared_value_vectors_round_trip_through_remote_schema_reflection() {
+    let source = include_str!("../../../conformance/encoding/values.framework");
+    let fixture = Fixture::with_schema(source).await;
+    let (client, _events) = fixture.client().await;
+    let world = client.world(1).await.unwrap();
+    let reflection = world.reflection().unwrap();
+    let declaration = reflection[0]
+        .schema()
+        .declarations
+        .iter()
+        .find(|d| d.name == "vectors")
+        .unwrap();
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../../conformance/encoding/vectors.json")).unwrap();
+    let vectors = vectors["vectors"].as_array().unwrap();
+    assert_eq!(vectors.len(), 58);
+    for vector in vectors {
+        let field = vector["field"].as_str().unwrap();
+        let member = declaration
+            .members
+            .iter()
+            .find(|m| m.name == field)
+            .unwrap();
+        let framework_schema::MemberKind::Field { value: ty } = &member.definition else {
+            panic!("field expected")
+        };
+        let hex = vector["hex"].as_str().unwrap();
+        let bytes: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let value = world.decode_dynamic(ty, &bytes).unwrap();
+        assert_eq!(
+            world.encode_dynamic(ty, &value).unwrap(),
+            bytes,
+            "{}",
+            vector["name"]
+        );
+    }
+    client.close().await;
+}
+#[tokio::test]
+async fn reflection_strips_comments_and_generated_named_types_verify_fingerprints() {
+    let source = format!(
+        "// private-comment-must-not-leak\n{}",
+        include_str!("fixtures/sdk.framework")
+    );
+    let fixture = Fixture::with_schema(&source).await;
+    let (client, _events) = fixture.client().await;
+    let world = client.world(1).await.unwrap();
+    assert!(
+        !world.reflection().unwrap()[0]
+            .source()
+            .contains("private-comment")
+    );
+    let point = schema::values::Point {
+        x: f64::NEG_INFINITY,
+        y: -0.0,
+    };
+    let encoded = world.encode_value(&point).unwrap();
+    assert_eq!(
+        world
+            .decode_value::<schema::values::Point>(&encoded)
+            .unwrap(),
+        point
+    );
+    assert!(matches!(
+        world.check_type(schema::counter::Value::TYPE_ID, "wrong"),
+        Err(framework_sdk::Error::Schema(_))
+    ));
+    client.close().await;
+}
+async fn notification(
+    events: &mut tokio::sync::mpsc::Receiver<framework_sdk::Diagnostic>,
+    operation: u16,
+) -> framework_sdk::Notification {
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let framework_sdk::Diagnostic::Notification(frame) = events.recv().await.unwrap() {
+                if frame.frame.operation == operation {
+                    return frame;
+                }
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+#[tokio::test]
+async fn typed_events_query_notifications_and_subscription_ids_are_session_fenced() {
+    let fixture = Fixture::new().await;
+    let (owner, _owner_events) = fixture.client().await;
+    let world = owner.world(1).await.unwrap();
+    let entity = world.create_entity().await.unwrap();
+    world
+        .set(entity, &schema::counter::Value { value: 1 })
+        .await
+        .unwrap();
+    world
+        .attach(entity, schema::device::Type::TYPE_ID)
+        .await
+        .unwrap();
+    let _registration = schema::device::register::<Implementation>(&world)
+        .await
+        .unwrap();
+    world
+        .lifecycle(framework_sdk::LifecycleAction::Start)
+        .await
+        .unwrap();
+    world.ready().await.unwrap();
+    let (caller, mut events) = fixture.client().await;
+    let remote = caller.world(1).await.unwrap();
+    let remote_entity = remote.entity(entity.id().to_u64()).unwrap();
+    let target = remote
+        .callable(schema::device::Type::TYPE_ID, Some(remote_entity))
+        .unwrap();
+    let mut subscription = target
+        .subscribe::<schema::base::events::Changed>()
+        .await
+        .unwrap();
+    let publisher = world
+        .callable(schema::device::Type::TYPE_ID, Some(entity))
+        .unwrap();
+    publisher
+        .publish::<schema::base::events::Changed>(&77)
+        .await
+        .unwrap();
+    let frame = notification(&mut events, framework_sdk::protocol::op::APPLICATION_EVENT).await;
+    assert_eq!(subscription.decode(&frame).unwrap(), Some(77));
+    assert!(
+        target
+            .publish::<schema::base::events::Changed>(&1)
+            .await
+            .is_err()
+    );
+    subscription.unsubscribe().await.unwrap();
+    let query = framework_sdk::Query {
+        project: vec![remote.component_type::<schema::counter::Value>().unwrap()],
+        ..Default::default()
+    };
+    let (id, rows) = remote.subscribe_query(&query).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    let revision = remote
+        .get::<schema::counter::Value>(remote_entity)
+        .await
+        .unwrap()
+        .revision;
+    world
+        .set(entity, &schema::counter::Value { value: 2 })
+        .await
+        .unwrap();
+    let old = notification(&mut events, framework_sdk::protocol::op::QUERY_CHANGED).await;
+    let value = remote
+        .decode_notification(&old, &framework_sdk::protocol::query_changed_type())
+        .unwrap();
+    assert_eq!(
+        framework_sdk::values::elements(value).unwrap()[0],
+        framework_sdk::Value::U64(id.raw())
+    );
+    caller.close().await;
+    let (fresh, _events) = fixture.client().await;
+    let fresh_world = fresh.world(1).await.unwrap();
+    assert!(matches!(
+        fresh_world.unsubscribe(&id).await,
+        Err(framework_sdk::Error::Context)
+    ));
+    assert!(matches!(
+        fresh_world.decode_notification(&old, &framework_sdk::protocol::query_changed_type()),
+        Err(framework_sdk::Error::Context)
+    ));
+    let entity = fresh_world.entity(remote_entity.id().to_u64()).unwrap();
+    assert!(matches!(
+        fresh_world
+            .compare_set(entity, &schema::counter::Value { value: 3 }, &revision)
+            .await,
+        Err(framework_sdk::Error::Context)
+    ));
+    fresh.close().await;
+    owner.close().await;
+}
+#[tokio::test]
+async fn unregister_keeps_admitted_handler_and_replacement_uses_fresh_session() {
+    let fixture = Fixture::new().await;
+    let (owner, _events) = fixture.client().await;
+    let world = owner.world(1).await.unwrap();
+    let entity = world.create_entity().await.unwrap();
+    world
+        .attach(entity, schema::device::Type::TYPE_ID)
+        .await
+        .unwrap();
+    let started = std::sync::Arc::new(tokio::sync::Notify::new());
+    let release = std::sync::Arc::new(tokio::sync::Notify::new());
+    let signal = started.clone();
+    let gate = release.clone();
+    let registration = world
+        .register(schema::device::Type::TYPE_ID, move |_, _, _| {
+            let signal = signal.clone();
+            let gate = gate.clone();
+            async move {
+                signal.notify_one();
+                gate.notified().await;
+                Ok(framework_sdk::Value::U64(1))
+            }
+        })
+        .await
+        .unwrap();
+    world
+        .lifecycle(framework_sdk::LifecycleAction::Start)
+        .await
+        .unwrap();
+    world.ready().await.unwrap();
+    let (caller, _events) = fixture.client().await;
+    let remote = caller.world(1).await.unwrap();
+    let target = remote
+        .callable(
+            schema::device::Type::TYPE_ID,
+            Some(remote.entity(entity.id().to_u64()).unwrap()),
+        )
+        .unwrap();
+    let pending = target
+        .start(
+            "read",
+            framework_sdk::Value::Tuple(vec![]),
+            std::time::Duration::from_secs(5),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), started.notified())
+        .await
+        .unwrap();
+    registration.unregister().await.unwrap();
+    assert!(matches!(
+        world
+            .register(schema::device::Type::TYPE_ID, |_, _, _| async {
+                Ok(framework_sdk::Value::U64(99))
+            })
+            .await,
+        Err(framework_sdk::Error::Registered)
+    ));
+    let (replacement, _events) = fixture.client().await;
+    let new_world = replacement.world(1).await.unwrap();
+    let _new_registration = new_world
+        .register(schema::device::Type::TYPE_ID, |_, _, _| async {
+            Ok(framework_sdk::Value::U64(2))
+        })
+        .await
+        .unwrap();
+    new_world.ready().await.unwrap();
+    release.notify_one();
+    assert_eq!(
+        pending.wait().await.unwrap().value,
+        framework_sdk::Value::U64(1)
+    );
+    assert_eq!(
+        target
+            .call(
+                "read",
+                framework_sdk::Value::Tuple(vec![]),
+                std::time::Duration::from_secs(5)
+            )
+            .await
+            .unwrap()
+            .value,
+        framework_sdk::Value::U64(2)
+    );
+    replacement.close().await;
+    caller.close().await;
+    owner.close().await;
+}
+
+#[tokio::test]
+async fn rejected_stream_call_preserves_remote_diagnostics_before_and_after_admission_wait() {
+    let fixture = Fixture::new().await;
+    let (client, _events) = fixture.client().await;
+    let world = client.world(1).await.unwrap();
+    let entity = world.create_entity().await.unwrap();
+    world
+        .attach(entity, schema::device::Type::TYPE_ID)
+        .await
+        .unwrap();
+    world
+        .lifecycle(framework_sdk::LifecycleAction::Start)
+        .await
+        .unwrap();
+    let client_binding = schema::device::Client::new(
+        world
+            .callable(schema::device::Type::TYPE_ID, Some(entity))
+            .unwrap(),
+    )
+    .unwrap();
+    let mut call = client_binding
+        .input(framework_sdk::StreamId::new(1).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        matches!(call.streams().await,Err(framework_sdk::Error::Remote{code,..})if code=="implementation_unavailable")
+    );
+    assert!(
+        matches!(call.wait().await,Err(framework_sdk::Error::Remote{code,..})if code=="implementation_unavailable")
+    );
+    client.close().await;
+}
+
+#[tokio::test]
+async fn explicit_empty_tuple_payloads_stay_distinct_from_absent_result_arms() {
+    let fixture = Fixture::new().await;
+    let (client, _events) = fixture.client().await;
+    let world = client.world(1).await.unwrap();
+    let present = schema::values::TupleResult(Ok(framework_sdk::TupleUnit));
+    let absent = schema::values::AbsentResult(Ok(()));
+    assert_eq!(world.encode_value(&present).unwrap(), [0x82, 0, 0x80]);
+    assert_eq!(world.encode_value(&absent).unwrap(), [0x81, 0]);
+    assert!(
+        schema::values::TupleResult::from_value(framework_sdk::Value::named(
+            schema::values::TupleResult::TYPE_ID,
+            framework_sdk::Value::Result(Ok(None))
+        ))
+        .is_err()
+    );
+    client.close().await;
+}
+
+#[tokio::test]
+async fn undrained_diagnostics_close_the_session_instead_of_silently_losing_changes() {
+    let fixture = Fixture::new().await;
+    let (controller, _events) = fixture.client().await;
+    let world = controller.world(1).await.unwrap();
+    let (slow, _events) = framework_sdk::Client::connect(
+        &fixture.url,
+        TOKEN,
+        CAPS,
+        framework_sdk::PeerConfig {
+            event_queue: 1,
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let remote = slow.world(1).await.unwrap();
+    world
+        .lifecycle(framework_sdk::LifecycleAction::Start)
+        .await
+        .unwrap();
+    world
+        .lifecycle(framework_sdk::LifecycleAction::Pause)
+        .await
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !slow.is_closed() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(matches!(
+        remote.create_entity().await,
+        Err(framework_sdk::Error::Closed)
+    ));
+    controller.close().await;
+}

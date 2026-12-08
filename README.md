@@ -81,6 +81,11 @@ cargo test -p framework-runtime-core
 
 ## Development
 
+The [native Rust SDK](docs/rust-sdk.md) provides generated and dynamic world APIs,
+concurrent stateless registration, cancellation, typed events and stream scopes.
+Use `generate-rust-sdk` to generate its adapters; `generate-rust` remains the
+dependency-free contract generator.
+
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
@@ -92,5 +97,6 @@ collisions, persistent-state restrictions, malformed and truncated inputs, order
 deep-input bounds, package conflicts/cycles, exact version resolution, transitive
 fingerprints, pinned golden vectors and the CLI. Generated Rust is compiled with
 warnings denied, exercised in fixture tests and checked against invalid conversions.
-The in-memory runtime core is included; the standalone networked runtime and transport
-SDKs remain tracked in the milestone issues.
+The runtime core, embeddable network adapter and native Rust SDK are included.
+Standalone runtime operations and Python/TypeScript SDKs remain tracked in the
+milestone issues.

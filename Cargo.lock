@@ -142,6 +142,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "framework-sdk"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "framework-runtime-core",
+ "framework-schema",
+ "framework-transport",
+ "serde_json",
+ "thiserror",
+ "tokio",
+]
+
+[[package]]
 name = "framework-transport"
 version = "0.1.0"
 dependencies = [

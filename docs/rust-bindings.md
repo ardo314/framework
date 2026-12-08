@@ -1,8 +1,10 @@
 # Rust binding generation
 
 The compiler emits dependency-free Rust from a validated package set. This implements
-[issue 3](https://github.com/ardo314/framework/issues/3); runtime proxies, dispatch,
-serialization and registration remain in the SDK/execution/encoding issues.
+[issue 3](https://github.com/ardo314/framework/issues/3). The separate
+`generate-rust-sdk` mode adds remote clients, value conversion and native stateless
+dispatch using `framework-sdk`; see [the Rust SDK guide](rust-sdk.md). The contract
+and representation descriptions below apply to dependency-free `generate-rust`.
 
 ```sh
 cargo run -p framework-schema -- generate-rust examples/schemas/sensors.framework --output bindings.rs
@@ -89,7 +91,7 @@ changes only the expected contract and preserves the exact backend address; it d
 not select an implementation or resolve an abstract provider. Unrelated casts,
 downcasts and behaviour/service substitutions fail Rust type checking.
 
-The future SDK must supply world-bound addresses that retain concrete target identity
+The native SDK supplies world-bound addresses that retain concrete target identity
 and validate addresses when resolving them. Constructing a wrapper does not perform
 runtime validation or guarantee that its target exists or is available.
 

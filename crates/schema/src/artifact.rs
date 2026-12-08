@@ -44,6 +44,7 @@ pub struct CanonicalSchema {
 #[derive(Debug, Clone)]
 pub struct CompiledPackage {
     source: String,
+    reflection_source: String,
     schema: CanonicalSchema,
     fingerprint: String,
     canonical_bytes: Vec<u8>,
@@ -54,6 +55,10 @@ impl CompiledPackage {
     /// Source text is excluded from canonical identity and fingerprints.
     pub fn source(&self) -> &str {
         &self.source
+    }
+    /// Validated reconstruction tokens without comments or source positions.
+    pub fn reflection_source(&self) -> &str {
+        &self.reflection_source
     }
     /// Returns resolved metadata. Source names and import aliases are excluded.
     pub fn schema(&self) -> &CanonicalSchema {
@@ -102,6 +107,13 @@ impl CompiledPackage {
         let fingerprint = format!("sha256:{:x}", hash.finalize());
         Ok(Self {
             source: source.into(),
+            reflection_source: crate::lexer::lex(source)
+                .expect("compiled source already lexed")
+                .into_iter()
+                .filter(|token| !token.text.is_empty())
+                .map(|token| token.text)
+                .collect::<Vec<_>>()
+                .join(" "),
             schema,
             fingerprint,
             canonical_bytes,
