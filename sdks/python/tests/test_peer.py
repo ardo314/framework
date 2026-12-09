@@ -155,6 +155,20 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
                         await Client.connect(f"ws://127.0.0.1:{port}", TOKEN)
                     await asyncio.wait_for(closed.wait(), 2)
 
+    async def test_failure_waiters_receive_detached_exceptions(self):
+        async def handler(socket):
+            await socket.recv()
+            await socket.recv()
+            await socket.send(b"\xff")
+            await socket.wait_closed()
+        client = await self.client(handler)
+        results = await asyncio.gather(client._request(None, 1, []), client._request(None, 1, []),
+                                       return_exceptions=True)
+        self.assertTrue(all(type(error) is ProtocolError for error in results))
+        self.assertIsNot(results[0], results[1])
+        self.assertIsNot(results[0], client.failure)
+        self.assertIsNone(client.failure.__traceback__)
+
 
 if __name__ == "__main__":
     unittest.main()

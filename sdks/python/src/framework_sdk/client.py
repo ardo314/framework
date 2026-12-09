@@ -121,11 +121,16 @@ class Client:
 
     def _fail(self, reason=None):
         if reason is not None and self.failure is None:
-            self.failure = reason
+            # Do not expose a reader's live traceback to another task. Consumers
+            # may clear exception frames (e.g. unittest on Python 3.11), which
+            # would otherwise close this still-running coroutine during cleanup.
+            self.failure = type(reason)(str(reason))
         self._closed = True
         for _, _, future in self._pending.values():
             if not future.done():
-                future.set_exception(self.failure or ClosedError("connection ended; operation outcome may be unknown"))
+                error = (type(self.failure)(str(self.failure)) if self.failure is not None
+                         else ClosedError("connection ended; operation outcome may be unknown"))
+                future.set_exception(error)
         self._pending.clear()
         # A terminal sentinel wakes notification consumers, including after overflow.
         if self._notifications.full():
