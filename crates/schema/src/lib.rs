@@ -8,6 +8,7 @@ mod lexer;
 mod linker;
 mod model;
 mod parser;
+mod python_codegen;
 mod rust_codegen;
 mod rust_names;
 mod validate;
@@ -22,6 +23,7 @@ pub use artifact::{
 };
 pub use linker::{PackageError, SchemaSource, compile_packages};
 pub use model::*;
+pub use python_codegen::generate_python;
 pub use rust_codegen::{generate_rust, generate_rust_sdk};
 
 /// A schema that passed parsing, name resolution and semantic validation.

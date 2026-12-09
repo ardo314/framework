@@ -11,3 +11,6 @@ dependencies = ["websockets>=15,<16"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+framework_sdk = ["py.typed"]
