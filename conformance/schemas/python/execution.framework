@@ -1,0 +1,25 @@
+package test:python-execution@1.0.0;
+interface values {
+    record point { x: f64, y: f64 }
+    type count = u64;
+}
+interface base {
+    read: func() -> u64;
+    echo: func(value: list<u8>) -> list<u8>;
+    domain: func() -> result<u64, string>;
+    nothing: func();
+    unit: func() -> tuple<>;
+    wait: func() -> u64;
+    nested: func() -> u64;
+    fail: func() -> u64;
+}
+interface derived implements base;
+service worker implements derived {
+    use values.{point, count as amount};
+    move: func(point: point) -> point;
+    count: func(value: amount) -> amount;
+}
+service rust-worker implements base;
+behaviour device implements derived { direct: func(value: u64) -> u64; }
+interface names { class: func(self: u64, cls: string) -> string; }
+service named implements names;

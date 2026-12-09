@@ -30,10 +30,13 @@ class Config:
     max_pending: int = 32
     notification_capacity: int = 32
     request_timeout: float = 10.0
+    max_incoming: int = 64
+    max_registrations: int = 64
 
     def __post_init__(self):
         if (any(type(x) is not int or x <= 0 for x in
-                (self.max_message_bytes, self.max_pending, self.notification_capacity))
+                (self.max_message_bytes, self.max_pending, self.notification_capacity,
+                 self.max_incoming, self.max_registrations))
                 or not 0 < self.request_timeout <= 3600):
             raise ValueError("invalid client bounds")
 
@@ -66,6 +69,9 @@ class Client:
         self.failure = None
         self._handshake_ready = asyncio.Event()
         self._scopes = {}
+        self._abort_task = None
+        from .execution import Execution
+        self._execution = Execution(self)
         self._reader = asyncio.create_task(self._read(), name="framework-reader")
 
     @classmethod
@@ -126,10 +132,16 @@ class Client:
                          else ClosedError("connection ended; operation outcome may be unknown"))
                 future.set_exception(error)
         self._pending.clear()
+        self._execution.disconnected()
         # A terminal sentinel wakes notification consumers, including after overflow.
         if self._notifications.full():
             self._notifications.get_nowait()
         self._notifications.put_nowait(None)
+
+    def _abort(self, reason):
+        self._fail(reason)
+        if self._abort_task is None:
+            self._abort_task = asyncio.create_task(self.close(), name="framework-close")
 
     async def close(self):
         if not self._closed:
@@ -152,12 +164,12 @@ class Client:
             raise ClosedError("notification connection ended; refresh state after reconnect")
         return value
 
-    async def _request(self, world, operation, body):
+    async def _start_request(self, world, operation, body, *, control=False):
         self._check()
         encoded_body = cbor.encode(body, self._limits)
         async with self._send_lock:
             self._check()
-            if len(self._pending) >= self._pending_limit:
+            if len(self._pending) >= self._pending_limit + int(control):
                 raise BusyError("pending request limit")
             request_id = self._next_id
             data = cbor.encode([1, 0, cbor.uint(request_id), [] if world is None else [world],
@@ -172,6 +184,10 @@ class Client:
                 future.cancel()
                 await self.close()
                 raise
+        return request_id, future
+
+    async def _request(self, world, operation, body, *, control=False):
+        _, future = await self._start_request(world, operation, body, control=control)
         try:
             async with asyncio.timeout(self._config.request_timeout):
                 return await future
@@ -199,7 +215,9 @@ class Client:
                 if kind == 3:
                     if request_id != 0 or world not in getattr(self, "worlds", ()):
                         raise ProtocolError("invalid notification context")
-                    # This slice consumes lifecycle notifications only.
+                    if operation == 101:
+                        self._execution.cancel_dispatch(world, decoded)
+                        continue
                     if operation != 100:
                         raise ProtocolError("unsupported notification")
                     state, generation = cbor.array(decoded, 2)
@@ -207,7 +225,13 @@ class Client:
                         raise ProtocolError("invalid lifecycle state")
                     cbor.uint(generation)
                     scope = self._scopes.setdefault(world, Scope(world))
+                    self._execution.observe(world, _lifecycle(scope, decoded))
                     self._notifications.put_nowait(Notification(world, operation, tuple(decoded), scope))
+                    continue
+                if kind == 0:
+                    if operation != 22 or world not in self.worlds:
+                        raise ProtocolError("unsupported server request")
+                    self._execution.dispatch(request_id, world, decoded)
                     continue
                 if kind not in (1, 2) or request_id not in self._pending:
                     raise ProtocolError("unsolicited reply or unsupported server request")

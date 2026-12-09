@@ -106,6 +106,19 @@ def _lifecycle(scope, body):
 
 
 class World:
+    def callable(self, concrete: str, entity=None):
+        from .execution import Callable
+        return Callable(self, concrete, entity)
+
+    async def register(self, concrete: str, handler):
+        return await self._client._execution.register(self, concrete, handler)
+
+    async def ready(self):
+        request = self._client._execution.lifecycle.get(self._scope.world)
+        if request is None:
+            request = await self.lifecycle()
+        await self.report_lifecycle(request, PluginState.READY)
+
     def __init__(self, client, scope, schemas):
         self._client = client
         self._scope = scope

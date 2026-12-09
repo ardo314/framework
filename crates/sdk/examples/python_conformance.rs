@@ -24,6 +24,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             name: "world.framework",
             text: include_str!("../../../conformance/schemas/python/world.framework"),
         },
+        SchemaSource {
+            name: "execution.framework",
+            text: include_str!("../../../conformance/schemas/python/execution.framework"),
+        },
     ])?;
     let mut store = WorldStore::new()?;
     let first = store.create_world()?;
@@ -45,6 +49,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Capability::Lifecycle,
         Capability::InstallSchema,
         Capability::Execute,
+        Capability::Invoke,
     ];
     let server = Server::new(
         store,
@@ -63,6 +68,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let url = format!("ws://{}/v1/ws", listener.local_addr()?);
     let router = server.router();
     let task = tokio::spawn(async move { axum::serve(listener, router).await });
+    // An independent Rust implementation remains connected while Python tests run.
+    let (rust_plugin, _events) = Client::connect(&url, TOKEN, &caps, Default::default()).await?;
+    let rust_world = rust_plugin.world(2).await?;
+    let rust_type = "test:python-execution@1.0.0/rust-worker";
+    rust_world.declare_service(rust_type).await?;
+    let _rust_registration = rust_world
+        .register(rust_type, |context, method, arguments| async move {
+            match method.as_str() {
+                "read" => Ok(Value::U64(42)),
+                "echo" => {
+                    let Value::Tuple(values) = arguments else {
+                        return Err(framework_sdk::Error::Value);
+                    };
+                    values.into_iter().next().ok_or(framework_sdk::Error::Value)
+                }
+                "domain" => Ok(Value::Result(Err(Some(Box::new(Value::String(
+                    "rust-domain".into(),
+                )))))),
+                "nothing" | "unit" => Ok(Value::Tuple(vec![])),
+                "wait" => {
+                    let mut cancellation = context.cancellation;
+                    cancellation.cancelled().await;
+                    Ok(Value::U64(0))
+                }
+                "nested" => {
+                    let target = context
+                        .world
+                        .callable("test:python-execution@1.0.0/worker", None)?;
+                    Ok(target
+                        .call(
+                            "read",
+                            Value::Tuple(vec![]),
+                            std::time::Duration::from_secs(5),
+                        )
+                        .await?
+                        .value)
+                }
+                _ => Err(framework_sdk::Error::Value),
+            }
+        })
+        .await?;
+    rust_world
+        .lifecycle(framework_sdk::LifecycleAction::Start)
+        .await?;
+    rust_world.ready().await?;
     println!("{url}");
     std::io::stdout().flush()?;
     tokio::task::spawn_blocking(|| {
@@ -84,6 +134,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Rust SDK did not observe the Python-written u64 maximum".into());
     }
     client.close().await;
+    rust_plugin.close().await;
     server.shutdown();
     task.abort();
     println!("Rust SDK observed Python-written u64 maximum");

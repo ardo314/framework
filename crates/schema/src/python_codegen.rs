@@ -5,8 +5,18 @@ use crate::{CompiledPackages, DeclarationKind, MemberKind, ValueType, rust_names
 /// Generates Python 3.11+ dataclasses and component adapters for framework-world-sdk.
 ///
 /// The complete linked input becomes one module with exact canonical contracts.
-/// Ordinary values use the SDK codec; callable execution is not generated here.
+/// Ordinary values and inline calls use the shared SDK codec and execution driver.
 pub fn generate_python(packages: &CompiledPackages) -> String {
+    let graph: BTreeMap<_, _> = packages
+        .packages()
+        .iter()
+        .flat_map(|p| {
+            p.schema()
+                .declarations
+                .iter()
+                .map(|d| (d.id.clone(), d.clone()))
+        })
+        .collect();
     let package_names = rust_names::allocate(
         packages.packages().iter().map(|p| {
             let (base, version) = p
@@ -48,7 +58,7 @@ pub fn generate_python(packages: &CompiledPackages) -> String {
                     .iter()
                     .filter(|m| is_value(&m.definition))
                     .map(|m| (m.name.clone(), camel(&m.name))),
-                &["Value", "TYPE_ID", "PACKAGE_FINGERPRINT"],
+                &["Value", "Client", "TYPE_ID", "PACKAGE_FINGERPRINT"],
                 true,
             );
             for (name, mapped) in &names {
@@ -185,6 +195,59 @@ pub fn generate_python(packages: &CompiledPackages) -> String {
                     format!("{}/{}", declaration.id, member.name),
                     mapping,
                 ));
+            }
+            if matches!(
+                declaration.kind,
+                DeclarationKind::Behaviour | DeclarationKind::Service
+            ) {
+                let functions = crate::codegen_methods::functions(declaration, &graph);
+                let names = rust_names::allocate(
+                    functions.keys().map(|name| (name.clone(), snake(name))),
+                    &[],
+                    false,
+                );
+                writeln!(output, "\n        class Client(_fw.GeneratedCallable):\n            TYPE_ID = {}\n            PACKAGE_FINGERPRINT = {}\n            _bindings = _BINDINGS",
+                    literal(&declaration.id), literal(package.fingerprint())).unwrap();
+                for (name, (_, member)) in functions {
+                    let MemberKind::Function { parameters, result } = &member.definition else {
+                        unreachable!("function")
+                    };
+                    let parameters_names = rust_names::allocate(
+                        parameters.iter().map(|p| (p.name.clone(), snake(&p.name))),
+                        &[],
+                        false,
+                    );
+                    write!(output, "\n            async def {}(self, *, ", names[&name]).unwrap();
+                    for p in parameters {
+                        write!(
+                            output,
+                            "{}: {}, ",
+                            parameters_names[&p.name],
+                            annotation(&p.value, &paths)
+                        )
+                        .unwrap();
+                    }
+                    writeln!(
+                        output,
+                        "_timeout_ms: int = 30000) -> {}:",
+                        result
+                            .as_ref()
+                            .map_or_else(|| "None".into(), |r| annotation(r, &paths))
+                    )
+                    .unwrap();
+                    let arguments = parameters
+                        .iter()
+                        .map(|p| format!("{},", parameters_names[&p.name]))
+                        .collect::<Vec<_>>()
+                        .join(" ");
+                    writeln!(
+                        output,
+                        "                return await self._invoke({}, ({arguments}), _timeout_ms)",
+                        literal(&name)
+                    )
+                    .unwrap();
+                }
+                writeln!(output, "\n        @staticmethod\n        async def register(world, handlers) -> _fw.Registration:\n            return await _fw.register_generated(world, {}, _BINDINGS, handlers)", literal(&declaration.id)).unwrap();
             }
         }
         output.push('\n');

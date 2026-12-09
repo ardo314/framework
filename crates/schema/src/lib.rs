@@ -4,6 +4,7 @@
 //! Local reflection and linked canonical artifacts have separate versioned formats.
 
 mod artifact;
+mod codegen_methods;
 mod lexer;
 mod linker;
 mod model;
