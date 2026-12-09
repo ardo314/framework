@@ -107,12 +107,14 @@ class Bindings:
                 raise ValueError("value does not match generated binding")
 
         def model(cls, v, depth):
+            require(depth <= 32)
             type_id = cls.TYPE_ID
             is_component = issubclass(cls, ComponentBinding)
             definition = (self.schemas._component(type_id) if is_component else self.schemas._definition(type_id))
             kind = definition["kind"]
             fields = self._fields[type_id]
             if kind in ("component", "record"):
+                require(len(fields) <= 4096)
                 if reading:
                     require(type(v) is dict and set(v) == set(fields))
                     return cls(**{attr: walk(v[field], depth + 1) for field, attr in fields.items()})

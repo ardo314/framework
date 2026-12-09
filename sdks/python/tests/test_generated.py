@@ -131,6 +131,8 @@ class GeneratedValuesTests(unittest.TestCase):
         values.append(values)
         with self.assertRaises(ValueError):
             self.types.Names(value=values).to_dynamic()
+        with self.assertRaises(ValueError):
+            self.types.Names(value=["a"] * 4097).to_dynamic()
 
 
 @unittest.skipUnless(generated and URL, "run tests/run_conformance.py for generated runtime interoperability")
