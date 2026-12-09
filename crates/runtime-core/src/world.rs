@@ -372,6 +372,16 @@ impl World {
         concrete: &str,
     ) -> Result<BehaviourRef, Error> {
         self.entity_values(entity)?;
+        self.behaviour_address(entity, concrete)
+    }
+    /// Constructs a typed address without requiring a currently present entity.
+    /// It retains world context and exact concrete schema identity for remote clients.
+    pub fn behaviour_address(
+        &self,
+        entity: EntityHandle,
+        concrete: &str,
+    ) -> Result<BehaviourRef, Error> {
+        self.local(entity.world())?;
         Ok(BehaviourRef {
             entity,
             concrete: self

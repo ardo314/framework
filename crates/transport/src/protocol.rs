@@ -455,6 +455,8 @@ pub mod op {
     pub const STREAM_END: u16 = 30;
     pub const STREAM_FINISH: u16 = 31;
     pub const STREAM_CANCEL: u16 = 32;
+    pub const SCHEMA_SOURCES: u16 = 33;
+    pub const REGISTER_CHECKED: u16 = 34;
     pub const STREAM_SCOPE: u16 = 106;
     pub const STREAM_OPEN: u16 = 107;
     pub const STREAM_CREDITED: u16 = 108;

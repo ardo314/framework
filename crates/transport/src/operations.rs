@@ -224,6 +224,7 @@ impl Host {
                 | op::DECLARE_SINGLETON
                 | op::REMOVE_SINGLETON
                 | op::REGISTER
+                | op::REGISTER_CHECKED
                 | op::UNREGISTER
                 | op::LIFECYCLE
                 | op::REPORT_LIFECYCLE
@@ -276,9 +277,13 @@ fn execute(
     request: &Envelope,
 ) -> Result<(ValueType, Value), ProtocolError> {
     let capability = match request.operation {
-        op::SCHEMAS | op::GET_COMPONENT | op::QUERY | op::INSTANCES => Some(Capability::Read),
+        op::SCHEMAS | op::SCHEMA_SOURCES | op::GET_COMPONENT | op::QUERY | op::INSTANCES => {
+            Some(Capability::Read)
+        }
         op::INSTALL => Some(Capability::InstallSchema),
-        op::REGISTER | op::UNREGISTER | op::REPORT_LIFECYCLE => Some(Capability::Execute),
+        op::REGISTER | op::REGISTER_CHECKED | op::UNREGISTER | op::REPORT_LIFECYCLE => {
+            Some(Capability::Execute)
+        }
         op::LIFECYCLE | op::RELATIONSHIP => None,
         op::CREATE_ENTITY
         | op::DELETE_ENTITY
@@ -300,12 +305,17 @@ fn execute(
     }
     let empty = || (types(vec![]), tuple(vec![]));
     match request.operation {
-        op::SCHEMAS => {
+        op::SCHEMAS | op::SCHEMA_SOURCES => {
             body(protocol, request, vec![])?;
             let mut used = 0usize;
             let mut packages = Vec::new();
             for package in world.packages() {
-                used = used.saturating_add(package.canonical_bytes().len());
+                let content = if request.operation == op::SCHEMA_SOURCES {
+                    package.reflection_source().as_bytes()
+                } else {
+                    package.canonical_bytes()
+                };
+                used = used.saturating_add(content.len());
                 if used > config.max_message_bytes / 2 || packages.len() >= config.max_query_results
                 {
                     return Err(ProtocolError::new(
@@ -316,7 +326,7 @@ fn execute(
                 packages.push(tuple(vec![
                     Value::String(package.schema().package.clone()),
                     Value::String(package.fingerprint().into()),
-                    Value::Bytes(package.canonical_bytes().to_vec()),
+                    Value::Bytes(content.to_vec()),
                 ]));
             }
             Ok((
@@ -491,11 +501,22 @@ fn execute(
                 Ok((primitive("bool"), Value::Bool(removed)))
             }
         }
-        op::REGISTER | op::UNREGISTER => {
-            let mut values = body(protocol, request, vec![text()])?;
+        op::REGISTER | op::REGISTER_CHECKED | op::UNREGISTER => {
+            let mut values = body(
+                protocol,
+                request,
+                if request.operation == op::REGISTER_CHECKED {
+                    vec![text(), text()]
+                } else {
+                    vec![text()]
+                },
+            )?;
             let concrete = string(&mut values)?;
+            if request.operation == op::REGISTER_CHECKED {
+                check_fingerprint(world, &concrete, &string(&mut values)?)?;
+            }
             let executable = world.executable_type(&concrete).map_err(core)?;
-            if request.operation == op::REGISTER {
+            if request.operation != op::UNREGISTER {
                 let existing = session.connections.get(&handle).copied();
                 let connection = match existing {
                     Some(connection) => connection,

@@ -1,0 +1,21 @@
+﻿[package]
+name = "framework-sdk"
+description = "Native Rust client SDK for Framework worlds"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+framework-schema = { path = "../schema" }
+framework-runtime-core = { path = "../runtime-core" }
+framework-transport = { path = "../transport" }
+thiserror.workspace = true
+tokio = { version = "1.48", features = ["rt-multi-thread", "macros", "sync", "time"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+axum = { version = "0.8.9", default-features = false, features = ["ws", "http1", "tokio"] }
+
+[lints]
+workspace = true

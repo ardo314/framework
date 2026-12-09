@@ -169,3 +169,32 @@ fn linking_errors_keep_output_intact_and_cannot_overwrite_any_input() {
         assert_eq!(fs::read(path).unwrap(), original);
     }
 }
+
+#[test]
+fn cli_generates_native_sdk_adapters_without_overwriting_sources() {
+    let input =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sdk/tests/fixtures/sdk.framework");
+    let output = command()
+        .arg("generate-rust-sdk")
+        .arg(&input)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.contains("framework_sdk::TypedCall"));
+    assert!(text.contains("+ ::core::marker::Send"));
+    assert!(text.contains("framework_sdk::TupleUnit"));
+    let before = fs::read(&input).unwrap();
+    assert!(
+        !command()
+            .arg("generate-rust-sdk")
+            .arg(&input)
+            .arg("--output")
+            .arg(&input)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(input).unwrap(), before);
+}

@@ -121,6 +121,8 @@ confirm in-memory application, not disk durability.
 | 12 | DeclareSingleton, Write | `[kind:u8,concrete:T]` | `[]` |
 | 13 | RemoveSingleton, Write | `[kind:u8,concrete:T]` | changed `bool` |
 | 14 | Register, Execute | `[concrete:T]` | `[state:u8,generation:U]` |
+| 33 | SchemaSources, Read | `[]` | `L<[package:T,fingerprint:T,comment_free_source:B]>` |
+| 34 | RegisterChecked, Execute | `[concrete:T,fingerprint:T]` | `[state:u8,generation:U]` |
 | 15 | Unregister, Execute | `[concrete:T]` | `[state:u8,generation:U]` |
 | 16 | Lifecycle, Read for inspection / Lifecycle for transitions | `[action:u8]` | `[state:u8,generation:U]` |
 | 17 | ReportLifecycle, Execute | `[generation:U,status:u8,message:T]` | `[]` |
@@ -135,6 +137,15 @@ confirm in-memory application, not disk durability.
 | 26 | SubscribeEvent, Read | `EventSource` as in [events.md](events.md) | `[subscription:U,sequence:U,[]]` |
 | 27 | PublishEvent, Execute and current source ownership | `[source:EventSource,payload:B]` | `[]` |
 | 28?32 | Stream credit/item/end/finish/cancel, owning invocation endpoints | See [streams.md](streams.md) | `[]` |
+
+SchemaSources returns UTF-8 tokenized source with comments removed. It preserves
+schema meaning and fingerprints; source formatting and comments are not reflected.
+Clients compile the complete returned set and verify fingerprints. The existing
+inline reflection limit applies. RegisterChecked validates the concrete package
+fingerprint before creating execution ownership; operation 14 remains available
+for older peers. New SDK clients require checked registration and do not silently
+fall back when a server lacks operation 34. These additive operations retain
+envelope version 1 and do not change the canonical reflection response at code 2.
 
 Invoke/Dispatch arguments encode the ordered parameter tuple; results encode the
 declared return type (empty tuple for no return). The world supplies reference context.
