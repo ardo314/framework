@@ -16,6 +16,6 @@ interface class {
 component methods {
     use class.{value-record};
     from: value-record, get: u64, set: u64, remove: u64, encode: u64,
-    to-dynamic: u64, from-dynamic: u64, decode: u64,
+    to-dynamic: u64, from-dynamic: u64, decode: u64, query: u64,
 }
 component empty;

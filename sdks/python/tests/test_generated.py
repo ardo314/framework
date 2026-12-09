@@ -78,7 +78,7 @@ class GeneratedValuesTests(unittest.TestCase):
         self.assertEqual(names.class_.False_(value=False).encode(self.codec), b"\xf4")
         record = names.class_.ValueRecord(from_="ok", from_value=2, self_=3, cls_=4)
         value = names.methods.Value(from_=record, get_2=1, set_2=2, remove_2=3,
-                                    encode_2=4, to_dynamic_2=5, from_dynamic_2=6, decode_2=7)
+                                    encode_2=4, to_dynamic_2=5, from_dynamic_2=6, decode_2=7, query_2=8)
         self.assertEqual(type(value).decode(self.codec, value.encode(self.codec)), value)
         self.assertEqual(names.empty.Value().encode(self.codec), b"\x80")
         self.assertEqual(names.class_.ByteList(value=[names.class_.Byte(value=2)]).encode(self.codec), b"\x81\x02")

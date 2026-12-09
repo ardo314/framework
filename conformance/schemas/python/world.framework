@@ -1,0 +1,4 @@
+package test:python-world@1.0.0;
+component label { text: string }
+relationship parent;
+system processing;

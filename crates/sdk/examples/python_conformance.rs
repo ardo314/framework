@@ -20,6 +20,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             name: "values.framework",
             text: include_str!("../../../conformance/encoding/values.framework"),
         },
+        SchemaSource {
+            name: "world.framework",
+            text: include_str!("../../../conformance/schemas/python/world.framework"),
+        },
     ])?;
     let mut store = WorldStore::new()?;
     let first = store.create_world()?;
@@ -35,7 +39,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             Value::Record(BTreeMap::from([("value".into(), Value::U64(42))])),
         )?;
     }
-    let caps = [Capability::Read, Capability::Write, Capability::Lifecycle];
+    let caps = [
+        Capability::Read,
+        Capability::Write,
+        Capability::Lifecycle,
+        Capability::InstallSchema,
+        Capability::Execute,
+    ];
     let server = Server::new(
         store,
         vec![

@@ -107,6 +107,111 @@ generator emits ordinary values and component adapters only. Callable clients,
 implementation dispatch and typed stream handles remain unfinished. Stream-valued
 positions are annotated `Never` and the ordinary codec rejects them.
 
+## Structural queries
+
+`world.query(filter=..., project=..., related=...)` performs one consistent finite
+read. Projection entries can be exact component ID strings (dynamic dictionaries)
+or generated component classes (typed dataclasses), in any combination:
+
+```python
+from framework_sdk import EntityFilter, Presence, RelationshipMatch, RelationshipStep
+
+
+async def counters(world, entities):
+    # Counter is a generated component Value class imported from your bindings.
+    from bindings import test_sdk_v1_0_0 as schema
+    Counter = schema.counter.Value
+    result = await Counter.query(
+        world, filter=EntityFilter(entities=tuple(entities))
+    )
+    for row in result.rows:
+        counter = row.components[0]  # Counter | None
+        print(row.entity.id, None if counter is None else counter.value)
+    return result
+```
+
+`QueryResult` contains `columns` (exact IDs and fingerprints) and ascending unique
+entity `rows`. Each row has an entity scoped to this world/connection and an ordered
+`components` tuple. Absent components are `None`; projection alone does not require
+presence. Repeated columns remain repeated. An empty projection returns identities.
+Generated `Counter.query` has return annotation `QueryResult[Counter]` and projects
+one optional Counter cell. Mixed `world.query` results have heterogeneous cells.
+
+`EntityFilter` combines `all`, `any` and `none` tuples of `Presence.component(id)`,
+`Presence.behaviour(id)` and `Presence.interface(id)`. An empty `any` imposes no
+restriction. Presence is structural and includes unavailable attachments and
+inherited interfaces. `entities=None` permits all roots; `entities=()` matches
+nothing. Duplicate identities do not duplicate results; deleted identities are
+absent. Foreign-world and old-connection identities fail before sending.
+
+Each `RelationshipMatch(path, target)` requires a nonempty finite sequence of
+`RelationshipStep(type_id, incoming=False)` and an endpoint `EntityFilter`.
+The path follows exactly that many directed hops. All matches must succeed, with
+independent endpoints; multiple paths reaching the same root return it once.
+Cycles are permitted within the explicit finite path. There are no arbitrary field
+predicates, recursive paths, wire cursors or retained snapshots.
+
+Input collections must be lists or tuples, with at most 4,096 entries; filter/path
+models copy those collections into tuples. Requests and replies also remain under
+the negotiated metadata/byte bounds and runtime query/work limits. Exceeding a
+server limit raises `RemoteError` (for example `result_limit`) rather than returning
+truncated rows. Columns, row identities, optional-cell arity and encoded values are
+validated before a result is exposed. Results own their decoded values; later
+mutations do not update a previously returned result. Read again for current data.
+Query cells do not contain conditional revisions: use `get_component`/typed `get`
+when an expected revision is needed.
+
+## Declarations, relationships and diagnostics
+
+`attach_behaviour(entity, type_id)`/`detach_behaviour(...)`,
+`declare_service(type_id)`/`remove_service(...)` and
+`declare_system(type_id)`/`remove_system(...)` operate on persistent instances.
+Declarations and attachments are idempotent; removals return whether they changed
+the world. They do not register an implementation. The runtime rejects removing an
+instance still referenced by a transient implementation registration.
+
+`add_relationship(source, type_id, target)` and `remove_relationship(...)` return
+whether the directed tuple changed. `relationships()` lists scoped source/target
+entities and exact relationship type IDs. Entity deletion removes incident edges.
+Type IDs for these operations and query filters are checked against the local
+schema view; these existing wire operations carry nominal IDs. Projected component
+columns and component values additionally carry exact fingerprints. Refresh the
+schema view before using types installed externally.
+
+`instances(entity=None)` returns detached behaviour, service, system and lifecycle
+report diagnostics. Selecting an entity restricts behaviour rows to that existing
+entity; singleton and report lists still describe the world. `Availability` reflects
+registration presence independently of world lifecycle and readiness. Diagnostic
+type IDs may describe newly installed schemas absent from an older local view.
+No provider IDs or application execution objects are introduced.
+
+## Lifecycle and schema installation
+
+`await world.lifecycle()` inspects the target with Read permission.
+`world.lifecycle(LifecycleAction.START/PAUSE/STOP)` requires Lifecycle permission
+and returns a `LifecycleStatus` containing state and generation. A lifecycle-only
+client can use generated local contracts without Read. Same-target requests retain
+the generation. Start is immediate with independent plugin readiness; pause blocks
+new admissions and stop requests cooperative cancellation. These target changes
+do not prove that physical work has stopped.
+
+`(await client.next_notification()).lifecycle_status` converts a lifecycle
+notification to a status scoped to that connection and world.
+`world.report_lifecycle(status, PluginState.PENDING/READY/FAILED, message="")`
+requires Execute and a live execution owner in that world. The server rejects stale
+generations; the SDK rejects another world's or connection's status before sending.
+Only Failed accepts a diagnostic message, bounded to 4,096 UTF-8 bytes. Public
+implementation registration and dispatch remain a later slice; the conformance
+fixture establishes ownership through the existing checked-registration wire op.
+
+`world.install_schemas(sources)` requires InstallSchema and sends 1..16 complete IDL
+texts with their complete dependency set to the Rust compiler. Conflicting or invalid
+packages do not partially install. Installation does not fetch reflection afterward,
+so an install-only client's successful mutation cannot be mistaken for a failed
+Read. Call `await world.refresh_schemas()` with Read permission explicitly. Refresh
+validates the complete reply before replacing this view's schemas/codec and keeps
+its existing entity/reference scope. A failed refresh preserves the previous view.
+
 The default requested capabilities are Read and Write. The server intersects these
 with the credential grant; `client.capabilities` and `client.worlds` expose the
 negotiated permissions and world handles. A failed operation raises `RemoteError`
@@ -124,7 +229,7 @@ fingerprints. Reflection comes from the authenticated runtime's compiler-validat
 schemas; Python does not compile IDL or claim to independently revalidate the entire
 compiler's semantic rules. `world.schemas.packages` and
 `world.schemas.declaration(type_id)` return detached metadata. If additional schemas
-are installed externally, fetch a new world view for fresh reflection.
+are installed externally, refresh this view or fetch a new world view for fresh reflection.
 
 Components are exact field dictionaries, encoded in schema field order. Unknown or
 missing fields fail. `world.codec` also encodes/decodes reflected value descriptors
@@ -189,5 +294,8 @@ restrictions, concurrency, reconnect, reply correlation, cancellation, timeout,
 notification overflow and disconnect, generated annotations/name collisions,
 nominal conversions, typed component revisions and Write-only contracts with stale
 fingerprint rejection. CI runs on Windows/Linux with Python 3.11 and
-3.14. Query APIs, implementation registration/dispatch, events,
+3.14. World/query coverage includes optional typed projections, filters, directed
+paths, declaration diagnostics, lifecycle/report scoping, schema install/refresh,
+capability denials, server result limits and malformed operation replies.
+Implementation registration/dispatch, events,
 streams and HTTP transfers remain unfinished in [issue #21](https://github.com/ardo314/framework/issues/21).

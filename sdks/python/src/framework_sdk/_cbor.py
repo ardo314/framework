@@ -52,6 +52,12 @@ def binary(value):
     return value
 
 
+def boolean(value):
+    if type(value) is not bool:
+        raise ProtocolError("expected bool")
+    return value
+
+
 def head(major, value):
     uint(value)
     if value < 24:

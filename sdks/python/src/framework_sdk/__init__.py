@@ -1,14 +1,21 @@
-"""Native asynchronous Framework world SDK (initial dynamic state slice)."""
+"""Native asynchronous Framework world SDK with generated and dynamic state APIs."""
 
 from .client import Capability, Client, Component, Config, Notification, Revision, World
 from .errors import BusyError, ClosedError, FrameworkError, ProtocolError, RemoteError, ValueError
 from .schema import Schemas
 from .values import Behaviour, Blob, Entity, Named, Result, Scope, Service, Some, ValueCodec, Variant
 from .bindings import Bindings, ComponentBinding, ValueBinding
+from .queries import (ComponentColumn, EntityFilter, Presence, PresenceKind, QueryResult,
+                      QueryRow, RelationshipMatch, RelationshipStep)
+from .world import (Availability, BehaviourInstance, Instances, LifecycleAction, LifecycleReport,
+                    LifecycleStatus, PluginState, Relationship, SingletonInstance, WorldState)
 
 __all__ = [
     "Behaviour", "Bindings", "Blob", "BusyError", "Capability", "Client", "ClosedError", "Component", "ComponentBinding",
     "Config", "Entity", "FrameworkError", "Named", "Notification", "ProtocolError",
     "RemoteError", "Result", "Revision", "Schemas", "Scope", "Service", "Some",
     "ValueBinding", "ValueCodec", "ValueError", "Variant", "World",
+    "Availability", "BehaviourInstance", "ComponentColumn", "EntityFilter", "Instances",
+    "LifecycleAction", "LifecycleReport", "LifecycleStatus", "PluginState", "Presence", "PresenceKind",
+    "QueryResult", "QueryRow", "Relationship", "RelationshipMatch", "RelationshipStep", "SingletonInstance", "WorldState",
 ]
