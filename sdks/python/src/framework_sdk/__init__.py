@@ -9,6 +9,8 @@ from .queries import (ComponentColumn, EntityFilter, Presence, PresenceKind, Que
                       QueryRow, RelationshipMatch, RelationshipStep)
 from .world import (Availability, BehaviourInstance, Instances, LifecycleAction, LifecycleReport,
                     LifecycleStatus, PluginState, Relationship, SingletonInstance, WorldState)
+from .execution import Call, CallContext, Callable, Cancellation, Registration
+from .call_bindings import GeneratedCallable, register_generated
 
 __all__ = [
     "Behaviour", "Bindings", "Blob", "BusyError", "Capability", "Client", "ClosedError", "Component", "ComponentBinding",
@@ -18,4 +20,5 @@ __all__ = [
     "Availability", "BehaviourInstance", "ComponentColumn", "EntityFilter", "Instances",
     "LifecycleAction", "LifecycleReport", "LifecycleStatus", "PluginState", "Presence", "PresenceKind",
     "QueryResult", "QueryRow", "Relationship", "RelationshipMatch", "RelationshipStep", "SingletonInstance", "WorldState",
+    "Call", "CallContext", "Callable", "Cancellation", "Registration", "GeneratedCallable", "register_generated",
 ]

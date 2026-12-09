@@ -102,10 +102,102 @@ encoding and writes validate widths, fields, cases, nominal types and world scop
 Shape conversion also bounds depth (32), visited nodes (32,768) and container
 elements (4,096). No new wire mapping is introduced.
 
-Canonical metadata includes callable signatures and declaration identities, but this
-generator emits ordinary values and component adapters only. Callable clients,
-implementation dispatch and typed stream handles remain unfinished. Stream-valued
-positions are annotated `Never` and the ordinary codec rejects them.
+Concrete behaviours/services also have generated `Client` classes and a `register`
+adapter. `Client` is reserved alongside component `Value`; a named value definition
+with that spelling receives a deterministic suffix. Stream-valued positions remain
+annotated `Never`; inline invocation rejects signatures containing streams, including
+streams nested through named types. Typed stream handles remain unfinished.
+
+## Invocation and stateless implementations
+
+`world.callable(concrete_id, entity=None)` binds one exact service singleton or
+behaviour attachment. Behaviours require an entity from that world/connection;
+services require no entity. Interfaces are not provider selectors. Inherited methods
+are resolved from the same compiled schema graph.
+
+```python
+from framework_sdk import Client, Capability
+
+
+async def read_service(url, token, concrete_id):
+    async with await Client.connect(url, token, [Capability.READ, Capability.INVOKE]) as client:
+        world = await client.world(client.worlds[0])
+        target = world.callable(concrete_id)
+        return await target.call("read", (), timeout_ms=5000)
+```
+
+Arguments use a dynamic ordered tuple; return values use the declared schema type.
+No-return methods return the empty tuple dynamically. Framework failures raise
+`RemoteError`; IDL `result` values return the ordinary `Result` value, including
+domain errors. The host checks exact fingerprints, lifecycle/readiness and capacity.
+Invoke permission is independent of native Execute permission. Generated local
+`SCHEMAS` also permit an Invoke-only client without Read.
+
+Generated concrete clients expose annotated async methods, including inherited ones:
+`await schema.worker.Client(world).read(_timeout_ms=5000)` or
+`await schema.device.Client(world, entity).direct(value=7)`. Parameters are keyword-only
+and use generated value classes for nominal types. Named values convert through the
+shared dynamic codec. Generated no-return methods return `None`; an explicit
+`tuple<>` result remains `()`. `_timeout_ms` is reserved for the call deadline.
+
+`await world.register(concrete_id, async_handler)` creates transient checked ownership
+and returns a `Registration`. The handler receives `(context, method_name, arguments)`
+for every admitted call. `CallContext` contains the world, optional entity, exact
+concrete ID, relative timeout and cooperative `cancellation` signal. The SDK creates
+no per-entity implementation objects. Durable application state belongs in world data;
+device connections and other application-owned resources remain transient.
+
+Generated `await schema.worker.register(world, handlers)` accepts a dictionary from
+original IDL method names to async functions `(context, *parameters)`. It requires
+every inline concrete/inherited method exactly, converts named arguments/results to
+generated classes and checks return values through the ordinary codec. Void handlers
+must return `None`. See [the executable handler fixture](../sdks/python/tests/test_execution.py)
+for a complete generated implementation. Stream-bearing methods are excluded from
+this inline dictionary and cannot be invoked by this API.
+
+Use `async with await world.register(...) as registration:` or explicitly call
+`await registration.unregister()`. Dropping an active token while its event loop is
+running queues bounded cleanup; async context managers provide deterministic teardown.
+A cancelled/failed pending registration or interrupted explicit unregistration closes
+that client connection to release any ambiguous ownership, including its other
+registrations and outstanding calls.
+
+Unregister blocks new admissions but retains an immutable local function table for
+already-admitted dispatch. Replacing that concrete handler requires a fresh client
+connection, because the wire has no handler epoch. Retired entries count toward the
+connection's registration limit. Reconnect never restores ownership, readiness or calls.
+
+Registration does not create a persistent attachment/singleton and does not make the
+plugin ready. `await world.ready()` reports Ready for the latest lifecycle request
+observed in the registration reply or lifecycle notifications. After a later world
+transition, consume its notification before reporting readiness; stale reports remain
+explicit errors. Read permission is unnecessary for registration/reporting when local
+contracts are supplied. Lifecycle changes reset readiness, while registration
+availability and persistent existence remain separate.
+
+Handlers run as bounded application tasks outside the independent socket reader.
+They can await world operations and nested calls, including self-calls. Nested calls
+have independent identities/deadlines; application code must propagate parent
+cancellation explicitly when appropriate. A handler can await
+`context.cancellation.cancelled()` or inspect its reason. Stop, deadline, caller
+cancellation/disconnect and transport loss signal cancellation. Pause admits no new
+work but permits admitted work to finish. Stop remains effective for that admitted
+call across restart. Cancellation does not prove that physical work has stopped.
+
+`call = await target.start(...)` exposes its request ID, `await call.wait()` and
+`await call.cancel()`. Cancelling/timing out a wait, leaving the call's async context
+or dropping an unfinished call while the loop runs queues CancelCall. Call cancellation
+does not undo mutations or side effects. Remote late results cannot revive a retired
+wait. Request slots remain occupied until reply/teardown; a separate bounded control
+queue and one reserved request slot allow cancellation at full ordinary capacity.
+
+`Config.max_incoming` and `max_registrations` default to 64 each. A full incoming
+dispatch table, invalid dispatch correlation or failed control/completion transport
+closes the connection. The control queue holds at most `max_pending + max_registrations`
+entries; one worker sends them in order. Exception text from application handlers is
+not transmitted; it produces a generic `implementation_error`. The protocol still
+uses the original dispatch owner and validates results. HTTP bulk and stream calls
+are not negotiated by this inline slice.
 
 ## Structural queries
 
@@ -200,9 +292,8 @@ notification to a status scoped to that connection and world.
 `world.report_lifecycle(status, PluginState.PENDING/READY/FAILED, message="")`
 requires Execute and a live execution owner in that world. The server rejects stale
 generations; the SDK rejects another world's or connection's status before sending.
-Only Failed accepts a diagnostic message, bounded to 4,096 UTF-8 bytes. Public
-implementation registration and dispatch remain a later slice; the conformance
-fixture establishes ownership through the existing checked-registration wire op.
+Only Failed accepts a diagnostic message, bounded to 4,096 UTF-8 bytes. Checked
+registration supplies the initial reportable request even for Execute-only clients.
 
 `world.install_schemas(sources)` requires InstallSchema and sends 1..16 complete IDL
 texts with their complete dependency set to the Rust compiler. Conflicting or invalid
@@ -261,8 +352,9 @@ correlated by ID, world and operation and may complete out of order. IDs increas
 under a send lock. Malformed envelopes, unsupported server requests and notification
 overflow close the connection and fail pending work. `client.failure` retains a
 bounded diagnostic without raw messages or credentials. `next_notification()` yields
-world-scoped lifecycle notifications; it raises after disconnection. This slice does
-not create subscriptions or dispatch implementation calls.
+world-scoped lifecycle notifications; it raises after disconnection. Cancellation
+notifications bypass that queue and signal the admitted handler directly. This slice
+does not create query/instance subscriptions or application event feeds.
 
 `Config` defaults to 1 MiB frames, 32 pending requests, 32 queued notifications and a
 10-second request timeout. Negotiation can lower frame and pending-request limits.
@@ -297,5 +389,8 @@ fingerprint rejection. CI runs on Windows/Linux with Python 3.11 and
 3.14. World/query coverage includes optional typed projections, filters, directed
 paths, declaration diagnostics, lifecycle/report scoping, schema install/refresh,
 capability denials, server result limits and malformed operation replies.
-Implementation registration/dispatch, events,
-streams and HTTP transfers remain unfinished in [issue #21](https://github.com/ardo314/framework/issues/21).
+Execution coverage includes generated/dynamic calls, Python/Rust nested execution,
+domain results, cancellation/deadlines, capacity, malformed dispatch, registration
+cleanup, unregister/replacement, disconnect/reconnect, pause/stop and renewed readiness.
+Subscriptions/events, streams and HTTP transfers remain unfinished in
+[issue #21](https://github.com/ardo314/framework/issues/21).

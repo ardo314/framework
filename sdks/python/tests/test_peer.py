@@ -21,12 +21,13 @@ def notification():
 
 
 class PeerFixture(unittest.IsolatedAsyncioTestCase):
-    async def client(self, handler, config=Config()):
+    async def client(self, handler, config=Config(), capabilities=(0, 1)):
         async def handshake(socket):
             hello = cbor.decode(await socket.recv())
             self.assertEqual(hello[:5], [1, 0, 1, [], 0])
-            self.assertEqual(cbor.decode(hello[5]), [TOKEN, [1], ["framework-value-cbor-v1"], b"\x00\x01"])
-            await socket.send(reply(hello, [bytes(24), b"\x00\x01", [1], 1024 * 1024, 32, "framework-value-cbor-v1"]))
+            caps = bytes(sorted(capabilities))
+            self.assertEqual(cbor.decode(hello[5]), [TOKEN, [1], ["framework-value-cbor-v1"], caps])
+            await socket.send(reply(hello, [bytes(24), caps, [1], 1024 * 1024, 32, "framework-value-cbor-v1"]))
             await handler(socket)
 
         server = await serve(handshake, "127.0.0.1", 0, compression=None)
@@ -35,7 +36,7 @@ class PeerFixture(unittest.IsolatedAsyncioTestCase):
             await server.wait_closed()
         self.addAsyncCleanup(stop)
         address = server.sockets[0].getsockname()[1]
-        client = await Client.connect(f"ws://127.0.0.1:{address}", TOKEN, config=config)
+        client = await Client.connect(f"ws://127.0.0.1:{address}", TOKEN, capabilities, config=config)
         self.addAsyncCleanup(client.close)
         return client
 

@@ -138,6 +138,9 @@ fn cli_generates_python_to_stdout_or_file_and_preserves_output_on_failure() {
     let source = String::from_utf8(stdout.stdout.clone()).unwrap();
     assert!(source.contains("class demo_types_v1_0_0:"));
     assert!(source.contains("class Reading(_fw.ValueBinding):"));
+    assert!(source.contains("class Client(_fw.GeneratedCallable):"));
+    assert!(source.contains("async def read("));
+    assert!(source.contains("async def register("));
     let temp = TempDirectory::new();
     let output = temp.0.join("bindings.py");
     let result = command()

@@ -238,22 +238,7 @@ impl Generator {
         out.push_str("}\n}\n");
     }
     fn sdk_calls(&self, out: &mut String, declaration: &CanonicalDeclaration) {
-        let mut functions = BTreeMap::new();
-        for member in &declaration.members {
-            if matches!(member.definition, MemberKind::Function { .. }) {
-                functions.insert(member.name.clone(), (declaration.id.as_str(), member));
-            }
-        }
-        for id in self.ancestors(declaration) {
-            let parent = self.sdk_declarations.get(&id).expect("ancestor");
-            for member in &parent.members {
-                if matches!(member.definition, MemberKind::Function { .. }) {
-                    functions
-                        .entry(member.name.clone())
-                        .or_insert((parent.id.as_str(), member));
-                }
-            }
-        }
+        let functions = crate::codegen_methods::functions(declaration, &self.sdk_declarations);
         let methods = names::allocate(
             functions
                 .keys()
