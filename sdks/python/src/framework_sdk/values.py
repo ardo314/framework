@@ -1,9 +1,13 @@
 """Dynamic values retain nominal identities, option arms and world context."""
 
 from dataclasses import dataclass
+from typing import Generic, TypeVar
 
 from . import _cbor as cbor
 from .errors import ValueError
+
+T = TypeVar("T")
+E = TypeVar("E")
 
 
 @dataclass(frozen=True, eq=False)
@@ -47,14 +51,14 @@ class Named:
 
 
 @dataclass(frozen=True)
-class Some:
-    value: object
+class Some(Generic[T]):
+    value: T
 
 
 @dataclass(frozen=True)
-class Result:
+class Result(Generic[T, E]):
     ok: bool
-    value: object = None
+    value: T | E | None = None
 
 
 @dataclass(frozen=True)

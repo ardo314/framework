@@ -5,6 +5,12 @@ This describes the compiler implemented under
 [package linking](schema-packages.md) under issue 2. These provisional rules
 do not freeze the unresolved language or schema-identity design in the handoff.
 
+`generate-python <input>... [--output <file>]` links the explicitly supplied exact
+dependency set and emits a Python 3.11+ module of typed values and component adapters
+for `framework-world-sdk`. See [the Python SDK guide](python-sdk.md) for generated
+names, local contracts, validation and current limits. This command uses the same
+compiler and canonical fingerprints as the Rust generators.
+
 ## Source structure
 
 One UTF-8 input contains one exact-version package, followed by declarations:

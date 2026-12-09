@@ -4,15 +4,35 @@ import asyncio
 import os
 from pathlib import Path
 import sys
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[3]
 
 
-async def main():
+async def run(generated):
     build = await asyncio.create_subprocess_exec(
         "cargo", "build", "-p", "framework-sdk", "--example", "python_conformance", "--locked", cwd=ROOT)
     if await build.wait():
         raise RuntimeError("could not build Rust conformance host")
+    compiler = await asyncio.create_subprocess_exec(
+        "cargo", "build", "-p", "framework-schema", "--bin", "framework-schema", "--locked", cwd=ROOT)
+    if await compiler.wait():
+        raise RuntimeError("could not build schema compiler")
+    compiler_path = ROOT / "target/debug" / ("framework-schema.exe" if os.name == "nt" else "framework-schema")
+    inputs = ["crates/sdk/tests/fixtures/sdk.framework", "conformance/encoding/values.framework",
+              "conformance/schemas/rust/values.framework", "conformance/schemas/python/names.framework",
+              "conformance/schemas/linked/types.framework", "conformance/schemas/linked/api.framework",
+              "conformance/schemas/linked/device.framework"]
+    generate = await asyncio.create_subprocess_exec(
+        str(compiler_path), "generate-python", *inputs, "--output", str(Path(generated) / "generated.py"), cwd=ROOT)
+    if await generate.wait():
+        raise RuntimeError("could not generate Python bindings")
+    stale_source = Path(generated) / "stale.framework"
+    stale_source.write_text((ROOT / inputs[0]).read_text(encoding="utf-8").replace("value: u64", "value: u32"), encoding="utf-8")
+    stale = await asyncio.create_subprocess_exec(
+        str(compiler_path), "generate-python", str(stale_source), "--output", str(Path(generated) / "stale.py"), cwd=ROOT)
+    if await stale.wait():
+        raise RuntimeError("could not generate stale contract fixture")
     target = ROOT / "target/debug/examples" / ("python_conformance.exe" if os.name == "nt" else "python_conformance")
     host = await asyncio.create_subprocess_exec(
         str(target), cwd=ROOT, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
@@ -20,7 +40,7 @@ async def main():
         url = (await asyncio.wait_for(host.stdout.readline(), 15)).decode().strip()
         if not url.startswith("ws://127.0.0.1:"):
             raise RuntimeError("invalid loopback host startup")
-        env = dict(os.environ, FRAMEWORK_TEST_URL=url)
+        env = dict(os.environ, FRAMEWORK_TEST_URL=url, FRAMEWORK_BINDINGS_DIR=generated)
         # Exercise the installed distribution rather than importing the source tree.
         env.pop("PYTHONPATH", None)
         suite = await asyncio.create_subprocess_exec(
@@ -44,6 +64,11 @@ async def main():
         if host.returncode is None:
             host.kill()
             await host.wait()
+
+
+async def main():
+    with tempfile.TemporaryDirectory(prefix="framework-python-bindings-") as directory:
+        await run(directory)
 
 
 if __name__ == "__main__":

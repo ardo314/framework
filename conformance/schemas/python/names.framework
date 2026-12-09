@@ -1,0 +1,21 @@
+package test:python@1.0.0;
+interface class {
+    use demo:types/values@1.0.0.{reading};
+    record linked { reading: reading }
+    type none = u8;
+    type true = bool;
+    type false = bool;
+    type value = u64;
+    type value2 = u64;
+    type byte = u8;
+    type byte-list = list<byte>;
+    record value-record { from: string, from-value: u64, self: u8, cls: u8 }
+    record nested { next: option<annotations> }
+    record annotations { empty: tuple<>, single: tuple<u32>, packed: list<u8>, bytes: byte-list }
+}
+component methods {
+    use class.{value-record};
+    from: value-record, get: u64, set: u64, remove: u64, encode: u64,
+    to-dynamic: u64, from-dynamic: u64, decode: u64,
+}
+component empty;

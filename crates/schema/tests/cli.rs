@@ -118,6 +118,68 @@ fn cli_links_sources_in_any_order_to_stdout_or_file() {
 }
 
 #[test]
+fn cli_generates_python_to_stdout_or_file_and_preserves_output_on_failure() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/schemas/linked");
+    let inputs = [
+        root.join("device.framework"),
+        root.join("types.framework"),
+        root.join("api.framework"),
+    ];
+    let stdout = command()
+        .arg("generate-python")
+        .args(&inputs)
+        .output()
+        .unwrap();
+    assert!(
+        stdout.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdout.stderr)
+    );
+    let source = String::from_utf8(stdout.stdout.clone()).unwrap();
+    assert!(source.contains("class demo_types_v1_0_0:"));
+    assert!(source.contains("class Reading(_fw.ValueBinding):"));
+    let temp = TempDirectory::new();
+    let output = temp.0.join("bindings.py");
+    let result = command()
+        .arg("generate-python")
+        .args(inputs.iter().rev())
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    assert!(result.stdout.is_empty());
+    assert_eq!(fs::read(&output).unwrap(), stdout.stdout);
+    // Missing exact dependencies must fail before replacing an existing artifact.
+    let failed = command()
+        .arg("generate-python")
+        .arg(&inputs[0])
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!failed.status.success());
+    assert_eq!(fs::read(&output).unwrap(), stdout.stdout);
+    let source_before = fs::read(&inputs[0]).unwrap();
+    let overwrite = command()
+        .arg("generate-python")
+        .args(&inputs)
+        .arg("--output")
+        .arg(&inputs[0])
+        .output()
+        .unwrap();
+    assert!(!overwrite.status.success());
+    assert_eq!(fs::read(&inputs[0]).unwrap(), source_before);
+    for args in [
+        vec!["generate-python"],
+        vec!["generate-python", "--output", "file"],
+        vec!["generate-python", "missing", "--unknown"],
+    ] {
+        assert!(!command().args(args).output().unwrap().status.success());
+    }
+}
+
+#[test]
 fn linking_errors_keep_output_intact_and_cannot_overwrite_any_input() {
     let temp = TempDirectory::new();
     let base = temp.0.join("types.framework");

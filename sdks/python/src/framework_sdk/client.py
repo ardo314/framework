@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass, field
 from enum import IntEnum
+from typing import Generic, TypeVar
 
 from websockets.asyncio.client import connect
 
@@ -12,6 +13,7 @@ from .schema import Schemas
 from .values import Entity, Scope, ValueCodec
 
 PROFILE = "framework-value-cbor-v1"
+T = TypeVar("T")
 
 
 class Capability(IntEnum):
@@ -53,8 +55,8 @@ class Revision:
 
 
 @dataclass(frozen=True)
-class Component:
-    value: object  # None means absent. A component value is always a field dict.
+class Component(Generic[T]):
+    value: T | None  # None means absent.
     revision: Revision
 
 
@@ -248,6 +250,14 @@ class Client:
             raise ValueError("world is not authorized by this connection")
         scope = self._scopes.setdefault(handle, Scope(handle))
         schemas = Schemas(await self._request(handle, 2, []))
+        return World(self, scope, schemas)
+
+    def world_with_schemas(self, handle, schemas: Schemas):
+        """Use explicit generated contracts without requiring Read permission."""
+        self._check()
+        if type(handle) is not int or handle not in self.worlds or type(schemas) is not Schemas:
+            raise ValueError("invalid authorized world or local schema contracts")
+        scope = self._scopes.setdefault(handle, Scope(handle))
         return World(self, scope, schemas)
 
 
