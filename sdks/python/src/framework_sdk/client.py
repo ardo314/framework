@@ -3,17 +3,16 @@
 import asyncio
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Generic, TypeVar
 
 from websockets.asyncio.client import connect
 
 from . import _cbor as cbor
 from .errors import BusyError, ClosedError, ProtocolError, RemoteError, ValueError
 from .schema import Schemas
-from .values import Entity, Scope, ValueCodec
+from .values import Scope
+from .world import Component, LifecycleStatus, Revision, World, _lifecycle
 
 PROFILE = "framework-value-cbor-v1"
-T = TypeVar("T")
 
 
 class Capability(IntEnum):
@@ -44,20 +43,13 @@ class Notification:
     world: int
     operation: int
     body: object = field(repr=False)
+    scope: Scope | None = field(default=None, repr=False)
 
-
-@dataclass(frozen=True)
-class Revision:
-    scope: Scope
-    entity: int
-    type_id: str
-    token: bytes = field(repr=False)
-
-
-@dataclass(frozen=True)
-class Component(Generic[T]):
-    value: T | None  # None means absent.
-    revision: Revision
+    @property
+    def lifecycle_status(self) -> LifecycleStatus:
+        if self.operation != 100 or self.scope is None:
+            raise ValueError("notification has no scoped lifecycle status")
+        return _lifecycle(self.scope, list(self.body))
 
 
 class Client:
@@ -214,7 +206,8 @@ class Client:
                     if cbor.uint(state, 8) > 2:
                         raise ProtocolError("invalid lifecycle state")
                     cbor.uint(generation)
-                    self._notifications.put_nowait(Notification(world, operation, tuple(decoded)))
+                    scope = self._scopes.setdefault(world, Scope(world))
+                    self._notifications.put_nowait(Notification(world, operation, tuple(decoded), scope))
                     continue
                 if kind not in (1, 2) or request_id not in self._pending:
                     raise ProtocolError("unsolicited reply or unsupported server request")
@@ -259,62 +252,3 @@ class Client:
             raise ValueError("invalid authorized world or local schema contracts")
         scope = self._scopes.setdefault(handle, Scope(handle))
         return World(self, scope, schemas)
-
-
-class World:
-    def __init__(self, client, scope, schemas):
-        self._client = client
-        self._scope = scope
-        self.schemas = schemas
-        self.codec = ValueCodec(schemas, scope, client._limits)
-
-    def entity(self, local_id):
-        self._client._check()
-        return Entity(self._scope, local_id)
-
-    def _entity(self, entity):
-        self._client._check()
-        if type(entity) is not Entity or entity.scope is not self._scope:
-            raise ValueError("entity belongs to a different world or connection")
-        return entity.id
-
-    async def create_entity(self):
-        return self.entity(cbor.uint(await self._client._request(self._scope.world, 4, [])))
-
-    async def delete_entity(self, entity):
-        cbor.array(await self._client._request(self._scope.world, 5, [self._entity(entity)]), 0)
-
-    def _address(self, entity, type_id):
-        local_id = self._entity(entity)
-        self.schemas._component(type_id)
-        return [local_id, type_id, self.schemas.fingerprint(type_id)]
-
-    def _expected(self, revision, entity, type_id):
-        if revision is None:
-            return []
-        if (type(revision) is not Revision or revision.scope is not self._scope
-                or revision.entity != entity.id or revision.type_id != type_id):
-            raise ValueError("revision belongs to a different component or connection")
-        return [revision.token]
-
-    async def get_component(self, entity, type_id):
-        address = self._address(entity, type_id)
-        value, token = cbor.array(await self._client._request(self._scope.world, 6, address), 2)
-        cbor.array(value)
-        if len(value) > 1:
-            raise ProtocolError("invalid component option")
-        revision = Revision(self._scope, entity.id, type_id, cbor.binary(token))
-        decoded = None if not value else self.codec.decode_component(type_id, cbor.binary(value[0]))
-        return Component(decoded, revision)
-
-    async def set_component(self, entity, type_id, value, *, expected=None):
-        address = self._address(entity, type_id)
-        body = address + [self.codec.encode_component(type_id, value), self._expected(expected, entity, type_id)]
-        cbor.array(await self._client._request(self._scope.world, 7, body), 0)
-
-    async def remove_component(self, entity, type_id, *, expected=None):
-        body = self._address(entity, type_id) + [self._expected(expected, entity, type_id)]
-        changed = await self._client._request(self._scope.world, 8, body)
-        if type(changed) is not bool:
-            raise ProtocolError("invalid removal reply")
-        return changed

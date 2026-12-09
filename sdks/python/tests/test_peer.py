@@ -20,7 +20,7 @@ def notification():
     return cbor.encode([1, 3, 0, [1], 100, cbor.encode([1, 1])])
 
 
-class PeerTests(unittest.IsolatedAsyncioTestCase):
+class PeerFixture(unittest.IsolatedAsyncioTestCase):
     async def client(self, handler, config=Config()):
         async def handshake(socket):
             hello = cbor.decode(await socket.recv())
@@ -39,6 +39,8 @@ class PeerTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(client.close)
         return client
 
+
+class PeerTests(PeerFixture):
     async def test_out_of_order_replies_and_interleaved_notification(self):
         async def handler(socket):
             first = cbor.decode(await socket.recv())

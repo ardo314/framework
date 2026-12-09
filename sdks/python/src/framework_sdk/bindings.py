@@ -1,8 +1,9 @@
 """Generated dataclasses adapt to the existing dynamic values and wire codec."""
 
-from typing import ClassVar, Self
+from typing import ClassVar, Self, cast
 
-from .client import Component, World
+from .world import Component, World
+from .queries import EntityFilter, QueryResult
 from .errors import ValueError
 from .schema import Schemas
 from .values import Named, Result, Some, Variant, ValueCodec
@@ -42,6 +43,10 @@ class ValueBinding:
 
 
 class ComponentBinding(ValueBinding):
+    @classmethod
+    async def query(cls, world: World, *, filter=EntityFilter(), related=()) -> QueryResult[Self]:
+        return cast(QueryResult[Self], await world.query(filter=filter, project=(cls,), related=related))
+
     @classmethod
     async def get(cls, world: World, entity) -> Component[Self]:
         cls._bindings._verify(world.schemas, cls.TYPE_ID)

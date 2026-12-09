@@ -252,6 +252,7 @@ fn emit_record(
             "get",
             "set",
             "remove",
+            "query",
         ],
         false,
     );
