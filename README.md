@@ -40,6 +40,13 @@ See [the compiler reference](docs/schema-compiler.md) and
 The [Rust binding reference](docs/rust-bindings.md) describes generated names and the
 SDK integration contract. Generated code needs only the Rust standard library.
 
+## Python SDK
+
+The initial native asynchronous Python client supports exact reflection and dynamic
+entity/component operations, with shared value fixtures and Rust interoperability
+tests. See [the Python SDK guide](docs/python-sdk.md) for installation, usage and
+current limits. Generated Python bindings and plugin execution remain in progress.
+
 ## Local world engine
 
 `framework-runtime-core` provides independent in-memory worlds, per-world schema
