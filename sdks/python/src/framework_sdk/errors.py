@@ -34,3 +34,11 @@ class SubscriptionEnded(FrameworkError):
     def __init__(self, code: str, cause: str):
         self.code, self.cause = code, cause
         super().__init__(f"{code}: {cause}")
+
+
+class StreamError(FrameworkError):
+    """An invocation channel ended, failed, or lost continuity."""
+
+    def __init__(self, reason: str):
+        self.reason = reason
+        super().__init__(reason)

@@ -233,7 +233,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
         await world.ready()
         self.assertEqual(await self.schema.worker.Client(self.world).read(), 7)
         with self.assertRaises(ValueError):
-            await self.world.callable("test:sdk@1.0.0/worker").call("input", (1,))
+            await self.world.callable("test:sdk@1.0.0/worker").call("input", (0,))
         with self.assertRaises(ValueError):
             stale.test_sdk_v1_0_0.worker.Client(self.world)
         async with await Client.connect(URL, TOKEN, [Capability.EXECUTE]) as wrong:

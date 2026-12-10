@@ -104,9 +104,10 @@ elements (4,096). No new wire mapping is introduced.
 
 Concrete behaviours/services also have generated `Client` classes and a `register`
 adapter. `Client` is reserved alongside component `Value`; a named value definition
-with that spelling receives a deterministic suffix. Stream-valued positions remain
-annotated `Never`; inline invocation rejects signatures containing streams, including
-streams nested through named types. Typed stream handles remain unfinished.
+with that spelling receives a deterministic suffix. Stream-valued positions are
+annotated `StreamId[Element]`. Use `start_call()` to access a generated call
+and its stream scope before awaiting its result; `start_call` is reserved when
+allocating generated method names.
 
 ## Invocation and stateless implementations
 
@@ -149,11 +150,11 @@ device connections and other application-owned resources remain transient.
 
 Generated `await schema.worker.register(world, handlers)` accepts a dictionary from
 original IDL method names to async functions `(context, *parameters)`. It requires
-every inline concrete/inherited method exactly, converts named arguments/results to
-generated classes and checks return values through the ordinary codec. Void handlers
+every concrete/inherited method exactly, converts named arguments/results to
+generated classes and checks return values through the transient call codec. Void handlers
 must return `None`. See [the executable handler fixture](../sdks/python/tests/test_execution.py)
-for a complete generated implementation. Stream-bearing methods are excluded from
-this inline dictionary and cannot be invoked by this API.
+for an inline implementation and [the stream fixture](../sdks/python/tests/test_streams.py)
+for stream-bearing implementations. Their context exposes `streams: StreamScope`.
 
 Use `async with await world.register(...) as registration:` or explicitly call
 `await registration.unregister()`. Dropping an active token while its event loop is
@@ -196,8 +197,101 @@ dispatch table, invalid dispatch correlation or failed control/completion transp
 closes the connection. The control queue holds at most `max_pending + max_registrations`
 entries; one worker sends them in order. Exception text from application handlers is
 not transmitted; it produces a generic `implementation_error`. The protocol still
-uses the original dispatch owner and validates results. HTTP bulk and stream calls
-are not negotiated by this inline slice.
+uses the original dispatch owner and validates results. HTTP bulk transfer is not
+yet negotiated; streaming uses the common invocation protocol below.
+
+## Typed invocation streams
+
+Use `await target.start(method, arguments)` for dynamic values, or
+`await generated_client.start_call(method, arguments)` for generated values.
+Both return a call with `await call.streams()`, `await call.wait()` and
+`await call.cancel()`. The stream scope arrives at admission, before the method
+result. `streams()` returns `None` for an ordinary signature. Generated positional
+argument tuples and results are converted using the module's exact bindings;
+stream endpoint items use the same nominal conversion. The normal generated method
+shortcuts and `target.call()` return only the method result: use `start_call()` or
+`start()` when you need stream endpoints or early input delivery.
+
+```python
+from framework_sdk import StreamId
+
+# The schema method accepts stream<u64> and returns u64.
+async with await client.start_call("sum", (StreamId(1),)) as call:
+    scope = await call.streams()
+    sender = await scope.sender(1)
+    for number in range(10):
+        await sender.send(number)
+    await sender.close()
+    total = await call.wait()
+```
+
+A signature `stream<T>` carries a nonzero producer-local `StreamId[T]`; dynamic
+calls also accept plain nonzero integers at stream nodes. These numbers declare
+channels and grant no authority by themselves. `scope.sender(id)` takes the local
+producer endpoint; `scope.receiver(id)` takes the peer's endpoint. Each can be taken
+once. Endpoints derive their element schema from the admitted argument/result/item,
+retain the connection/world/invocation context and cannot be passed to another call.
+Caller and callee IDs are separate namespaces. Declared IDs cannot be reused within
+one producer/invocation, including after EOF. Nested item handles use the parent's
+producer namespace. Closing a parent leaves child and sibling channels open.
+
+`sender.send(value)` validates the typed item, waits for receiver credit and waits
+for runtime acceptance. `sender.close()` sends EOF without spending data credit;
+`sender.fail(text)` sends ordered failure (at most 256 UTF-8 bytes). A receiver
+supports `async for item in receiver` or `await receiver.recv()`. EOF raises
+`StopAsyncIteration`; a producer failure raises `StreamError(reason)` after its
+accepted items. An item whose type is `option<T>` may itself be `None`, distinct
+from EOF. Pulling an item queues credit replenishment synchronously before returning;
+cancelling a waiting `recv()` cannot silently consume it.
+
+A result can return while output channels remain open. Obtain the scope before
+`wait()`, then use `scope.receiver(result_id)` and consume the returned stream.
+Implementation handlers receive `context.streams`. For output streams, retain an
+application task that takes the declared sender and produces items after returning
+the handle; claiming the sender before returning its declaration would wait for
+admission. Application tasks must observe stream/cancellation errors and manage their
+own lifetime, just as any other application work.
+
+Use endpoint async context managers, explicit EOF/cancel and the call's async
+context manager for deterministic cleanup. Dropping an unfinished endpoint while
+the loop is running schedules cancellation of the invocation. Leaving a call context
+cancels unfinished work/channels; endpoints that have already sent or consumed EOF
+are allowed to finish their acknowledgements. `await scope.ended()` observes the
+terminal reason. Explicit endpoint/scope cancellation queues bounded control work
+and marks that scope `local_cancelled`; server teardown may report `call_ended` to
+the peer. Cancellation does not undo an accepted item or prove a device stopped.
+A send interrupted after spending credit withdraws the invocation instead of
+refunding credit or replaying an uncertain sequence. Cancelling a send still waiting
+for credit has no send side effect.
+
+Pause permits admitted streams to finish; stop, deadline, cancellation or participant
+loss abort them. The original invocation deadline remains after method return.
+Unregistration blocks new calls while streams on the connected admitted owner can
+finish. A completed handler's driver acknowledges subsequent cancellation. Reconnect
+creates fresh contexts with no stream replay/resumption; old endpoint objects remain
+terminal. Forward values across invocations through new channels, as demonstrated by
+the independent Rust bridge in the conformance suite.
+
+Local `Config` defaults are 128 stream scopes, 256 endpoint entries, 16 total declared
+handles per invocation, receiver window eight and eight concurrent stream requests
+(`max_stream_scopes`, `max_streams`, `streams_per_call`, `stream_window`,
+`stream_pending`). Endpoint entries and IDs remain reserved until scope teardown.
+The server can grant smaller windows/item byte caps; the Python receiver clamps its
+credit to its own window, bounded to 256. Data plus one EOF fit in each receiver
+queue. Encoded items obey the server's advertised byte cap and the SDK codec's depth,
+item and array limits. Stream requests have separate bounded admission; coalesced
+credit/finish/cancel commands use the reserved control slot. Request IDs are assigned
+under the send lock only after admission, preserving wire order. A stalled stream
+does not consume ordinary/control capacity. Local scope/endpoint capacity violations
+or malformed stream frames explicitly close the connection. Typed item decode errors
+withdraw the affected invocation; they are never exposed as partially decoded values.
+
+`CallValueCodec` is an explicit transient codec: `encode()` accepts stream IDs,
+`decode()` returns `CallValue(value, streams)` with detached `StreamValue(id, element)`
+declarations, and `encode_declared()` returns bytes plus declarations for adapters.
+It does not register routes. Ordinary `ValueCodec`, stored components and application
+events continue to reject live streams. See [the runtime stream contract](streams.md)
+for wire layouts and server guarantees.
 
 ## Structural queries
 
@@ -451,7 +545,7 @@ capability denials, server result limits and malformed operation replies.
 Execution coverage includes generated/dynamic calls, Python/Rust nested execution,
 domain results, cancellation/deadlines, capacity, malformed dispatch, registration
 cleanup, unregister/replacement, disconnect/reconnect, pause/stop and renewed readiness.
-Streams, HTTP transfers and full cross-plugin conformance remain unfinished in
+HTTP transfers and full cross-plugin conformance remain unfinished in
 [issue #21](https://github.com/ardo314/framework/issues/21).
 
 Subscription coverage includes snapshot/write races, optional duplicate typed projections,
@@ -459,3 +553,9 @@ membership and relationship-path changes, instance availability after plugin los
 immediate notifications, cancellation fences, local/server gaps, malformed feed frames,
 read-only denials, generated nominal event payloads, inherited diamond contracts,
 publisher replacement, fresh reconnect and bidirectional Rust/Python event exchange.
+
+Stream acceptance covers input/output/duplex/self/nested channels, generated nominal
+items through alias/option/record shapes, ordered failure after items, credit stalls
+with cancellation at full ordinary admission, interrupted sends and receives, exclusive
+endpoint claims, EOF acknowledgement, owner loss, pause/deadline/disconnect, malformed
+scope/key/credit/sequence/payload frames and real Python/Rust nested duplex bridging.

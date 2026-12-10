@@ -1,0 +1,17 @@
+package test:python-streams@1.0.0;
+interface channels {
+    record point { x: u64 }
+    type channel = stream<point>;
+    record bundle { input: option<channel> }
+    sum: func(values: stream<u64>) -> u64;
+    output: func(count: u64) -> stream<u64>;
+    duplex: func(values: stream<u64>) -> stream<u64>;
+    nested: func() -> stream<stream<u64>>;
+    typed: func(input: bundle) -> channel;
+    failed: func() -> stream<option<u64>>;
+    hold: func(input: stream<u64>) -> u64;
+    ping: func() -> u64;
+}
+service worker implements channels;
+service rust-worker implements channels;
+behaviour device implements channels;
