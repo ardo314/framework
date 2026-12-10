@@ -34,12 +34,18 @@ class Config:
     max_registrations: int = 64
     max_subscriptions: int = 16
     subscription_capacity: int = 32
+    max_streams: int = 256
+    max_stream_scopes: int = 128
+    streams_per_call: int = 16
+    stream_window: int = 8
+    stream_pending: int = 8
 
     def __post_init__(self):
         if (any(type(x) is not int or x <= 0 for x in
                 (self.max_message_bytes, self.max_pending, self.notification_capacity,
-                 self.max_incoming, self.max_registrations, self.max_subscriptions, self.subscription_capacity))
-                or not 0 < self.request_timeout <= 3600):
+                 self.max_incoming, self.max_registrations, self.max_subscriptions, self.subscription_capacity,
+                 self.max_streams, self.max_stream_scopes, self.streams_per_call, self.stream_window, self.stream_pending))
+                or self.stream_window > 256 or not 0 < self.request_timeout <= 3600):
             raise ValueError("invalid client bounds")
 
 
@@ -64,6 +70,8 @@ class Client:
         self._limits = cbor.Limits(max_bytes=config.max_message_bytes)
         self._pending_limit = config.max_pending
         self._pending = {}
+        self._stream_pending = set()
+        self._stream_slots = asyncio.Semaphore(config.stream_pending)
         self._send_lock = asyncio.Lock()
         self._notifications = asyncio.Queue(config.notification_capacity)
         self._next_id = 1
@@ -76,6 +84,8 @@ class Client:
         self._execution = Execution(self)
         from .subscriptions import Subscriptions
         self._subscriptions = Subscriptions(self)
+        from .streams import Streams
+        self._streams = Streams(self)
         self._reader = asyncio.create_task(self._read(), name="framework-reader")
 
     @classmethod
@@ -136,8 +146,12 @@ class Client:
                          else ClosedError("connection ended; operation outcome may be unknown"))
                 future.set_exception(error)
         self._pending.clear()
+        for _ in self._stream_pending:
+            self._stream_slots.release()
+        self._stream_pending.clear()
         self._execution.disconnected()
         self._subscriptions.disconnected()
+        self._streams.disconnected()
         # A terminal sentinel wakes notification consumers, including after overflow.
         if self._notifications.full():
             self._notifications.get_nowait()
@@ -169,12 +183,24 @@ class Client:
             raise ClosedError("notification connection ended; refresh state after reconnect")
         return value
 
-    async def _start_request(self, world, operation, body, *, control=False, on_start=None):
+    async def _start_request(self, world, operation, body, *, control=False, on_start=None, stream=False):
+        if not stream:
+            return await self._admit_request(world, operation, body, control=control, on_start=on_start)
+        await self._stream_slots.acquire()
+        slot = [False]
+        try:
+            return await self._admit_request(world, operation, body, on_start=on_start, stream=True, slot=slot)
+        except BaseException:
+            if not slot[0]:
+                self._stream_slots.release()
+            raise
+
+    async def _admit_request(self, world, operation, body, *, control=False, on_start=None, stream=False, slot=None):
         self._check()
         encoded_body = cbor.encode(body, self._limits)
         async with self._send_lock:
             self._check()
-            if len(self._pending) >= self._pending_limit + int(control):
+            if not stream and len(self._pending) - len(self._stream_pending) >= self._pending_limit + int(control):
                 raise BusyError("pending request limit")
             request_id = self._next_id
             data = cbor.encode([1, 0, cbor.uint(request_id), [] if world is None else [world],
@@ -184,6 +210,9 @@ class Client:
             if on_start is not None:
                 on_start(request_id)
             self._pending[request_id] = (world, operation, future)
+            if stream:
+                self._stream_pending.add(request_id)
+                slot[0] = True
             self._subscriptions.request(world, operation, request_id, body)
             try:
                 async with asyncio.timeout(self._config.request_timeout):
@@ -194,8 +223,8 @@ class Client:
                 raise
         return request_id, future
 
-    async def _request(self, world, operation, body, *, control=False):
-        _, future = await self._start_request(world, operation, body, control=control)
+    async def _request(self, world, operation, body, *, control=False, stream=False):
+        _, future = await self._start_request(world, operation, body, control=control, stream=stream)
         try:
             async with asyncio.timeout(self._config.request_timeout):
                 return await future
@@ -229,6 +258,9 @@ class Client:
                     if operation in (102, 103, 104, 105):
                         self._subscriptions.notification(world, operation, decoded)
                         continue
+                    if 106 <= operation <= 111:
+                        self._streams.notification(world, operation, decoded)
+                        continue
                     if operation != 100:
                         raise ProtocolError("unsupported notification")
                     state, generation = cbor.array(decoded, 2)
@@ -253,7 +285,11 @@ class Client:
                     code, message = cbor.array(decoded, 2)
                     error = RemoteError(cbor.text(code), cbor.text(message))
                 self._subscriptions.reply(world, operation, request_id, decoded, kind == 2)
+                self._streams.reply(world, operation, request_id, decoded, kind == 2)
                 self._pending.pop(request_id)
+                if request_id in self._stream_pending:
+                    self._stream_pending.remove(request_id)
+                    self._stream_slots.release()
                 if not future.done():
                     if kind == 2:
                         future.set_exception(error)

@@ -1,5 +1,6 @@
 """Dynamic values retain nominal identities, option arms and world context."""
 
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Generic, TypeVar
 
@@ -87,7 +88,7 @@ class ValueCodec:
     def decode_component(self, type_id, data):
         return self.decode(self.schemas._component(type_id), data)
 
-    def _convert(self, ty, value, reading):
+    def _convert(self, ty, value, reading, stream=None):
         items = 0
 
         def require(condition):
@@ -219,6 +220,8 @@ class ValueCodec:
                     type_id = v.type_id
                 concrete(type_id, arg, "service")
                 return Service(self.scope, type_id) if reading else type_id
+            if kind == "stream" and stream is not None:
+                return stream(arg, v, reading)
             require(kind == "primitive")  # Streams have no ordinary value encoding.
             if arg in ("u8", "u16", "u32", "u64", "s8", "s16", "s32", "s64"):
                 return integer(v, int(arg[1:]), arg[0] == "s")
@@ -254,3 +257,58 @@ class ValueCodec:
             return walk(ty, value, 0)
         except (KeyError, TypeError, IndexError, RecursionError) as error:
             raise ValueError("invalid schema or value structure") from error
+
+
+@dataclass(frozen=True)
+class StreamValue:
+    id: int
+    element: object
+
+
+@dataclass(frozen=True)
+class CallValue:
+    value: object
+    streams: tuple[StreamValue, ...]
+
+
+class StreamId(int, Generic[T]):
+    """A producer-local declaration number; only a StreamScope creates endpoints."""
+
+    def __new__(cls, value):
+        if type(value) is not int or not 0 < value < 1 << 64:
+            raise ValueError("stream ID must be a nonzero u64")
+        return int.__new__(cls, value)
+
+
+class CallValueCodec(ValueCodec):
+    """Explicit transient profile. Ordinary ValueCodec still rejects streams."""
+
+    def __init__(self, schemas, scope, limits=cbor.Limits(), *, max_streams=16):
+        super().__init__(schemas, scope, limits)
+        if type(max_streams) is not int or max_streams <= 0:
+            raise ValueError("invalid stream declaration limit")
+        self.max_streams = max_streams
+
+    def _call(self, ty, value, reading):
+        declarations = []
+        seen = set()
+        def stream(element, value, reading):
+            if type(value) not in (int, StreamId) or not 0 < value < 1 << 64:
+                raise ValueError("stream ID must be a nonzero u64")
+            if value in seen or len(seen) >= self.max_streams:
+                raise ValueError("duplicate stream ID or declaration limit")
+            seen.add(value)
+            declarations.append(StreamValue(int(value), deepcopy(element)))
+            return StreamId(int(value)) if reading else int(value)
+        converted = self._convert(ty, value, reading, stream)
+        return CallValue(converted, tuple(declarations))
+
+    def encode_declared(self, ty, value):
+        converted = self._call(ty, value, False)
+        return cbor.encode(converted.value, self.limits), converted.streams
+
+    def encode(self, ty, value):
+        return self.encode_declared(ty, value)[0]
+
+    def decode(self, ty, data):
+        return self._call(ty, cbor.decode(data, self.limits), True)

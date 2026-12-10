@@ -147,6 +147,10 @@ fn cli_generates_python_to_stdout_or_file_and_preserves_output_on_failure() {
             PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                 .join("../../conformance/schemas/python/world.framework"),
         )
+        .arg(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../conformance/schemas/python/streams.framework"),
+        )
         .output()
         .unwrap();
     assert!(events.status.success());
@@ -154,6 +158,7 @@ fn cli_generates_python_to_stdout_or_file_and_preserves_output_on_failure() {
     assert!(events.contains("class Changed(_fw.EventBinding["));
     assert!(events.contains("CONTRACT = \"test:python-world@1.0.0/events\""));
     assert!(events.contains("NAME = \"changed\""));
+    assert!(events.contains("_fw.StreamId["));
     let temp = TempDirectory::new();
     let output = temp.0.join("bindings.py");
     let result = command()

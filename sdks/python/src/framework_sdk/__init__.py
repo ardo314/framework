@@ -1,5 +1,8 @@
 """Native asynchronous Framework world SDK with generated and dynamic state APIs."""
 
+from .streams import StreamScope, StreamSender, StreamReceiver
+from .values import CallValueCodec, CallValue, StreamValue, StreamId
+from .errors import StreamError
 from .client import Capability, Client, Component, Config, Notification, Revision, World
 from .errors import BusyError, ClosedError, FrameworkError, ProtocolError, RemoteError, ValueError
 from .schema import Schemas
@@ -14,11 +17,12 @@ from .errors import SubscriptionEnded
 from .subscriptions import (Subscription, QuerySubscription, InstanceSubscription, EventSubscription,
                             QueryChange, InstanceChange, ApplicationEvent)
 from .events import EventBinding, EventSource
-from .call_bindings import GeneratedCallable, register_generated
+from .call_bindings import GeneratedCall, GeneratedCallable, register_generated
 
 __all__ = [
     "SubscriptionEnded", "Subscription", "QuerySubscription", "InstanceSubscription", "EventSubscription",
     "QueryChange", "InstanceChange", "ApplicationEvent", "EventBinding", "EventSource",
+    "GeneratedCall", "StreamScope", "StreamSender", "StreamReceiver", "CallValueCodec", "CallValue", "StreamValue", "StreamId", "StreamError",
     "Behaviour", "Bindings", "Blob", "BusyError", "Capability", "Client", "ClosedError", "Component", "ComponentBinding",
     "Config", "Entity", "FrameworkError", "Named", "Notification", "ProtocolError",
     "RemoteError", "Result", "Revision", "Schemas", "Scope", "Service", "Some",

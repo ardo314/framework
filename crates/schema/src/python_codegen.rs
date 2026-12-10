@@ -210,7 +210,7 @@ pub fn generate_python(packages: &CompiledPackages) -> String {
                 let functions = crate::codegen_methods::functions(declaration, &graph);
                 let names = rust_names::allocate(
                     functions.keys().map(|name| (name.clone(), snake(name))),
-                    &[],
+                    &["start_call"],
                     false,
                 );
                 writeln!(output, "\n        class Client(_fw.GeneratedCallable):\n            TYPE_ID = {}\n            PACKAGE_FINGERPRINT = {}\n            _bindings = _BINDINGS",
@@ -399,6 +399,6 @@ fn annotation(ty: &ValueType, paths: &BTreeMap<String, String>) -> String {
         ),
         ValueType::BehaviourRef(_) => "_fw.Behaviour".into(),
         ValueType::ServiceRef(_) => "_fw.Service".into(),
-        ValueType::Stream(_) => "_typing.Never".into(),
+        ValueType::Stream(inner) => format!("_fw.StreamId[{}]", annotation(inner, paths)),
     }
 }

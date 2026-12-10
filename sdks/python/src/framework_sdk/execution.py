@@ -6,7 +6,7 @@ import inspect
 
 from . import _cbor as cbor
 from .errors import BusyError, ClosedError, ProtocolError, RemoteError, ValueError
-from .values import Entity
+from .values import CallValueCodec, Entity
 from .world import PluginState, _lifecycle
 
 
@@ -42,7 +42,8 @@ def methods(schemas, concrete):
     return result
 
 
-def _inline(schemas, roots):
+def _inline(schemas, roots, *, allow_streams=False):
+    streaming = False
     pending = list(roots)
     seen = set()
     work = 0
@@ -53,7 +54,10 @@ def _inline(schemas, roots):
             raise ValueError("call value schema work limit")
         kind, value = ty["kind"], ty.get("value")
         if kind == "stream":
-            raise _StreamUnsupported("stream-bearing calls require the unfinished stream API")
+            if not allow_streams:
+                raise _StreamUnsupported("ordinary values/events cannot contain live streams")
+            streaming = True
+            pending.append(value)
         if kind == "named" and value not in seen:
             seen.add(value)
             pending.append(schemas._definition(value))
@@ -68,6 +72,8 @@ def _inline(schemas, roots):
         elif kind == "variant":
             pending.extend(c["payload"] for c in ty["cases"] if c["payload"] is not None)
 
+    return streaming
+
 
 def signature(world, concrete, method):
     try:
@@ -76,7 +82,7 @@ def signature(world, concrete, method):
         raise ValueError("unknown concrete method") from error
     parameters = {"kind": "tuple", "value": [p["value"] for p in member["parameters"]]}
     result = member["result"] if member["result"] is not None else {"kind": "tuple", "value": []}
-    _inline(world.schemas, [parameters, result])
+    _inline(world.schemas, [parameters, result], allow_streams=True)
     return parameters, result
 
 
@@ -102,22 +108,26 @@ class CallContext:
     concrete: str
     cancellation: Cancellation
     timeout_ms: int
+    streams: object = None
 
 
 class Call:
-    def __init__(self, callable, request_id, future, result):
+    def __init__(self, callable, request_id, future, result, stream_state=None):
         self.callable = callable
         self.id = request_id
         self._future = future
         self._result = result
         self._withdrawn = False
+        self._stream_state = stream_state
         future.add_done_callback(_consume)
 
     async def __aenter__(self):
         return self
 
     async def __aexit__(self, *_):
-        if not self._future.done():
+        if not self._future.done() or (self._stream_state is not None and self._stream_state.scope is not None
+                                       and self._stream_state.scope.reason is None
+                                       and self._stream_state.scope._unfinished()):
             await self.cancel()
 
     def __del__(self):
@@ -125,10 +135,36 @@ class Call:
             self.callable.world._client._execution.enqueue(21, self.callable.world, [self.id])
 
     async def cancel(self) -> bool:
-        if self._future.done() or self._withdrawn:
+        if self._withdrawn or (self._future.done() and self._stream_state is None):
             return False
         self._withdrawn = True
         return cbor.boolean(await self.callable.world._client._execution.control(21, self.callable.world, [self.id]))
+
+    async def streams(self):
+        if self._stream_state is None:
+            return None
+        state = self._stream_state
+        try:
+            while state.scope is None:
+                if self._future.done():
+                    self._future.result()  # Preserve an explicit admission error.
+                    raise ProtocolError("streaming call ended before scope admission")
+                state.changed.clear()
+                changed = asyncio.create_task(state.changed.wait())
+                try:
+                    done, _ = await asyncio.wait((changed, self._future),
+                        timeout=self.callable.world._client._config.request_timeout,
+                        return_when=asyncio.FIRST_COMPLETED)
+                    if not done:
+                        raise TimeoutError("stream admission wait timed out")
+                finally:
+                    changed.cancel()
+                    await asyncio.gather(changed, return_exceptions=True)
+            return state.scope
+        except (asyncio.CancelledError, TimeoutError):
+            self._withdrawn = True
+            self.callable.world._client._execution.enqueue(21, self.callable.world, [self.id])
+            raise
 
     async def wait(self):
         client = self.callable.world._client
@@ -141,6 +177,8 @@ class Call:
             self._withdrawn = True
             client._execution.enqueue(21, self.callable.world, [self.id])
             raise
+        if self._stream_state is not None:
+            return self._stream_state.value
         (payload,) = cbor.array(reply, 1)
         return self.callable.world.codec.decode(self._result, cbor.binary(payload))
 
@@ -164,12 +202,18 @@ class Callable:
         if type(timeout_ms) is not int or not 0 < timeout_ms < 1 << 32:
             raise ValueError("deadline must be a positive u32 number of milliseconds")
         parameters, result = signature(self.world, self.concrete, method)
-        payload = self.world.codec.encode(parameters, arguments)
+        streaming = _inline(self.world.schemas, [parameters, result], allow_streams=True)
+        client = self.world._client
+        codec = CallValueCodec(self.world.schemas, self.world._scope, client._limits,
+                               max_streams=client._config.streams_per_call)
+        payload, declarations = codec.encode_declared(parameters, arguments)
+        state = client._streams.prepare(self.world, result, declarations) if streaming else None
         body = [self.target, [] if self.entity is None else [self.world._entity(self.entity)], self.concrete,
                 self.world.schemas.fingerprint(self.concrete), method, payload, timeout_ms]
         client = self.world._client
-        request_id, future = await client._start_request(self.world._scope.world, 20, body)
-        return Call(self, request_id, future, result)
+        request_id, future = await client._start_request(self.world._scope.world, 20, body,
+            on_start=None if state is None else lambda identity: client._streams.install(identity, state))
+        return Call(self, request_id, future, result, state)
 
     async def call(self, method: str, arguments=(), *, timeout_ms=30000):
         call = await self.start(method, arguments, timeout_ms=timeout_ms)
@@ -264,13 +308,29 @@ class Execution:
         while not self.controls.empty() and not self.client._closed:
             operation, world, body, future = self.controls.get_nowait()
             try:
+                if operation == 22:
+                    await self._response(world, body[0], 2, ["cancelled", body[1]])
+                    if not future.done():
+                        future.set_result([])
+                    continue
                 reply = await self.client._request(world._scope.world, operation, body, control=True)
                 if operation == 15:
                     self.observe(world._scope.world, _lifecycle(world._scope, reply))
+                elif 28 <= operation <= 32:
+                    cbor.array(reply, 0)
                 else:
                     cbor.boolean(reply)
                 if not future.done():
                     future.set_result(reply)
+            except RemoteError as error:
+                if 28 <= operation <= 32 and error.code == "stream_ended":
+                    if not future.done():
+                        future.set_exception(error)
+                    continue
+                if not future.done():
+                    future.set_exception(ClosedError("execution control failed"))
+                self.client._abort(ClosedError("execution control failed"))
+                return
             except BaseException:
                 if not future.done():
                     future.set_exception(ClosedError("execution control failed"))
@@ -314,6 +374,8 @@ class Execution:
             if context.world._scope.world != world:
                 raise ProtocolError("cancellation world mismatch")
             context.cancellation._cancel(reason)
+        else:
+            self.enqueue(22, world, [dispatch_id, reason])
 
     def dispatch(self, dispatch_id, world_id, body):
         if 3 not in self.client.capabilities or not 0 < cbor.uint(dispatch_id) > self.last_dispatch:
@@ -341,7 +403,13 @@ class Execution:
         expected = "behaviour" if target == 0 else "service"
         if world.schemas._declaration(concrete)["kind"] != expected or world.schemas.fingerprint(concrete) != fingerprint:
             raise ProtocolError("dispatch contract mismatch")
-        context = CallContext(world, None if not selected else world.entity(selected[0]), concrete, Cancellation(), timeout)
+        scope = self.client._streams.scopes.get((dispatch_id, 1))
+        if scope is not None:
+            if scope.world_id != world_id:
+                raise ProtocolError("dispatch stream world mismatch")
+            scope.world = world
+            scope._changed.set()
+        context = CallContext(world, None if not selected else world.entity(selected[0]), concrete, Cancellation(), timeout, scope)
         task = asyncio.create_task(self._run(dispatch_id, context, method, payload, handler), name="framework-handler")
         self.incoming[dispatch_id] = (context, task)
         task.add_done_callback(_consume)
@@ -351,12 +419,21 @@ class Execution:
         try:
             try:
                 parameters, result = signature(world, context.concrete, method)
-                arguments = world.codec.decode(parameters, payload)
+                codec = CallValueCodec(world.schemas, world._scope, self.client._limits,
+                                       max_streams=self.client._config.streams_per_call)
+                decoded = codec.decode(parameters, payload)
+                if context.streams is not None:
+                    context.streams._declare(0, decoded.streams)
+                elif _inline(world.schemas, [parameters, result], allow_streams=True):
+                    raise ProtocolError("streaming dispatch has no scope")
+                arguments = decoded.value
                 pending = handler(context, method, arguments)
                 if not inspect.isawaitable(pending):
                     raise ValueError("implementation must return an awaitable")
                 value = await pending
-                encoded = world.codec.encode(result, value)
+                encoded, declarations = codec.encode_declared(result, value)
+                if context.streams is not None:
+                    context.streams._declare(1, declarations)
                 kind, body = 1, [encoded]
             except asyncio.CancelledError:
                 context.cancellation._cancel("implementation_cancelled")
@@ -364,14 +441,17 @@ class Execution:
             except Exception:
                 # Do not expose arbitrary exception strings, arguments or secrets.
                 kind, body = 2, ["implementation_error", "implementation failed"]
-            async with self.client._send_lock:
-                self.client._check()
-                data = cbor.encode([1, kind, dispatch_id, [world._scope.world], 22,
-                                    cbor.encode(body, self.client._limits)], self.client._limits)
-                async with asyncio.timeout(self.client._config.request_timeout):
-                    await self.client._socket.send(data)
+            await self._response(world._scope.world, dispatch_id, kind, body)
         except Exception:
             if not self.client._closed:
                 self.client._abort(ClosedError("dispatch completion transport failed"))
         finally:
             self.incoming.pop(dispatch_id, None)
+
+    async def _response(self, world_id, dispatch_id, kind, body):
+        async with self.client._send_lock:
+            self.client._check()
+            data = cbor.encode([1, kind, dispatch_id, [world_id], 22,
+                                cbor.encode(body, self.client._limits)], self.client._limits)
+            async with asyncio.timeout(self.client._config.request_timeout):
+                await self.client._socket.send(data)

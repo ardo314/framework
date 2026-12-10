@@ -25,6 +25,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             text: include_str!("../../../conformance/schemas/python/world.framework"),
         },
         SchemaSource {
+            name: "streams.framework",
+            text: include_str!("../../../conformance/schemas/python/streams.framework"),
+        },
+        SchemaSource {
             name: "execution.framework",
             text: include_str!("../../../conformance/schemas/python/execution.framework"),
         },
@@ -158,6 +162,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             &python_source.value(),
         )
         .await?;
+    let stream_type = "test:python-streams@1.0.0/rust-worker";
+    rust_world.declare_service(stream_type).await?;
+    rust_world
+        .declare_service("test:python-streams@1.0.0/worker")
+        .await?;
+    let _stream_registration = rust_world
+        .register(stream_type, rust_stream_handler)
+        .await?;
     rust_world
         .lifecycle(framework_sdk::LifecycleAction::Start)
         .await?;
@@ -228,5 +240,100 @@ fn event_source(concrete: &str, fingerprint: &str) -> framework_transport::Event
         contract: "test:python-world@1.0.0/events".into(),
         contract_fingerprint: fingerprint.into(),
         event: "tick".into(),
+    }
+}
+
+async fn rust_stream_handler(
+    context: framework_sdk::CallContext,
+    method: String,
+    arguments: Value,
+) -> framework_sdk::Result<Value> {
+    let scope = context.streams.ok_or(framework_sdk::Error::Value)?;
+    let Value::Tuple(fields) = arguments else {
+        return Err(framework_sdk::Error::Value);
+    };
+    let number = match fields.first() {
+        Some(Value::U64(n)) => *n,
+        _ => return Err(framework_sdk::Error::Value),
+    };
+    let ty = framework_schema::ValueType::Primitive("u64".into());
+    match method.as_str() {
+        "sum" => {
+            let mut receiver = scope
+                .receiver(number)
+                .await
+                .map_err(|_| framework_sdk::Error::Value)?;
+            let mut total = 0u64;
+            while let Some(bytes) = receiver
+                .recv()
+                .await
+                .map_err(|_| framework_sdk::Error::Value)?
+            {
+                let Value::U64(value) = context.world.decode_dynamic(&ty, &bytes)? else {
+                    return Err(framework_sdk::Error::Value);
+                };
+                total = total
+                    .checked_add(value)
+                    .ok_or(framework_sdk::Error::Value)?;
+            }
+            Ok(Value::U64(total))
+        }
+        "output" | "duplex" => {
+            tokio::spawn(async move {
+                let outcome = async {
+                    let mut sender = scope.sender(1).await?;
+                    if method == "output" {
+                        for n in 0..number {
+                            sender
+                                .send(context.world.encode_dynamic(&ty, &Value::U64(n))?)
+                                .await?;
+                        }
+                    } else {
+                        // Rust bridges two independent invocations through new channels.
+                        let target = context
+                            .world
+                            .callable("test:python-streams@1.0.0/worker", None)?;
+                        let mut nested = target
+                            .start(
+                                "duplex",
+                                Value::Tuple(vec![Value::U64(1)]),
+                                std::time::Duration::from_secs(5),
+                            )
+                            .await?;
+                        let nested_scope =
+                            nested.streams().await?.ok_or(framework_sdk::Error::Value)?;
+                        let mut nested_sender = nested_scope.sender(1).await?;
+                        let output = nested.wait().await?;
+                        let Value::U64(id) = output.value else {
+                            return Err(framework_sdk::Error::Value.into());
+                        };
+                        let mut nested_receiver = nested_scope.receiver(id).await?;
+                        let mut receiver = scope.receiver(number).await?;
+                        let input = async {
+                            while let Some(bytes) = receiver.recv().await? {
+                                nested_sender.send(bytes).await?;
+                            }
+                            nested_sender.close().await?;
+                            Ok::<_, framework_transport::StreamError>(())
+                        };
+                        let output = async {
+                            while let Some(bytes) = nested_receiver.recv().await? {
+                                sender.send(bytes).await?;
+                            }
+                            Ok::<_, framework_transport::StreamError>(())
+                        };
+                        tokio::try_join!(input, output)?;
+                    }
+                    sender.close().await?;
+                    Ok::<_, Box<dyn std::error::Error + Send + Sync>>(())
+                }
+                .await;
+                if let Err(error) = outcome {
+                    eprintln!("Rust stream fixture ended: {error}");
+                }
+            });
+            Ok(Value::U64(1))
+        }
+        _ => Err(framework_sdk::Error::Method(method)),
     }
 }
