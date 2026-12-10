@@ -353,11 +353,11 @@ under a send lock. Malformed envelopes, unsupported server requests and notifica
 overflow close the connection and fail pending work. `client.failure` retains a
 bounded diagnostic without raw messages or credentials. `next_notification()` yields
 world-scoped lifecycle notifications; it raises after disconnection. Cancellation
-notifications bypass that queue and signal the admitted handler directly. This slice
-does not create query/instance subscriptions or application event feeds.
+notifications bypass that queue and signal the admitted handler directly. Query/instance changes and application events route directly to separate bounded
+subscription queues, bypassing the lifecycle diagnostic queue.
 
-`Config` defaults to 1 MiB frames, 32 pending requests, 32 queued notifications and a
-10-second request timeout. Negotiation can lower frame and pending-request limits.
+`Config` defaults to 1 MiB frames, 32 pending requests, 32 queued notifications, 16 subscriptions, 32 queued changes per subscription
+and a 10-second request timeout. Negotiation can lower frame and pending-request limits.
 The codec additionally bounds depth (32), items (32,768), arrays (4,096) and UTF-8
 strings (256 KiB). It builds a bounded intermediate CBOR tree before applying schema
 checks. Large-value HTTP transfer is not negotiated. Proxy auto-discovery is disabled;
@@ -370,6 +370,65 @@ mutation. Disconnect or a send timeout may leave a mutation's outcome unknown.
 Create a new `Client` explicitly to reconnect. Requests are never replayed, and old
 world/entity/revision handles cannot be reused on the new connection. Revision
 handles also remain subject to the server's bounded eviction policy.
+
+## Subscriptions and application events
+
+`await world.subscribe_query(filter=..., project=..., related=...)` returns an
+atomic `snapshot: QueryResult`, followed by ordered `QueryChange` objects from
+`await feed.next()` or `async for change in feed`. Changes contain `sequence`,
+complete `added`/`updated` rows and `removed` entity handles. Apply each change as
+one unit: remove, add, then replace updated rows. Generated component classes work
+in projections, and `await MyComponent.subscribe(world, filter=..., related=...)`
+selects that generated component. `await world.subscribe_instances()` similarly
+returns an initial `Instances` snapshot and subsequent `InstanceChange` objects
+containing full replacement snapshots. Execution availability stays separate from
+structural membership. The `snapshot` property is the initial observation, not an
+automatically updated cache; it is cleared when continuity ends.
+
+```python
+async with await world.subscribe_query(project=(Counter.Value,)) as feed:
+    rows = {row.entity: row for row in feed.snapshot.rows}
+    async for change in feed:
+        for entity in change.removed:
+            rows.pop(entity, None)
+        rows.update((row.entity, row) for row in change.added + change.updated)
+```
+
+A dynamic event source is `world.callable(concrete_id, entity).event(name,
+contract=interface_id)`; omit `entity` for services and `contract` for the concrete
+view. The selected contract must belong to that concrete type's inheritance graph.
+`await source.publish(payload)` validates through the world codec; `await
+source.subscribe()` produces live `ApplicationEvent(sequence, payload)` objects.
+Generated event classes live beside their declaring interface's generated values:
+`Events.Changed.source(world, concrete_id, entity)` converts nominal payloads with
+the module's exact bindings and carries the generated payload type. Inherited
+contract views, including diamonds, share the same event origin. Only the current
+Running/Ready native implementation owner can publish; reads can subscribe while
+inactive or unavailable. Feeds survive publisher loss/replacement but cannot replay
+events. Systems are not event sources.
+
+Use `async with await ...subscribe()` or explicitly `await feed.unsubscribe()` to
+release a feed. Cancellation waits for the server acknowledgement fence and discards
+queued local changes. Dropping a handle does not cancel: the bounded client table
+retains it until unsubscribe, terminal notification or disconnect. Concurrent
+`next()` calls distribute changes among waiters; they do not broadcast them.
+Cancelling or timing out creation/cancellation closes the uncertain session.
+
+`Config.max_subscriptions` and `subscription_capacity` bound the local table and
+individual queues independently of server limits. Local overflow or a sequence gap
+ends only the affected feed and schedules cancellation through the reserved control
+request slot. Failure to cancel closes the connection. No feed task is created until
+cleanup is needed. A server terminal, local gap or disconnect discards queued changes,
+clears the initial snapshot and wakes waiters with `SubscriptionEnded(code, cause)`:
+state feeds use `resync_required`, event feeds use `event_gap`. Local causes include
+`local_slow_consumer`, `sequence_gap` and `transport_disconnected`; server causes are
+`slow_consumer` and `observation_limit`. Successful explicit cancellation instead uses
+`cancelled`/`unsubscribe`. These errors remain observable on subsequent reads.
+Create a new state subscription for a fresh atomic snapshot. Missed events are
+unrecoverable. Reconnect creates a fresh client and new subscriptions, without replay.
+Malformed feed frames close the connection; unrelated replies and feeds continue
+normally after an isolated slow-consumer gap. See [subscriptions](subscriptions.md)
+and [events](events.md) for runtime admission, payload bounds and lifecycle contracts.
 
 ## Validation
 
@@ -392,5 +451,11 @@ capability denials, server result limits and malformed operation replies.
 Execution coverage includes generated/dynamic calls, Python/Rust nested execution,
 domain results, cancellation/deadlines, capacity, malformed dispatch, registration
 cleanup, unregister/replacement, disconnect/reconnect, pause/stop and renewed readiness.
-Subscriptions/events, streams and HTTP transfers remain unfinished in
+Streams, HTTP transfers and full cross-plugin conformance remain unfinished in
 [issue #21](https://github.com/ardo314/framework/issues/21).
+
+Subscription coverage includes snapshot/write races, optional duplicate typed projections,
+membership and relationship-path changes, instance availability after plugin loss,
+immediate notifications, cancellation fences, local/server gaps, malformed feed frames,
+read-only denials, generated nominal event payloads, inherited diamond contracts,
+publisher replacement, fresh reconnect and bidirectional Rust/Python event exchange.

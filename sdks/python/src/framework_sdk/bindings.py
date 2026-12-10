@@ -44,6 +44,10 @@ class ValueBinding:
 
 class ComponentBinding(ValueBinding):
     @classmethod
+    async def subscribe(cls, world: World, *, filter=EntityFilter(), related=()):
+        return await world.subscribe_query(filter=filter, project=(cls,), related=related)
+
+    @classmethod
     async def query(cls, world: World, *, filter=EntityFilter(), related=()) -> QueryResult[Self]:
         return cast(QueryResult[Self], await world.query(filter=filter, project=(cls,), related=related))
 

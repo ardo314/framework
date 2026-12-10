@@ -32,11 +32,13 @@ class Config:
     request_timeout: float = 10.0
     max_incoming: int = 64
     max_registrations: int = 64
+    max_subscriptions: int = 16
+    subscription_capacity: int = 32
 
     def __post_init__(self):
         if (any(type(x) is not int or x <= 0 for x in
                 (self.max_message_bytes, self.max_pending, self.notification_capacity,
-                 self.max_incoming, self.max_registrations))
+                 self.max_incoming, self.max_registrations, self.max_subscriptions, self.subscription_capacity))
                 or not 0 < self.request_timeout <= 3600):
             raise ValueError("invalid client bounds")
 
@@ -72,6 +74,8 @@ class Client:
         self._abort_task = None
         from .execution import Execution
         self._execution = Execution(self)
+        from .subscriptions import Subscriptions
+        self._subscriptions = Subscriptions(self)
         self._reader = asyncio.create_task(self._read(), name="framework-reader")
 
     @classmethod
@@ -133,6 +137,7 @@ class Client:
                 future.set_exception(error)
         self._pending.clear()
         self._execution.disconnected()
+        self._subscriptions.disconnected()
         # A terminal sentinel wakes notification consumers, including after overflow.
         if self._notifications.full():
             self._notifications.get_nowait()
@@ -164,7 +169,7 @@ class Client:
             raise ClosedError("notification connection ended; refresh state after reconnect")
         return value
 
-    async def _start_request(self, world, operation, body, *, control=False):
+    async def _start_request(self, world, operation, body, *, control=False, on_start=None):
         self._check()
         encoded_body = cbor.encode(body, self._limits)
         async with self._send_lock:
@@ -176,7 +181,10 @@ class Client:
                                 operation, encoded_body], self._limits)
             self._next_id += 1
             future = asyncio.get_running_loop().create_future()
+            if on_start is not None:
+                on_start(request_id)
             self._pending[request_id] = (world, operation, future)
+            self._subscriptions.request(world, operation, request_id, body)
             try:
                 async with asyncio.timeout(self._config.request_timeout):
                     await self._socket.send(data)
@@ -218,6 +226,9 @@ class Client:
                     if operation == 101:
                         self._execution.cancel_dispatch(world, decoded)
                         continue
+                    if operation in (102, 103, 104, 105):
+                        self._subscriptions.notification(world, operation, decoded)
+                        continue
                     if operation != 100:
                         raise ProtocolError("unsupported notification")
                     state, generation = cbor.array(decoded, 2)
@@ -241,6 +252,7 @@ class Client:
                 if kind == 2:
                     code, message = cbor.array(decoded, 2)
                     error = RemoteError(cbor.text(code), cbor.text(message))
+                self._subscriptions.reply(world, operation, request_id, decoded, kind == 2)
                 self._pending.pop(request_id)
                 if not future.done():
                     if kind == 2:

@@ -156,6 +156,10 @@ class Callable:
         self.world, self.concrete, self.entity = world, concrete, entity
         self.target = 0 if kind == "behaviour" else 1
 
+    def event(self, name, *, contract=None):
+        from .events import EventSource
+        return EventSource(self, name, contract)
+
     async def start(self, method: str, arguments=(), *, timeout_ms=30000) -> Call:
         if type(timeout_ms) is not int or not 0 < timeout_ms < 1 << 32:
             raise ValueError("deadline must be a positive u32 number of milliseconds")

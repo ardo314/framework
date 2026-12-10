@@ -141,6 +141,19 @@ fn cli_generates_python_to_stdout_or_file_and_preserves_output_on_failure() {
     assert!(source.contains("class Client(_fw.GeneratedCallable):"));
     assert!(source.contains("async def read("));
     assert!(source.contains("async def register("));
+    let events = command()
+        .arg("generate-python")
+        .arg(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../conformance/schemas/python/world.framework"),
+        )
+        .output()
+        .unwrap();
+    assert!(events.status.success());
+    let events = String::from_utf8(events.stdout).unwrap();
+    assert!(events.contains("class Changed(_fw.EventBinding["));
+    assert!(events.contains("CONTRACT = \"test:python-world@1.0.0/events\""));
+    assert!(events.contains("NAME = \"changed\""));
     let temp = TempDirectory::new();
     let output = temp.0.join("bindings.py");
     let result = command()
