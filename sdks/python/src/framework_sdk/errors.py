@@ -26,3 +26,11 @@ class RemoteError(FrameworkError):
         self.code = code
         self.message = message
         super().__init__(f"{code}: {message}")
+
+
+class SubscriptionEnded(FrameworkError):
+    """Continuity was lost. State needs a fresh snapshot; events cannot be replayed."""
+
+    def __init__(self, code: str, cause: str):
+        self.code, self.cause = code, cause
+        super().__init__(f"{code}: {cause}")

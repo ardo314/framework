@@ -56,7 +56,9 @@ pub fn generate_python(packages: &CompiledPackages) -> String {
                 declaration
                     .members
                     .iter()
-                    .filter(|m| is_value(&m.definition))
+                    .filter(|m| {
+                        is_value(&m.definition) || matches!(m.definition, MemberKind::Event { .. })
+                    })
                     .map(|m| (m.name.clone(), camel(&m.name))),
                 &["Value", "Client", "TYPE_ID", "PACKAGE_FINGERPRINT"],
                 true,
@@ -131,6 +133,11 @@ pub fn generate_python(packages: &CompiledPackages) -> String {
                 registrations.push((format!("{path}.Value"), declaration.id.clone(), mapping));
             }
             for member in &declaration.members {
+                if let MemberKind::Event { payload } = &member.definition {
+                    let name = &members[&declaration.id][&member.name];
+                    writeln!(output, "\n        class {name}(_fw.EventBinding[{}]):\n            CONTRACT = {}\n            NAME = {}\n            _bindings = _BINDINGS", literal(&annotation(payload, &paths)), literal(&declaration.id), literal(&member.name)).unwrap();
+                    continue;
+                }
                 if !is_value(&member.definition) {
                     continue;
                 }

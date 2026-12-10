@@ -217,8 +217,7 @@ class World:
             paths.append([steps, self._filter(match.target)])
         return paths
 
-    async def query(self, *, filter=EntityFilter(), project=(), related=()) -> QueryResult[object]:
-        """One consistent finite result, preserving ordered optional projection cells."""
+    def _query_plan(self, filter, project, related):
         from .bindings import ComponentBinding
         self._client._check()
         codec = self.codec
@@ -237,13 +236,20 @@ class World:
             self.schemas._component(type_id)
             columns.append([type_id, self.schemas.fingerprint(type_id)])
         body = [self._filter(filter), columns, self._paths(related)]
-        echoed, rows = cbor.array(await self._request(9, body), 2)
+        return body, columns, decoders, codec
+
+    def _query_result(self, body, columns, decoders, codec):
+        echoed, rows = cbor.array(body, 2)
         metadata = []
         for value in cbor.array(echoed):
             type_id, fingerprint = cbor.array(value, 2)
             metadata.append([cbor.text(type_id), cbor.text(fingerprint)])
         if metadata != columns:
             raise ProtocolError("query projection correlation mismatch")
+        return QueryResult(tuple(ComponentColumn(*column) for column in columns),
+                           self._query_rows(rows, columns, decoders, codec))
+
+    def _query_rows(self, rows, columns, decoders, codec):
         result = []
         previous = 0
         for row in cbor.array(rows):
@@ -265,7 +271,22 @@ class World:
                 else:
                     values.append(decoder.decode(codec, cbor.binary(cell[0])))
             result.append(QueryRow(entity, tuple(values)))
-        return QueryResult(tuple(ComponentColumn(*column) for column in columns), tuple(result))
+        return tuple(result)
+
+    async def query(self, *, filter=EntityFilter(), project=(), related=()) -> QueryResult[object]:
+        """One consistent finite result, preserving ordered optional projection cells."""
+        body, columns, decoders, codec = self._query_plan(filter, project, related)
+        return self._query_result(await self._request(9, body), columns, decoders, codec)
+
+    async def subscribe_query(self, *, filter=EntityFilter(), project=(), related=()):
+        from .subscriptions import QuerySubscription
+        body, columns, decoders, codec = self._query_plan(filter, project, related)
+        feed = QuerySubscription(self, columns, decoders, codec)
+        return await self._client._subscriptions.start(feed, 23, body)
+
+    async def subscribe_instances(self):
+        from .subscriptions import InstanceSubscription
+        return await self._client._subscriptions.start(InstanceSubscription(self), 24, [])
 
     async def attach_behaviour(self, entity, type_id: str):
         body = [self._entity(entity), self._declaration(type_id, "behaviour")]
@@ -318,7 +339,10 @@ class World:
 
     async def instances(self, entity=None) -> Instances:
         body = [[] if entity is None else [self._entity(entity)]]
-        behaviours, services, systems, reports = cbor.array(await self._request(19, body), 4)
+        return self._instances(await self._request(19, body), entity)
+
+    def _instances(self, body, entity=None):
+        behaviours, services, systems, reports = cbor.array(body, 4)
         attached = []
         seen = set()
         for row in cbor.array(behaviours):

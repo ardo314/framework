@@ -10,9 +10,15 @@ from .queries import (ComponentColumn, EntityFilter, Presence, PresenceKind, Que
 from .world import (Availability, BehaviourInstance, Instances, LifecycleAction, LifecycleReport,
                     LifecycleStatus, PluginState, Relationship, SingletonInstance, WorldState)
 from .execution import Call, CallContext, Callable, Cancellation, Registration
+from .errors import SubscriptionEnded
+from .subscriptions import (Subscription, QuerySubscription, InstanceSubscription, EventSubscription,
+                            QueryChange, InstanceChange, ApplicationEvent)
+from .events import EventBinding, EventSource
 from .call_bindings import GeneratedCallable, register_generated
 
 __all__ = [
+    "SubscriptionEnded", "Subscription", "QuerySubscription", "InstanceSubscription", "EventSubscription",
+    "QueryChange", "InstanceChange", "ApplicationEvent", "EventBinding", "EventSource",
     "Behaviour", "Bindings", "Blob", "BusyError", "Capability", "Client", "ClosedError", "Component", "ComponentBinding",
     "Config", "Entity", "FrameworkError", "Named", "Notification", "ProtocolError",
     "RemoteError", "Result", "Revision", "Schemas", "Scope", "Service", "Some",

@@ -2,3 +2,18 @@ package test:python-world@1.0.0;
 component label { text: string }
 relationship parent;
 system processing;
+
+interface events {
+    record reading { value: u64, entity: entity-ref }
+    changed: event<reading>;
+    tick: event<u64>;
+    emit: func(value: u64) -> u64;
+}
+interface left implements events;
+interface right implements events;
+interface diamond implements left, right;
+service publisher implements diamond;
+service python-publisher implements diamond;
+behaviour emitter implements diamond;
+interface unrelated { changed: event<string>; }
+interface event-names { type changed-value = u64; changed-value-event: event<u64>; }
