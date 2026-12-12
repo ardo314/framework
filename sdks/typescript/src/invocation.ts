@@ -6,6 +6,7 @@ import { sessionFor } from "./session-control.js";
 import type { Schemas, Member, ValueType, Definition } from "./schema.js";
 import { Entity } from "./values.js";
 import type { ValueCodec } from "./values.js";
+import { EventSource } from "./events.js";
 export type FunctionMember = Extract<Member, { kind: "function" }>;
 export interface CallContext {
   readonly world: World; readonly codec: ValueCodec; readonly entity: Entity | undefined;
@@ -57,6 +58,7 @@ export class Callable {
       || (entity !== undefined && (!(entity instanceof Entity) || entity.scope !== world.scope))) throw new ValueError("invalid concrete callable context");
     this.world = world; this.concrete = concrete; this.entity = entity; Object.freeze(this);
   }
+  event(name: string, contract?: string): EventSource { return new EventSource(this, name, contract); }
   async call(method: string, arguments_: readonly unknown[] = [], options: InvokeOptions = {}): Promise<unknown> {
     const codec = this.world.codec, shape = signature(codec.schemas, this.concrete, method), deadline = options.deadlineMs ?? 30000;
     if (!Number.isSafeInteger(deadline) || deadline < 1 || deadline > 0xffffffff) throw new ValueError("invalid invocation deadline");

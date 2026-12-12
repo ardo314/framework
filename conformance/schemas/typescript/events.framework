@@ -1,0 +1,18 @@
+package test:typescript-events@1.0.0;
+interface base {
+    use test:sdk/values@1.0.0.{count};
+    record reading { value: u64, owner: entity-ref }
+    type events = u64;
+    type events2 = u32;
+    changed: event<reading>;
+    tick: event<u64>;
+    counted: event<count>;
+    bytes: event<list<u8>>;
+}
+interface left implements base;
+interface right implements base;
+interface diamond implements left, right;
+interface unrelated { tick: event<u64>; }
+service node-emitter implements diamond;
+behaviour device implements diamond;
+service rust-emitter implements diamond { emit: func(value: u64); }

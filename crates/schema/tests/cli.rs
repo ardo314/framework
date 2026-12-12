@@ -141,6 +141,15 @@ fn cli_generates_typescript_and_keeps_inputs_and_existing_output_on_failure() {
     assert!(source.contains("class Value extends _fw.ComponentBinding"));
     assert!(source.contains("export interface Implementation"));
     assert!(source.contains("class Client extends _fw.GeneratedCallable"));
+    let event_output = command()
+        .arg("generate-typescript")
+        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sdk/tests/fixtures/sdk.framework"))
+        .output()
+        .unwrap();
+    assert!(event_output.status.success());
+    let events = String::from_utf8(event_output.stdout).unwrap();
+    assert!(events.contains("export namespace Events"));
+    assert!(events.contains("export const Changed = new _fw.EventBinding<bigint>"));
     assert!(!source.contains('\r'));
     let temp = TempDirectory::new();
     let output = temp.0.join("bindings.ts");

@@ -50,27 +50,23 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
                 package_names[&package.schema().package],
                 names[&declaration.id]
             );
+            let mut member_reserved = vec!["Value", "TYPE_ID", "PACKAGE_FINGERPRINT"];
+            if matches!(
+                declaration.kind,
+                DeclarationKind::Behaviour | DeclarationKind::Service | DeclarationKind::System
+            ) {
+                member_reserved.extend(["Client", "Implementation", "CONTRACT"]);
+            }
+            if !crate::codegen_methods::events(declaration, &graph).is_empty() {
+                member_reserved.push("Events");
+            }
             let names = rust_names::allocate(
                 declaration
                     .members
                     .iter()
                     .filter(|m| m.definition.is_value())
                     .map(|m| (m.name.clone(), rust_names::camel(&m.name))),
-                if matches!(
-                    declaration.kind,
-                    DeclarationKind::Behaviour | DeclarationKind::Service | DeclarationKind::System
-                ) {
-                    &[
-                        "Value",
-                        "TYPE_ID",
-                        "PACKAGE_FINGERPRINT",
-                        "Client",
-                        "Implementation",
-                        "CONTRACT",
-                    ]
-                } else {
-                    &["Value", "TYPE_ID", "PACKAGE_FINGERPRINT"]
-                },
+                &member_reserved,
                 true,
             );
             for (name, mapped) in &names {
@@ -105,7 +101,9 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
                     | DeclarationKind::Behaviour
                     | DeclarationKind::Service
                     | DeclarationKind::System
-            ) || d.members.iter().any(|m| m.definition.is_value())
+            ) || d.members.iter().any(|m| {
+                m.definition.is_value() || matches!(m.definition, MemberKind::Event { .. })
+            })
         })
     }) {
         output.push_str("const _BINDINGS = new _fw.Bindings(SCHEMAS);\n");
@@ -205,6 +203,7 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
                 );
                 registrations.push((format!("{path}.{name}"), mapping));
             }
+            emit_events(&mut output, declaration, &graph, &paths);
             if matches!(
                 declaration.kind,
                 DeclarationKind::Behaviour | DeclarationKind::Service | DeclarationKind::System
@@ -387,6 +386,33 @@ fn emit_executable(
             .as_ref()
             .map_or_else(|| "void".into(), |r| annotation(r, paths));
         writeln!(output, "      async {}({prefix}options: _fw.InvokeOptions = {{}}): Promise<{result}> {{ return await this._invoke({}, [{values}], options) as {result}; }}", names[name], literal(name)).unwrap();
+    }
+    output.push_str("    }\n");
+}
+
+fn emit_events(
+    output: &mut String,
+    declaration: &crate::CanonicalDeclaration,
+    graph: &BTreeMap<String, crate::CanonicalDeclaration>,
+    paths: &BTreeMap<String, String>,
+) {
+    let events = crate::codegen_methods::events(declaration, graph);
+    if events.is_empty() {
+        return;
+    }
+    let names = rust_names::allocate(
+        events
+            .keys()
+            .map(|name| (name.clone(), rust_names::camel(name))),
+        &[],
+        true,
+    );
+    output.push_str("    export namespace Events {\n");
+    for (name, (_, member)) in events {
+        let MemberKind::Event { payload } = &member.definition else {
+            unreachable!("event")
+        };
+        writeln!(output, "      export const {} = new _fw.EventBinding<{}>(_BINDINGS, TYPE_ID, PACKAGE_FINGERPRINT, {});", names[&name], annotation(payload, paths), literal(&name)).unwrap();
     }
     output.push_str("    }\n");
 }
