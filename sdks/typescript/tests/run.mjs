@@ -14,6 +14,8 @@ import { runQueries } from "./queries.mjs";
 import { runWorldState } from "./world-state.mjs";
 import { runSchemaControl } from "./schema-control.mjs";
 import { runComponentAdapters } from "./component-adapters.mjs";
+import { runNativeExecution, startNodePlugin } from "./node-execution.mjs";
+import { runInvocation } from "./execution.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -22,13 +24,14 @@ assert(npmCli, "run through npm test so npm's exact CLI path is available");
 const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
 const tempRoot = path.resolve(tmpdir());
 const directory = await mkdtemp(path.join(tempRoot, "framework-typescript-"));
-let server, browser, host;
+let server, browser, host, browserPlugin;
 try {
   // Fresh compiler output, rather than a hand-authored lookalike or embedded application schemas.
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
     "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
     "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
-    "conformance/schemas/typescript/world.framework", "crates/sdk/tests/fixtures/sdk.framework"];
+    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework",
+    "crates/sdk/tests/fixtures/sdk.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
     "package foo:bar-baz@1.0.0; interface values { type count = u32; }",
@@ -58,22 +61,25 @@ try {
   generate("metadata", [metadata]);
   await writeFile(path.join(directory, "consumer.ts"), await readFile(new URL("consumer.ts", import.meta.url)));
   await writeFile(path.join(directory, "generated-consumer.ts"), await readFile(new URL("generated-consumer.ts", import.meta.url)));
+  await writeFile(path.join(directory, "native-consumer.ts"), await readFile(new URL("native-consumer.ts", import.meta.url)));
   await writeFile(path.join(directory, "tsconfig.json"), JSON.stringify({ compilerOptions: {
     target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", strict: true,
     lib: ["ES2022", "DOM"], types: [], noUnusedLocals: true, noUnusedParameters: true,
     outDir: "compiled", declaration: true, noEmitOnError: true,
-  }, files: ["consumer.ts", "generated-consumer.ts", "generated.ts", "clone.ts", "stale.ts", "stale-online.ts", "metadata.ts"] }));
+  }, files: ["consumer.ts", "generated-consumer.ts", "native-consumer.ts", "generated.ts", "clone.ts", "stale.ts", "stale-online.ts", "metadata.ts"] }));
   execFileSync(process.execPath, [path.join(sdkRoot, "node_modules/typescript/bin/tsc"), "-p", path.join(directory, "tsconfig.json")],
     { cwd: directory, stdio: "inherit" });
   await writeFile(path.join(directory, "entry.mjs"), 'export * from "@framework/world-sdk";\n');
   const sdk = await import(pathToFileURL(path.join(directory, "entry.mjs")).href);
+  await writeFile(path.join(directory, "native.mjs"), 'export * from "@framework/world-sdk/node";\n');
+  const native = await import(pathToFileURL(path.join(directory, "native.mjs")).href);
   const cbor = await import(pathToFileURL(path.join(directory, "node_modules/@framework/world-sdk/dist/cbor.js")).href);
   const generated = await import(pathToFileURL(path.join(directory, "compiled/generated.js")).href);
   const clone = await import(pathToFileURL(path.join(directory, "compiled/clone.js")).href);
   const staleBindings = await import(pathToFileURL(path.join(directory, "compiled/stale.js")).href);
   const staleOnline = await import(pathToFileURL(path.join(directory, "compiled/stale-online.js")).href);
-  const sessionResult = await runSessionEdges(sdk, cbor, bundle, { generated, clone, stale: staleOnline });
-  console.log(`Node session boundaries: ${sessionResult.checks} assertions`);
+  const sessionResult = await runSessionEdges(sdk, cbor, bundle, { generated, clone, stale: staleOnline, native });
+  console.log(`Node session boundaries: ${sessionResult.checks} shared; ${sessionResult.nativeChecks} native assertions`);
   const result = await run(sdk, bundle, fixtures);
   const { runGenerated } = await import("./generated.mjs");
   const generatedResult = runGenerated(sdk, generated, clone, staleBindings, fixtures);
@@ -98,6 +104,7 @@ try {
   routes.set("/world-state.mjs", ["text/javascript", await readFile(new URL("world-state.mjs", import.meta.url))]);
   routes.set("/schema-control.mjs", ["text/javascript", await readFile(new URL("schema-control.mjs", import.meta.url))]);
   routes.set("/component-adapters.mjs", ["text/javascript", await readFile(new URL("component-adapters.mjs", import.meta.url))]);
+  routes.set("/execution.mjs", ["text/javascript", await readFile(new URL("execution.mjs", import.meta.url))]);
   routes.set("/session.mjs", ["text/javascript", await readFile(new URL("session.mjs", import.meta.url))]);
   for (const name of ["generated", "clone", "stale", "stale-online"]) {
     // A native browser resolves the package import to the identical installed ESM core.
@@ -146,9 +153,17 @@ try {
   console.log(`Node real-runtime schema control: ${schemaResult.checks} assertions; Rust source/fingerprint roundtrip`);
   const adapterResult = await runComponentAdapters(sdk, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN, 1n);
   console.log(`Node real-runtime generated component/projection adapters: ${adapterResult.checks} assertions`);
-  const native = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
-  try { assert(native.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
-  finally { native.close(); }
+  const enableExecution = async handle => await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { lines.removeListener("line", next); reject(new Error("Rust readiness control timed out")); }, 10000);
+    const next = line => { if (line === `execution-ready-${handle}`) { clearTimeout(timer); lines.removeListener("line", next); resolve(); } };
+    lines.on("line", next); host.stdin.write(`execution ${handle}\n`);
+  });
+  await enableExecution(1);
+  const executionResult = await runNativeExecution(sdk, native, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN);
+  console.log(`Node execution/invocation: ${executionResult.checks} assertions`);
+  const nativeCheck = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
+  try { assert(nativeCheck.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
+  finally { nativeCheck.close(); }
   const originFree = await runBrowserRestrictions(sdk, cbor, runtimeUrl, [BROWSER_TOKEN]);
   console.log(`Origin-free browser credential restrictions: ${originFree.checks} assertions`);
   browser = await chromium.launch({ headless: true, ...(process.env.FRAMEWORK_BROWSER_CHANNEL ? { channel: process.env.FRAMEWORK_BROWSER_CHANNEL } : {}) });
@@ -161,7 +176,7 @@ try {
       generated: await import("/generated/generated.js"), clone: await import("/generated/clone.js"), stale: await import("/generated/stale-online.js"),
     });
   });
-  assert.deepEqual(browserSessions, sessionResult); assert.deepEqual(errors, []);
+  assert.deepEqual(browserSessions, { checks: sessionResult.checks, nativeChecks: 0 }); assert.deepEqual(errors, []);
   console.log(`Browser session boundaries: ${browserSessions.checks} assertions`);
   const browserOnline = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), { runOnline, BROWSER_TOKEN, runBrowserRestrictions } = await import("/online.mjs");
@@ -183,6 +198,19 @@ try {
   assert.deepEqual(browserOnline.world, worldResult);
   assert.deepEqual(browserOnline.schemas, schemaResult);
   assert.deepEqual(browserOnline.adapters, adapterResult);
+  await enableExecution(2);
+  browserPlugin = await startNodePlugin(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
+  const browserInvocation = await page.evaluate(async runtimeUrl => {
+    const sdk = await import("/sdk/index.js"), generated = await import("/generated/generated.js"), { runInvocation } = await import("/execution.mjs");
+    let nodeBlocked = false;
+    try { await import("/sdk/node.js"); } catch { nodeBlocked = true; }
+    if (!nodeBlocked || "register" in sdk) throw new Error("Node registration entry point must be unavailable to browsers");
+    return await runInvocation(sdk, generated, runtimeUrl, "typescript-conformance-browser-credential-00001", 2n);
+  }, runtimeUrl);
+  // Node's native suite includes this identical caller suite plus execution-owner checks.
+  assert.equal(browserInvocation.checks, (await runInvocation(sdk, generated, runtimeUrl, NATIVE_TOKEN, 2n)).checks);
+  console.log(`Browser to Node/Rust invocation: ${browserInvocation.checks} assertions`);
+  await browserPlugin.close(); browserPlugin = undefined;
   console.log(`Browser real-runtime generated component/projection adapters: ${browserOnline.adapters.checks} assertions`);
   await verifySources("browser", browserOnline.schemas);
   console.log(`Browser real-runtime schema control: ${browserOnline.schemas.checks} assertions; Rust source/fingerprint roundtrip`);
@@ -209,6 +237,7 @@ try {
   assert.deepEqual(browserGenerated, generatedResult); assert.deepEqual(errors, []);
   console.log(`Browser generated bindings: ${browserGenerated.checks} assertions`);
 } finally {
+  if (browserPlugin) await browserPlugin.close();
   if (host && host.exitCode === null) { host.stdin.destroy(); host.kill(); }
   if (browser) await browser.close();
   if (server) await new Promise(resolve => server.close(resolve));

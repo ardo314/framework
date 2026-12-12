@@ -139,6 +139,8 @@ fn cli_generates_typescript_and_keeps_inputs_and_existing_output_on_failure() {
     assert!(source.contains("export namespace demo_types_v1_0_0"));
     assert!(source.contains("class Reading extends _fw.ValueBinding"));
     assert!(source.contains("class Value extends _fw.ComponentBinding"));
+    assert!(source.contains("export interface Implementation"));
+    assert!(source.contains("class Client extends _fw.GeneratedCallable"));
     assert!(!source.contains('\r'));
     let temp = TempDirectory::new();
     let output = temp.0.join("bindings.ts");

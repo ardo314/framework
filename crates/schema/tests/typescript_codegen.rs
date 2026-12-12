@@ -38,7 +38,7 @@ fn typescript_generation_preserves_exact_versions_and_deterministic_names() {
 }
 
 #[test]
-fn metadata_only_typescript_modules_do_not_emit_unused_binding_tables() {
+fn executable_contract_tables_are_used_and_relationship_only_modules_omit_them() {
     let packages = compile_packages(&[SchemaSource {
         name: "empty",
         text: "package a:b@1.0.0; system processing; relationship parent;",
@@ -47,5 +47,11 @@ fn metadata_only_typescript_modules_do_not_emit_unused_binding_tables() {
     let generated = generate_typescript(&packages);
     assert!(generated.contains("export const SCHEMAS"));
     assert!(generated.contains("a:b@1.0.0/processing"));
-    assert!(!generated.contains("const _BINDINGS"));
+    assert!(generated.contains("new _fw.ExecutableContract<Implementation>(_BINDINGS"));
+    let packages = compile_packages(&[SchemaSource {
+        name: "relationship",
+        text: "package a:b@1.0.0; relationship parent;",
+    }])
+    .unwrap();
+    assert!(!generate_typescript(&packages).contains("const _BINDINGS"));
 }

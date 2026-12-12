@@ -2,11 +2,13 @@
 
 `@framework/world-sdk` is an ESM package for Node 22+ and modern browsers with
 BigInt, Web Crypto, structuredClone, TextEncoder/TextDecoder and DataView support.
-It has no runtime dependencies or Node-specific imports. It implements authenticated
+It has no runtime dependencies. The shared entry point has no Node-specific imports;
+`@framework/world-sdk/node` is a separate Node-only entry point in the same package.
+It implements authenticated
 inline WebSocket sessions, component state, structural queries, relationships,
 generated/dynamic ordinary values, persistent declarations, lifecycle targets and
-instance diagnostics and schema installation/source/refresh helpers. Invocation, execution,
-subscription/event, stream, HTTP transfer and blob-access APIs remain in
+instance diagnostics, schema control, ordinary invocation and Node implementation
+registration/dispatch. Subscription/event, stream, HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
 Build and pack the local distribution:
@@ -92,8 +94,8 @@ frame limits, including envelope overhead. No HTTP transfer profile is advertise
 Codec `limits` also bound reflection, envelopes and ordinary values (default 1 MiB).
 Session secrets are not exposed. Valid unsolicited lifecycle broadcasts are accepted
 without an observer API; unexpected notification/dispatch families or mismatched
-correlations close the session. Invocation, registration and subscription APIs are
-not exposed by this slice.
+correlations close the session. Dispatch and cancellation notifications are admitted
+only after the Node execution driver is installed; subscriptions remain unfinished.
 
 ## Structural queries and relationships
 
@@ -228,8 +230,8 @@ with `ProtocolError`. Host scan/row limits return `result_limit` without partial
 results. These methods accept the usual final request options; pass `undefined`
 as the entity to inspect all behaviours with options. Lifecycle replies and late
 diagnostic replies are validated before releasing request admission. Lifecycle
-broadcasts are accepted and validated; an observer API and implementation readiness
-reporting remain unfinished.
+broadcasts are accepted and validated; an observer API remains unfinished. Native
+implementation readiness reporting is available from the Node entry point below.
 
 ## Schema installation, sources and refresh
 
@@ -354,8 +356,9 @@ because generated code qualifies SDK types/helpers explicitly.
 Stream-bearing declarations are emitted with `never` at stream positions. Their
 ordinary codec helpers reject the entire stream-bearing schema, including an empty
 container with no handles; a later transient call API will supply those bindings.
-Executable declarations currently supply metadata only. Generated callable, event
-and registration adapters remain subsequent #22 slices. The SDK's
+Concrete executable namespaces export stateless `Implementation` contracts and a
+verified `CONTRACT`; behaviours/services also export ordinary callable `Client`
+classes. Generated event/stream adapters remain subsequent #22 slices. The SDK's
 `Bindings` table registers value conversions locally; it does not register execution
 or create persistent instances.
 
@@ -422,6 +425,107 @@ Component fields also reserve the inherited instance `set` method. With natural
 `set2` already present, field `set` becomes `set3`; static `get`/`query`/`remove`
 do not conflict with instance fields of those names. This is a replaceable naming
 policy; wire field identities are unchanged.
+
+## Ordinary invocation and Node implementations
+
+Generate a complete linked schema set as usual. For example, an installed package
+`example:plugin@1.0.0` could declare `service worker { add: func(left: u64, right: u64)
+-> u64; }`. Its generated namespace supplies `worker.Client`, `worker.Implementation`
+and `worker.CONTRACT`.
+
+```typescript
+import { Client, Capability, LifecycleAction } from "@framework/world-sdk";
+import { register, ready } from "@framework/world-sdk/node";
+import { example_plugin_v1_0_0 as schema } from "./bindings.js";
+
+const client = await Client.connect(runtimeUrl, credential, {
+  capabilities: [Capability.Read, Capability.Write, Capability.Execute,
+    Capability.Lifecycle, Capability.Invoke],
+});
+const world = await client.world(client.worldHandles[0]!);
+await world.declareService(schema.worker.TYPE_ID);
+const registration = await register(world, schema.worker.CONTRACT, {
+  add: (_context, left, right) => left + right,
+});
+try {
+  await world.lifecycle(LifecycleAction.Start);
+  await ready(world);
+  console.log(await new schema.worker.Client(world).add(2n, 3n)); // 5n
+} finally {
+  await registration.unregister();
+  client.close();
+}
+```
+
+Browsers import the shared root and generated module to invoke the same service;
+they request Invoke and remain subject to the host grant. The `./node` export uses
+the Node module condition and a Node builtin, so browser loaders cannot load it.
+The host still enforces Execute independently of SDK exports: browser credentials
+and any Origin-bearing connection cannot register or report readiness, even with raw
+frames/native credentials. Invoke is separate from Execute.
+
+Generated clients expose inherited functions with typed positional arguments and
+typed ordinary results, converting nominal models through their local binding table.
+No-return functions use `void` in typed implementations/clients; dynamic calls use
+the empty tuple `[]`. IDL `Result` values remain ordinary values; framework failures
+reject with `RemoteError`. For example, an implementation returning
+`result<u64,string>` can return `new Result<bigint,string>(false, "domain")`.
+Function names that collide with `constructor` or Promise's `then` get deterministic
+suffixes, preserving natural suffixed names. Stream positions remain `never`; the
+ordinary client rejects an entire stream-bearing signature, including empty containers.
+
+Dynamic callers use `world.callable(concreteId, entity?).call(method, arguments?,
+options?)`. A behaviour requires an entity from this world/session; a service has
+no entity argument. Interfaces and systems are not invocation targets. Both paths
+use exact concrete fingerprints, parameter/result codecs and a captured world context.
+Invocation requires a declared instance, running world, ready current owner and
+available host capacity. No interface provider selection or automatic replay occurs.
+
+Node `register(world, concreteId, handler, options?)` also supports a dynamic handler
+`(context, method, arguments) => valueOrPromise`. The generated overload accepts a
+`CONTRACT` and an exact plain object of method functions. It verifies package/dependency
+fingerprints and snapshots those functions. Generated methods have `this: void`;
+execution receives context explicitly. `CallContext` contains `world`, captured
+`codec`, optional behaviour `entity`, concrete identity, `signal` and `deadlineMs`.
+Return values are validated before sending; exceptions/invalid values produce a
+bounded generic `implementation_error`, without forwarding arbitrary exception text.
+
+Registration uses RegisterChecked and has no unchecked fallback. It never installs
+schemas or creates persistent instances; declare services/systems separately.
+`Registration.active`/`status` expose local ownership and the returned lifecycle
+snapshot. `unregister()` blocks new calls while admitted calls retain their original
+immutable handler. Replacement requires a fresh session in this SDK, including after
+unregistering, so a late dispatch cannot bind to a different handler. A lost/ambiguous
+registration or unregistration completion closes the connection to release ownership.
+Definite server registration refusals leave the session usable. Closing releases all
+registrations and requests cancellation of active handlers. Nothing restores ownership
+or readiness automatically on reconnect. System registration supplies ownership only;
+plugins still own scheduling.
+
+`ready(world, options?)` inspects the current generation and reports Ready.
+`reportLifecycle(world, lifecycleStatus, PluginState, message?, options?)` reports a
+specific scoped generation, with the same message bounds as diagnostics. A concurrent
+lifecycle change can return `stale_lifecycle`; the application must inspect and decide
+again. Lifecycle changes reset readiness, and this SDK does not automatically acknowledge
+new targets. Readiness reports express cooperative status independently of availability.
+
+`InvokeOptions` adds `deadlineMs` (positive u32, default 30000) for the host's deadline.
+The existing `timeoutMs` is the local wait limit (default 10000), and `signal` cancels
+the wait. Local timeout/abort sends a correlated CancelCall using reserved admission;
+already-sent calls retain their ordinary slot until reply/disconnect. Host stop,
+deadline, caller disconnect and explicit cancellation reach the owner's cooperative
+AbortSignal. Pause permits existing work to finish. Cancellation cannot undo earlier
+effects; late results acknowledge completion but cannot revive a retired caller wait.
+
+Application handlers run outside socket reading and can await nested/self calls.
+Admission fails immediately when ordinary slots are full. The native driver bounds
+its immutable registration table to 64 entries per session and active dispatches to
+32; eight request slots are reserved for execution/cancellation controls. Control
+overflow, malformed dispatch/cancellation or an undeliverable completion closes the
+session. Oversized ordinary results fail the call when a bounded error fits. These
+are replaceable SDK resource policies. Only the inline ordinary profile is advertised;
+Node registration rejects contracts containing stream-bearing methods until stream
+support is implemented. No HTTP transfer or live-stream capability is implied.
 
 ## Reflection and value encoding
 
@@ -538,7 +642,8 @@ browser credentials cannot execute even without Origin, and browser Origins rest
 native credentials too. A deterministic faulty peer tests malformed handshakes and
 envelopes, out-of-order replies, wrong correlation, negotiated admission, buffered
 output, late timeout/cancellation replies, disconnect cleanup and lifecycle broadcasts
-in both JavaScript environments. No registration or invocation SDK API is claimed.
+in both JavaScript environments. Native execution has separate installed-package
+and malformed-peer acceptance.
 
 Query/relationship acceptance in both environments covers all/any/none predicates,
 entity restrictions, inherited persistent behaviour presence, ordered optional/duplicate
@@ -573,6 +678,14 @@ type errors. Faulty peers verify pre-I/O contract checks for absent/empty result
 lookalike rejection, projection-array snapshots, malformed typed replies and old
 in-flight generated-column contexts after refresh. Rust CLI/naming acceptance and
 installed-consumer positive/negative types cover the generator boundary.
+
+Execution acceptance uses real Node/Rust nested callbacks, Node-owned behaviours,
+service replacement with original-owner completion, readiness failure/reset, pause,
+stop, deadlines, cancellation, caller/callee disconnect and saturated nested admission.
+Browsers invoke both Node and Rust and cannot import the Node entry point. Forged-peer
+tests cover checked registration, dispatch identities/contracts/worlds, cooperative
+cancellation, bounds/overflow, generic failures, registration uncertainty, inline
+result limits and cancellation admission when ordinary slots are full.
 
 The runner also invokes `generate-typescript` on fresh linked/multi-version schemas,
 compiles its output and a consumer with positive/negative type checks, and executes

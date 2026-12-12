@@ -5,8 +5,14 @@ use crate::{CompiledPackages, DeclarationKind, MemberKind, ValueType, rust_names
 /// Generates a TypeScript ESM module of typed ordinary values and exact local contracts.
 ///
 /// The complete linked input becomes one module. Its top-level await verifies canonical
-/// reflection before exposing bindings; online SDK adapters are separate work.
+/// reflection before exposing value, component and ordinary callable contracts.
 pub fn generate_typescript(packages: &CompiledPackages) -> String {
+    let graph: BTreeMap<_, _> = packages
+        .packages()
+        .iter()
+        .flat_map(|p| p.schema().declarations.iter())
+        .map(|d| (d.id.clone(), d.clone()))
+        .collect();
     let package_names = rust_names::allocate(
         packages.packages().iter().map(|p| {
             let (base, version) = p
@@ -50,7 +56,21 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
                     .iter()
                     .filter(|m| m.definition.is_value())
                     .map(|m| (m.name.clone(), rust_names::camel(&m.name))),
-                &["Value", "TYPE_ID", "PACKAGE_FINGERPRINT"],
+                if matches!(
+                    declaration.kind,
+                    DeclarationKind::Behaviour | DeclarationKind::Service | DeclarationKind::System
+                ) {
+                    &[
+                        "Value",
+                        "TYPE_ID",
+                        "PACKAGE_FINGERPRINT",
+                        "Client",
+                        "Implementation",
+                        "CONTRACT",
+                    ]
+                } else {
+                    &["Value", "TYPE_ID", "PACKAGE_FINGERPRINT"]
+                },
                 true,
             );
             for (name, mapped) in &names {
@@ -79,8 +99,13 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
     output.push_str("]);\n");
     if packages.packages().iter().any(|p| {
         p.schema().declarations.iter().any(|d| {
-            d.kind == DeclarationKind::Component
-                || d.members.iter().any(|m| m.definition.is_value())
+            matches!(
+                d.kind,
+                DeclarationKind::Component
+                    | DeclarationKind::Behaviour
+                    | DeclarationKind::Service
+                    | DeclarationKind::System
+            ) || d.members.iter().any(|m| m.definition.is_value())
         })
     }) {
         output.push_str("const _BINDINGS = new _fw.Bindings(SCHEMAS);\n");
@@ -180,6 +205,12 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
                 );
                 registrations.push((format!("{path}.{name}"), mapping));
             }
+            if matches!(
+                declaration.kind,
+                DeclarationKind::Behaviour | DeclarationKind::Service | DeclarationKind::System
+            ) {
+                emit_executable(&mut output, declaration, &graph, &paths);
+            }
             output.push_str("  }\n");
         }
         output.push_str("}\n\n");
@@ -276,6 +307,88 @@ fn emit_class(
         .collect::<Vec<_>>()
         .join(", ");
     writeln!(output, "      constructor(fields: {fields}) {{\n        super();\n        _fw.initializeValue(this, fields, [{names}]);\n      }}\n      static fromDynamic(value: unknown, codec: _fw.ValueCodec): {name} {{ return _BINDINGS.fromDynamic({name}, value, codec); }}\n      static decode(codec: _fw.ValueCodec, data: _fw.Bytes): {name} {{ return _BINDINGS.decode({name}, codec, data); }}\n    }}").unwrap();
+}
+
+fn emit_executable(
+    output: &mut String,
+    declaration: &crate::CanonicalDeclaration,
+    graph: &BTreeMap<String, crate::CanonicalDeclaration>,
+    paths: &BTreeMap<String, String>,
+) {
+    let functions = crate::codegen_methods::functions(declaration, graph);
+    let names = rust_names::allocate(
+        functions.keys().map(|name| {
+            let pascal = rust_names::camel(name);
+            (
+                name.clone(),
+                format!("{}{}", pascal[..1].to_ascii_lowercase(), &pascal[1..]),
+            )
+        }),
+        &["constructor", "then"],
+        true,
+    );
+    if functions.is_empty() {
+        output.push_str("    export type Implementation = _fw.EmptyFields;\n");
+    } else {
+        output.push_str("    export interface Implementation {\n");
+    }
+    for (name, (_, member)) in &functions {
+        let MemberKind::Function { parameters, result } = &member.definition else {
+            unreachable!("function")
+        };
+        let arguments = parameters
+            .iter()
+            .map(|p| annotation(&p.value, paths))
+            .enumerate()
+            .map(|(i, ty)| format!("arg{i}: {ty}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let arguments = if arguments.is_empty() {
+            String::new()
+        } else {
+            format!(", {arguments}")
+        };
+        writeln!(output, "      readonly {}: (this: void, context: _fw.CallContext{arguments}) => _fw.Awaitable<{}>;", names[name],
+            result.as_ref().map_or_else(|| "void".into(), |r| annotation(r, paths))).unwrap();
+    }
+    if !functions.is_empty() {
+        output.push_str("    }\n");
+    }
+    let mapping = functions
+        .keys()
+        .map(|name| format!("{}: {}", literal(name), literal(&names[name])))
+        .collect::<Vec<_>>()
+        .join(", ");
+    writeln!(output, "    export const CONTRACT = new _fw.ExecutableContract<Implementation>(_BINDINGS, TYPE_ID, PACKAGE_FINGERPRINT, {{{mapping}}});").unwrap();
+    if declaration.kind == DeclarationKind::System {
+        return;
+    }
+    output.push_str("    export class Client extends _fw.GeneratedCallable {\n      constructor(world: _fw.World, entity?: _fw.Entity) { super(world, CONTRACT, entity); }\n");
+    for (name, (_, member)) in &functions {
+        let MemberKind::Function { parameters, result } = &member.definition else {
+            unreachable!("function")
+        };
+        let arguments = parameters
+            .iter()
+            .enumerate()
+            .map(|(i, p)| format!("arg{i}: {}", annotation(&p.value, paths)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let prefix = if arguments.is_empty() {
+            String::new()
+        } else {
+            format!("{arguments}, ")
+        };
+        let values = (0..parameters.len())
+            .map(|i| format!("arg{i}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let result = result
+            .as_ref()
+            .map_or_else(|| "void".into(), |r| annotation(r, paths));
+        writeln!(output, "      async {}({prefix}options: _fw.InvokeOptions = {{}}): Promise<{result}> {{ return await this._invoke({}, [{values}], options) as {result}; }}", names[name], literal(name)).unwrap();
+    }
+    output.push_str("    }\n");
 }
 
 fn choices(cases: &[String]) -> String {
