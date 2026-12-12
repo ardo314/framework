@@ -7,6 +7,45 @@ use std::sync::{
 };
 
 pub const WORKER: &str = "test:typescript-streams@1.0.0/worker";
+pub async fn verify_node(world: framework_sdk::RemoteWorld) -> Result<()> {
+    for (method, expected) in [("duplex", 552u64), ("nested", 576), ("self", 576)] {
+        let mut call = world
+            .callable("test:typescript-streams@1.0.0/node-worker", None)?
+            .start(
+                method,
+                Value::Tuple(vec![Value::U64(1)]),
+                std::time::Duration::from_secs(10),
+            )
+            .await?;
+        let scope = call.streams().await?.ok_or(Error::Value)?;
+        if call.wait().await?.value != Value::U64(1) {
+            return Err(Error::Value);
+        }
+        let mut sender = scope.sender(1).await.map_err(|_| Error::Value)?;
+        let mut receiver = scope.receiver(1).await.map_err(|_| Error::Value)?;
+        let producer_world = world.clone();
+        let producing = tokio::spawn(async move {
+            for value in 0u64..24 {
+                sender
+                    .send(producer_world.encode_value(&value)?)
+                    .await
+                    .map_err(|_| Error::Value)?;
+            }
+            sender.close().await.map_err(|_| Error::Value)
+        });
+        let mut total = 0u64;
+        while let Some(bytes) = receiver.recv().await.map_err(|_| Error::Value)? {
+            total = total
+                .checked_add(world.decode_value::<u64>(&bytes)?)
+                .ok_or(Error::Value)?;
+        }
+        producing.await.map_err(|_| Error::Value)??;
+        if total != expected || scope.ended().await != "completed" {
+            return Err(Error::Value);
+        }
+    }
+    Ok(())
+}
 pub async fn handle(
     context: CallContext,
     method: String,

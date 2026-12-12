@@ -249,6 +249,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         {
             let handle: u64 = handle.parse()?;
             match action {
+                "stream-node-verify" => {
+                    streams::verify_node(plugin.world(handle).await?).await?;
+                }
                 "stream-unregister" => {
                     stream_registrations
                         .remove(&handle)

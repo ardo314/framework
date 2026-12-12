@@ -25,6 +25,8 @@ import { startEventOwner } from "./node-events.mjs";
 import { runCallValues } from "./call-values.mjs";
 import { runStreams } from "./streams.mjs";
 import { runStreamEdges } from "./streams-peer.mjs";
+import { startStreamOwner, runNodeStreamExtra } from "./node-streams.mjs";
+import { runCalleeEdges } from "./stream-callee-peer.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -33,7 +35,7 @@ assert(npmCli, "run through npm test so npm's exact CLI path is available");
 const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
 const tempRoot = path.resolve(tmpdir());
 const directory = await mkdtemp(path.join(tempRoot, "framework-typescript-"));
-let server, browser, host, browserPlugin, eventOwner, hostError = "";
+let server, browser, host, browserPlugin, eventOwner, streamOwner, hostError = "";
 try {
   // Fresh compiler output, rather than a hand-authored lookalike or embedded application schemas.
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
@@ -100,6 +102,8 @@ try {
   console.log(`Node transient call values: ${callValues.checks} assertions; ${rustCalls.length} Rust decode/re-encode cases`);
   const streamEdges = await runStreamEdges(sdk, cbor, bundle);
   console.log(`Node stream boundaries: ${streamEdges.checks} assertions`);
+  const calleeEdges = await runCalleeEdges(sdk, native, cbor, bundle);
+  console.log(`Node stream callee boundaries: ${calleeEdges.checks} assertions`);
   const result = await run(sdk, bundle, fixtures);
   const { runGenerated } = await import("./generated.mjs");
   const generatedResult = runGenerated(sdk, generated, clone, staleBindings, fixtures);
@@ -203,6 +207,13 @@ try {
   });
   const streamsResult = await runStreams(sdk, runtimeUrl, NATIVE_TOKEN, 1n, streamHostControl);
   console.log(`Node live stream callers: ${streamsResult.checks} assertions`);
+  streamOwner = await startStreamOwner(sdk, native, runtimeUrl, NATIVE_TOKEN, 1n);
+  const nodeOwnedStreams = await runStreams(sdk, runtimeUrl, NATIVE_TOKEN, 1n, streamOwner.control, "test:typescript-streams@1.0.0/node-worker");
+  const streamExtra = await runNodeStreamExtra(sdk, streamOwner, runtimeUrl, NATIVE_TOKEN, 1n);
+  await streamHostControl("stream-node-verify", "1");
+  assert.deepEqual(streamOwner.failures, []);
+  console.log(`Node stream implementations: ${nodeOwnedStreams.checks} caller; ${streamExtra.checks} nested/self/behaviour assertions; Rust caller verified`);
+  await streamOwner.close(); streamOwner = undefined;
   const nativeCheck = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
   try { assert(nativeCheck.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
   finally { nativeCheck.close(); }
@@ -292,6 +303,18 @@ try {
   }, runtimeUrl);
   assert.deepEqual(browserStreams, streamsResult); assert.deepEqual(errors, []);
   console.log(`Browser live stream callers: ${browserStreams.checks} assertions`);
+  streamOwner = await startStreamOwner(sdk, native, runtimeUrl, NATIVE_TOKEN, 2n);
+  await page.exposeFunction("nodeStreamControl", action => streamOwner.control(action));
+  const browserNodeStreams = await page.evaluate(async runtimeUrl => {
+    const { runStreams } = await import("/streams.mjs");
+    return await runStreams(await import("/sdk/index.js"), runtimeUrl, "typescript-conformance-browser-credential-00001", 2n,
+      globalThis.nodeStreamControl, "test:typescript-streams@1.0.0/node-worker");
+  }, runtimeUrl);
+  assert.deepEqual(browserNodeStreams, nodeOwnedStreams); assert.deepEqual(errors, []);
+  await runNodeStreamExtra(sdk, streamOwner, runtimeUrl, NATIVE_TOKEN, 2n);
+  await streamHostControl("stream-node-verify", "2"); assert.deepEqual(streamOwner.failures, []);
+  console.log(`Browser to Node stream implementations: ${browserNodeStreams.checks} assertions; Rust caller verified`);
+  await streamOwner.close(); streamOwner = undefined;
   browserPlugin = await startNodePlugin(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
   const browserInvocation = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), generated = await import("/generated/generated.js"), { runInvocation } = await import("/execution.mjs");
@@ -331,9 +354,11 @@ try {
   assert.deepEqual(browserGenerated, generatedResult); assert.deepEqual(errors, []);
   console.log(`Browser generated bindings: ${browserGenerated.checks} assertions`);
 } catch (error) {
+  if (streamOwner) console.error(`Node stream owner failures: ${streamOwner.failures.join("; ")}`);
   if (hostError) console.error(`Rust host stderr: ${hostError}`);
   throw error;
 } finally {
+  if (streamOwner) await streamOwner.close();
   if (eventOwner) await eventOwner.close();
   if (browserPlugin) await browserPlugin.close();
   if (host && host.exitCode === null) { host.stdin.destroy(); host.kill(); }

@@ -1,4 +1,5 @@
-import { register, ready, reportLifecycle, publish } from "@framework/world-sdk/node";
+import { register, registerStreaming, ready, reportLifecycle, publish } from "@framework/world-sdk/node";
+import type { StreamHandler } from "@framework/world-sdk/node";
 import { PluginState, Result } from "@framework/world-sdk";
 import type { World } from "@framework/world-sdk";
 import { test_typescript_execution_v1_0_0 as schema, test_sdk_v1_0_0 as sdk, test_typescript_events_v1_0_0 as events } from "./generated.js";
@@ -32,3 +33,18 @@ await publish(source, new events.base.Reading({ value: 1n, owner: world.entity(1
 await publish(source, { value: 1n, owner: world.entity(1n) });
 // @ts-expect-error payload inference cannot widen the typed event source
 await publish(events.base.Events.Tick.source(world, events.node_emitter.TYPE_ID), "wrong");
+const streaming: StreamHandler = async (context, method, args) => {
+  if (!context.streams) return 0n;
+  if (method === "input") {
+    const id = args[0]; if (typeof id !== "bigint") throw Error("expected handle");
+    let sum = 0n;
+    for await (const item of await context.streams.receiver(id)) {
+      if (typeof item !== "bigint") throw Error("expected integer"); sum += item;
+    }
+    return sum;
+  }
+  return 1n;
+};
+await registerStreaming(world, "test:typescript-streams@1.0.0/node-worker", streaming);
+// @ts-expect-error generated stream implementation contracts are not accepted by the dynamic registration API
+await registerStreaming(world, schema.node_worker.CONTRACT, streaming);

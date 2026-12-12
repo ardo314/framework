@@ -4,8 +4,8 @@ import { textBytes } from "./cbor.js";
 import type { Wire } from "./cbor.js";
 import type { RequestOptions, World } from "./client.js";
 import { BusyError, CancelledError, ProtocolError, RemoteError, ValueError } from "./errors.js";
-import { functionSignature, methods, signature } from "./invocation.js";
-import type { CallContext, Handler } from "./invocation.js";
+import { functionSignature, methods, signature, transientSignature } from "./invocation.js";
+import type { Awaitable, CallContext, Handler } from "./invocation.js";
 import { array, bytes, check, uint } from "./protocol.js";
 import { sessionFor } from "./session-control.js";
 import type { ExecutionDriver, SessionControl } from "./session-control.js";
@@ -15,12 +15,16 @@ import type { LifecycleStatus } from "./world-state.js";
 import { ExecutableContract } from "./executable-bindings.js";
 import { eventBytes, eventState } from "./events.js";
 import type { EventSource } from "./events.js";
+import type { CalleeStreams, StreamScope } from "./streams.js";
+export interface StreamCallContext extends CallContext { readonly streams: StreamScope | undefined; }
+export type StreamHandler = (context: StreamCallContext, method: string, arguments_: readonly unknown[]) => Awaitable<unknown>;
 export async function publish<T>(source: EventSource<T>, payload: NoInfer<T>, options?: RequestOptions): Promise<void> {
   const state = eventState(source), data = eventBytes(source, payload);
   await sessionFor(state.world).request(state.world.scope.world, 27, [state.body, data], options, body => { array(body, 0); });
 }
 if (!versions.node) throw new ValueError("native execution requires Node");
-interface Entry { world: World; concrete: string; handler: Handler; active: boolean; status: LifecycleStatus | undefined; }
+interface Entry { world: World; concrete: string; handler: Handler; streaming: boolean; active: boolean; status: LifecycleStatus | undefined; }
+interface Incoming { world: bigint; abort: AbortController; streaming: boolean; finished: boolean; terminal: boolean; acknowledged: boolean; }
 const KEY = Symbol("registration"), drivers = new WeakMap<SessionControl, NativeExecution>();
 export class Registration {
   #entry: Entry; #session: SessionControl; #unregistering: Promise<void> | undefined;
@@ -44,17 +48,19 @@ export class Registration {
 }
 class NativeExecution implements ExecutionDriver {
   #session: SessionControl; #entries = new Map<string, Entry>();
-  #incoming = new Map<bigint, { world: bigint; abort: AbortController }>(); #last = 0n;
+  #incoming = new Map<bigint, Incoming>(); #retired = new Map<bigint, { world: bigint; acknowledged: boolean }>(); #last = 0n;
   constructor(session: SessionControl) { this.#session = session; session.setExecution(this); }
-  async register(world: World, concrete: string, handler: Handler, options: RequestOptions): Promise<Registration> {
+  async register(world: World, concrete: string, handler: Handler, options: RequestOptions, streaming = false): Promise<Registration> {
     const kind = world.schemas.declaration(concrete).kind;
     if (!["behaviour", "service", "system"].includes(kind) || typeof handler !== "function") throw new ValueError("expected a concrete executable and handler");
-    // This ordinary slice cannot own partially supported stream contracts.
-    for (const method of methods(world.schemas, concrete).values()) functionSignature(world.schemas, method);
+    for (const method of methods(world.schemas, concrete).values()) {
+      if (streaming) transientSignature(world.schemas, method); else functionSignature(world.schemas, method);
+    }
     const key = `${world.scope.world}/${concrete}`;
     if (this.#entries.has(key)) throw new ValueError("immutable handler replacement requires a fresh session");
     if (this.#entries.size >= 64) throw new BusyError("registration limit");
-    const entry: Entry = { world, concrete, handler, active: false, status: undefined }; this.#entries.set(key, entry);
+    const entry: Entry = { world, concrete, handler, streaming, active: false, status: undefined };
+    if (streaming) this.#session.streams.enableCallee(world); this.#entries.set(key, entry);
     const registration = new Registration(KEY, entry, this.#session);
     try {
       await this.#session.request(world.scope.world, 34, [concrete, world.schemas.fingerprint(concrete)], options, body => {
@@ -62,8 +68,10 @@ class NativeExecution implements ExecutionDriver {
       }, true);
       return registration;
     } catch (error) {
-      if (error instanceof RemoteError || error instanceof BusyError || error instanceof ValueError) this.#entries.delete(key);
-      else this.#session.close();
+      if (error instanceof RemoteError || error instanceof BusyError || error instanceof ValueError) {
+        this.#entries.delete(key);
+        if (![...this.#entries.values()].some(entry => entry.streaming && entry.world === world)) this.#session.streams.disableCallee(world);
+      } else this.#session.close();
       throw error;
     }
   }
@@ -74,26 +82,51 @@ class NativeExecution implements ExecutionDriver {
     check(selected.length === (target === 0n ? 1 : 0));
     check(typeof fields[2] === "string" && typeof fields[3] === "string" && typeof fields[4] === "string");
     const entry = this.#entries.get(`${world}/${fields[2]}`); check(entry, "dispatch has no immutable handler");
-    const codec = entry.world.codec, expected = target === 0n ? "behaviour" : "service";
+    let codec = entry.world.codec; const expected = target === 0n ? "behaviour" : "service";
     check(codec.schemas.declaration(entry.concrete).kind === expected && codec.schemas.fingerprint(entry.concrete) === fields[3], "dispatch contract mismatch");
     const entity = selected.length ? new Entity(entry.world.scope, uint(selected[0], undefined, true)) : undefined;
     const deadlineMs = Number(uint(fields[6], 0xffffffffn, true)), payload = bytes(fields[5]), abort = new AbortController();
-    const context: CallContext = Object.freeze({ world: entry.world, codec, entity, concrete: entry.concrete, signal: abort.signal, deadlineMs });
-    this.#incoming.set(id, { world, abort });
+    const incoming: Incoming = { world, abort, streaming: false, finished: false, terminal: false, acknowledged: false };
+    this.#incoming.set(id, incoming);
+    let bridge: CalleeStreams | undefined;
+    if (entry.streaming) {
+      const member = methods(codec.schemas, entry.concrete).get(fields[4]); check(member, "unknown streaming dispatch method");
+      const shape = transientSignature(codec.schemas, member);
+      if (shape.streaming) {
+        incoming.streaming = true;
+        bridge = this.#session.streams.attachCallee(world, id, shape.parameters, payload, (reason, authoritative) => {
+          if (reason !== "completed" && !abort.signal.aborted) abort.abort(reason);
+          if (authoritative) { incoming.terminal = true; if (incoming.finished) this.#retire(id, incoming); }
+        });
+        codec = bridge.codec;
+      } else check(!this.#session.streams.hasCallee(world, id), "ordinary method received a stream scope");
+    } else check(!this.#session.streams.hasCallee(world, id), "ordinary registration received a stream scope");
+    const context: CallContext = Object.freeze({ world: entry.world, codec, entity, concrete: entry.concrete, signal: abort.signal, deadlineMs,
+      ...(entry.streaming ? { streams: bridge?.scope } : {}) });
     // Application work is detached from socket reading, including nested/self calls.
-    void this.#run(id, entry, context, fields[4], payload);
+    void this.#run(id, entry, context, fields[4], payload, incoming, bridge);
   }
-  async #run(id: bigint, entry: Entry, context: CallContext, method: string, payload: Uint8Array): Promise<void> {
+  #retire(id: bigint, incoming: Incoming): void {
+    this.#incoming.delete(id);
+    if (incoming.streaming && !this.#session.closed) {
+      if (this.#retired.size >= 64) this.#retired.delete(this.#retired.keys().next().value!);
+      this.#retired.set(id, { world: incoming.world, acknowledged: incoming.acknowledged });
+    }
+  }
+  async #run(id: bigint, entry: Entry, context: CallContext, method: string, payload: Uint8Array, incoming: Incoming, bridge?: CalleeStreams): Promise<void> {
     let kind: 1 | 2 = 1, body: Wire;
     try {
-      const shape = signature(context.codec.schemas, context.concrete, method);
-      const arguments_ = context.codec.decode(shape.parameters, payload) as unknown[];
+      const member = methods(context.codec.schemas, context.concrete).get(method); check(member);
+      const shape = entry.streaming ? transientSignature(context.codec.schemas, member) : signature(context.codec.schemas, context.concrete, method);
+      const arguments_ = bridge ? bridge.arguments : context.codec.decode(shape.parameters, payload) as unknown[];
       const value = await Promise.resolve().then(() => {
         if (context.signal.aborted) throw new ValueError("dispatch cancelled before execution");
         return entry.handler(context, method, arguments_);
       });
-      body = [context.codec.encode(shape.result, value)];
+      body = [bridge ? bridge.encode(shape.result, value) : context.codec.encode(shape.result, value)];
     } catch { kind = 2; body = ["implementation_error", "implementation failed"]; }
+    if (incoming.streaming && context.signal.aborted) { kind = 2; body = ["cancelled", "stream invocation cancelled"]; incoming.acknowledged = true; }
+    bridge?.replied();
     try { this.#session.respond(id, context.world.scope.world, kind, body); }
     catch (error) {
       // Local frame preparation can reject a finite result that fits its codec
@@ -103,16 +136,25 @@ class NativeExecution implements ExecutionDriver {
         catch { this.#session.close(); }
       } else this.#session.close();
     }
-    finally { this.#incoming.delete(id); }
+    finally { incoming.finished = true; if (!incoming.streaming || incoming.terminal) this.#retire(id, incoming); }
   }
   cancel(world: bigint, body: Wire): void {
     const fields = array(body, 2), id = uint(fields[0], undefined, true); check(id <= this.#last && typeof fields[1] === "string");
     const call = this.#incoming.get(id);
-    if (call) { check(call.world === world, "cancellation world mismatch"); if (!call.abort.signal.aborted) call.abort.abort(fields[1]); }
+    const retired = this.#retired.get(id);
+    if (call) {
+      check(call.world === world, "cancellation world mismatch"); if (!call.abort.signal.aborted) call.abort.abort(fields[1]);
+      if (call.streaming && call.finished && !call.acknowledged) {
+        call.acknowledged = true; this.#session.respond(id, world, 2, ["cancelled", "stream invocation cancelled"]);
+      }
+    } else if (retired) {
+      check(retired.world === world, "retired stream cancellation world mismatch");
+      if (!retired.acknowledged) { retired.acknowledged = true; this.#session.respond(id, world, 2, ["cancelled", "stream invocation cancelled"]); }
+    }
   }
   close(): void {
     for (const entry of this.#entries.values()) entry.active = false;
-    for (const call of this.#incoming.values()) call.abort.abort("transport_disconnected"); this.#incoming.clear();
+    for (const call of this.#incoming.values()) call.abort.abort("transport_disconnected"); this.#incoming.clear(); this.#retired.clear();
   }
 }
 export function register<I>(world: World, contract: ExecutableContract<I>, implementation: NoInfer<I>, options?: RequestOptions): Promise<Registration>;
@@ -126,6 +168,13 @@ export async function register(world: World, target: string | ExecutableContract
   const session = sessionFor(world); let driver = drivers.get(session);
   if (!driver) { driver = new NativeExecution(session); drivers.set(session, driver); }
   return await driver.register(world, concrete, handler, options);
+}
+export async function registerStreaming(world: World, concrete: string, handler: StreamHandler, options: RequestOptions = {}): Promise<Registration> {
+  if (options.signal instanceof AbortSignal && options.signal.aborted) throw new CancelledError("registration cancelled before send");
+  if (typeof concrete !== "string" || typeof handler !== "function") throw new ValueError("expected a concrete ID and dynamic stream handler");
+  const session = sessionFor(world); let driver = drivers.get(session);
+  if (!driver) { driver = new NativeExecution(session); drivers.set(session, driver); }
+  return await driver.register(world, concrete, (context, method, arguments_) => handler(context as StreamCallContext, method, arguments_), options, true);
 }
 export async function reportLifecycle(world: World, request: LifecycleStatus, status: PluginState, message = "", options: RequestOptions = {}): Promise<void> {
   if (request?.scope !== world.scope || typeof request.generation !== "bigint" || request.generation < 0n || request.generation >= 1n << 64n
