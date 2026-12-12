@@ -34,6 +34,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             name: "execution.framework",
             text: include_str!("../../../conformance/schemas/typescript/execution.framework"),
         },
+        SchemaSource {
+            name: "events.framework",
+            text: include_str!("../../../conformance/schemas/typescript/events.framework"),
+        },
     ])?;
     let mut store = WorldStore::new()?;
     let first = store.create_world()?;
@@ -87,11 +91,34 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // and cooperative reports without implementing/registering any TypeScript provider.
     let (plugin, mut events) = Client::connect(&url, TOKEN, &caps, Default::default()).await?;
     let enabled = Arc::new(Mutex::new(BTreeSet::new()));
+    let received_events = Arc::new(Mutex::new(BTreeSet::new()));
+    let observed_events = received_events.clone();
     let ready_worlds = enabled.clone();
     let event_plugin = plugin.clone();
     let drain = tokio::spawn(async move {
         while let Some(event) = events.recv().await {
             if let framework_sdk::Diagnostic::Notification(notification) = event {
+                if notification.frame.operation == protocol::op::APPLICATION_EVENT {
+                    if let Some(handle) = notification.frame.world {
+                        if let Ok(world) = event_plugin.world(handle).await {
+                            if let Ok(Value::Tuple(fields)) = world.decode_notification(
+                                &notification,
+                                &protocol::event_notification_type(),
+                            ) {
+                                if let Some(Value::Bytes(payload)) = fields.get(2) {
+                                    if matches!(
+                                        world.decode_dynamic(&protocol::primitive("u64"), payload),
+                                        Ok(Value::U64(u64::MAX))
+                                    ) {
+                                        if let Ok(mut seen) = observed_events.lock() {
+                                            seen.insert(handle);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 if notification.frame.operation == 100 {
                     if let Some(handle) = notification.frame.world {
                         if ready_worlds
@@ -130,6 +157,38 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .register("test:typescript-execution@1.0.0/rust-worker", execution)
                 .await?,
         );
+        world
+            .declare_service("test:typescript-events@1.0.0/rust-emitter")
+            .await?;
+        registrations.push(
+            world
+                .register("test:typescript-events@1.0.0/rust-emitter", emit_event)
+                .await?,
+        );
+        world
+            .declare_service("test:typescript-events@1.0.0/node-emitter")
+            .await?;
+        let reflection = world.reflection()?;
+        let package = reflection
+            .iter()
+            .find(|p| p.schema().package == "test:typescript-events@1.0.0")
+            .ok_or("event package missing")?;
+        let source = framework_transport::EventSource {
+            target: 1,
+            entity: None,
+            concrete: "test:typescript-events@1.0.0/node-emitter".into(),
+            fingerprint: package.fingerprint().into(),
+            contract: "test:typescript-events@1.0.0/base".into(),
+            contract_fingerprint: package.fingerprint().into(),
+            event: "tick".into(),
+        };
+        world
+            .request_raw(
+                protocol::op::SUBSCRIBE_EVENT,
+                &protocol::event_source_type(),
+                &source.value(),
+            )
+            .await?;
         if handle == 1 {
             world.ready().await?;
         } else {
@@ -185,6 +244,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Err(format!("TypeScript world {handle} did not preserve u64 maximum").into());
         }
     }
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if received_events
+            .lock()
+            .map_err(|_| "poisoned event verification")?
+            .len()
+            == 2
+        {
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err("Rust SDK did not receive Node events in both worlds".into());
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     client.close().await;
     plugin.close().await;
     drop(registrations);
@@ -192,11 +266,54 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     server.shutdown();
     task.abort();
     println!("Rust SDK verified Node/browser u64 writes");
+    println!("Rust SDK verified Node event u64 payloads in both worlds");
     Ok(())
 }
 
 fn counter(value: u64) -> Value {
     Value::Record(BTreeMap::from([("value".into(), Value::U64(value))]))
+}
+
+async fn emit_event(
+    context: framework_sdk::CallContext,
+    method: String,
+    arguments: Value,
+) -> framework_sdk::Result<Value> {
+    let Value::Tuple(values) = arguments else {
+        return Err(framework_sdk::Error::Value);
+    };
+    let [Value::U64(value)] = values.as_slice() else {
+        return Err(framework_sdk::Error::Value);
+    };
+    if method != "emit" {
+        return Err(framework_sdk::Error::Value);
+    }
+    let packages = context.world.reflection()?;
+    let package = packages
+        .iter()
+        .find(|p| p.schema().package == "test:typescript-events@1.0.0")
+        .ok_or(framework_sdk::Error::Value)?;
+    let source = framework_transport::EventSource {
+        target: 1,
+        entity: None,
+        concrete: "test:typescript-events@1.0.0/rust-emitter".into(),
+        fingerprint: package.fingerprint().into(),
+        contract: "test:typescript-events@1.0.0/base".into(),
+        contract_fingerprint: package.fingerprint().into(),
+        event: "tick".into(),
+    };
+    let bytes = context
+        .world
+        .encode_dynamic(&protocol::primitive("u64"), &Value::U64(*value))?;
+    context
+        .world
+        .request_raw(
+            protocol::op::PUBLISH_EVENT,
+            &protocol::publish_event_type(),
+            &Value::Tuple(vec![source.value(), Value::Bytes(bytes)]),
+        )
+        .await?;
+    Ok(Value::Tuple(vec![]))
 }
 
 async fn execution(

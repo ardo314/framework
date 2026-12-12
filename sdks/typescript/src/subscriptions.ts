@@ -3,7 +3,7 @@ import { encode } from "./cbor.js";
 import type { Wire } from "./cbor.js";
 import type { RequestOptions, World } from "./client.js";
 import { BusyError, ClosedError, FrameworkError } from "./errors.js";
-import { array, check, uint } from "./protocol.js";
+import { array, bytes, check, uint } from "./protocol.js";
 import { queryPlan, queryResult } from "./queries.js";
 import type { Projection, Query, QueryResult, QueryRow } from "./queries.js";
 import type { SessionControl } from "./session-control.js";
@@ -13,7 +13,7 @@ import type { Instances, LifecycleStatus } from "./world-state.js";
 
 const KEY = Symbol("observation"), CAPACITY = 8, MAX_FEEDS = 16;
 export class ObservationEnded extends FrameworkError {
-  constructor(readonly code: "resync_required", readonly cause: string) { super(`${code}: ${cause}`); }
+  constructor(readonly code: "resync_required" | "event_gap", readonly cause: string) { super(`${code}: ${cause}`); }
 }
 export interface QueryChange<P extends readonly Projection[] = readonly string[]> {
   readonly sequence: bigint;
@@ -22,6 +22,8 @@ export interface QueryChange<P extends readonly Projection[] = readonly string[]
   readonly updated: readonly QueryRow<P>[];
 }
 export interface InstanceChange { readonly sequence: bigint; readonly snapshot: Instances; }
+export interface ApplicationEvent<T = unknown> { readonly sequence: bigint; readonly payload: T; }
+export type EventSubscription<T = unknown> = Observation<ApplicationEvent<T>, null>;
 export type QuerySubscription<P extends readonly Projection[] = readonly string[]> = Observation<QueryChange<P>, QueryResult<P>>;
 export type InstanceSubscription = Observation<InstanceChange, Instances>;
 export type LifecycleObservation = Observation<LifecycleStatus>;
@@ -66,7 +68,7 @@ export class Observation<T, S = T> implements AsyncIterableIterator<T> {
 }
 
 interface Entry {
-  world: World; operation: 102 | 103; id: bigint; sequence: bigint; terminal: boolean;
+  world: World; operation: 102 | 103 | 105; code: "resync_required" | "event_gap"; id: bigint; sequence: bigint; terminal: boolean;
   cancellation?: Promise<boolean>;
   initialize(body: Wire): void; change(body: Wire): boolean; end(error?: Error): void;
   release(): void;
@@ -111,7 +113,7 @@ export class Observations {
         retainedItems + 3 + plan.columns.length * 3 <= codec.limits.maxItems, "retained query limit");
     };
     const feed = new Observation<QueryChange<P>, QueryResult<P>>(KEY, options => this.#cancel(entry, options));
-    const entry: Entry = { world, operation: 102, id: 0n, sequence: 0n, terminal: false,
+    const entry: Entry = { world, operation: 102, code: "resync_required", id: 0n, sequence: 0n, terminal: false,
       initialize: body => {
         const snapshot = queryResult<P>(codec, plan, body);
         rows = new Map(snapshot.rows.map(row => [row.entity.id, row])); feed.initialize(KEY, snapshot);
@@ -157,7 +159,7 @@ export class Observations {
   async instances(world: World, options?: RequestOptions): Promise<InstanceSubscription> {
     const codec = world.codec;
     const feed = new Observation<InstanceChange, Instances>(KEY, options => this.#cancel(entry, options));
-    const entry: Entry = { world, operation: 103, id: 0n, sequence: 0n, terminal: false,
+    const entry: Entry = { world, operation: 103, code: "resync_required", id: 0n, sequence: 0n, terminal: false,
       initialize: body => feed.initialize(KEY, instanceResult(codec, undefined, body)),
       change: body => {
         const snapshot = instanceResult(codec, undefined, array(body, 3)[2]!);
@@ -166,6 +168,16 @@ export class Observations {
       release: () => {},
     };
     await this.#start(entry, 24, [], options); return feed;
+  }
+  async event<T>(world: World, body: Wire, decode: (data: Uint8Array) => T, options?: RequestOptions): Promise<EventSubscription<T>> {
+    const feed = new Observation<ApplicationEvent<T>, null>(KEY, options => this.#cancel(entry, options));
+    const entry: Entry = { world, operation: 105, code: "event_gap", id: 0n, sequence: 0n, terminal: false,
+      initialize: body => { array(body, 0); },
+      change: body => feed.deliver(KEY, entry.sequence, Object.freeze({ sequence: entry.sequence,
+        payload: decode(bytes(array(body, 3)[2])) }), null),
+      end: error => feed.end(KEY, error), release: () => {},
+    };
+    await this.#start(entry, 26, body, options); return feed;
   }
   async #start(entry: Entry, operation: number, body: Wire, options?: RequestOptions): Promise<void> {
     this.#admit(); this.#reserved++;
@@ -197,15 +209,15 @@ export class Observations {
     check(entry && entry.world.scope.world === world && !entry.terminal, "unknown or ended observation");
     const sequence = uint(fields[1]);
     if (operation === 104) {
-      array(body, 4); check(sequence >= entry.sequence && fields[2] === "resync_required" &&
+      array(body, 4); check(sequence >= entry.sequence && fields[2] === entry.code &&
         (fields[3] === "slow_consumer" || fields[3] === "observation_limit"), "invalid subscription terminal");
-      entry.terminal = true; this.#entries.delete(id); entry.end(new ObservationEnded("resync_required", fields[3])); entry.release(); return;
+      entry.terminal = true; this.#entries.delete(id); entry.end(new ObservationEnded(entry.code, fields[3])); entry.release(); return;
     }
     check(operation === entry.operation && sequence === entry.sequence + 1n, "observation operation or sequence mismatch");
     entry.sequence = sequence;
     if (!entry.change(body)) {
       // Discard the public observation immediately, retaining only enough validation state until the fence.
-      entry.end(new ObservationEnded("resync_required", "local_overflow"));
+      entry.end(new ObservationEnded(entry.code, "local_overflow"));
       void this.#cancel(entry).catch(() => { /* Critical cleanup already closes the session. */ });
     }
   }

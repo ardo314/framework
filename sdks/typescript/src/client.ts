@@ -212,7 +212,7 @@ export class Client {
     if (kind === 3n) {
       check(this.#ready && id === 0n && world !== null && this.#handles.includes(world));
       if (operation === 100) { lifecycleFields(body); this.#observations.broadcast(world, body); return; }
-      if (operation >= 102 && operation <= 104) { this.#observations.notify(world, operation, body); return; }
+      if (operation >= 102 && operation <= 105) { this.#observations.notify(world, operation, body); return; }
       check(operation === 101 && this.#execution); this.#execution.cancel(world, body); return;
     }
     check(kind === 1n || kind === 2n);

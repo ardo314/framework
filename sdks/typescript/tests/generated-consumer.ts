@@ -1,7 +1,7 @@
 import { Some, Result, Scope, ValueCodec } from "@framework/world-sdk";
 import type { World } from "@framework/world-sdk";
 import { SCHEMAS, test_bindings_v1_0_0 as schema, test_typescript_v1_0_0 as names,
-  test_sdk_v1_0_0 as live, test_typescript_world_v1_0_0 as worldSchema } from "./generated.js";
+  test_sdk_v1_0_0 as live, test_typescript_world_v1_0_0 as worldSchema, test_typescript_events_v1_0_0 as eventSchema } from "./generated.js";
 
 const point = new schema.values.Point({ x: 1.0, y: 2.0 });
 const payload = new schema.values.Payload({ value: { case: "sample", value: point } });
@@ -76,3 +76,15 @@ const scope = instanceFeed.current?.scope;
 const lifecycle = world.observeLifecycle();
 await lifecycle.close(); await instanceFeed.close();
 void [initialCounter, scope];
+const eventSource = eventSchema.diamond.Events.Changed.source(world, eventSchema.node_emitter.TYPE_ID);
+const eventFeed = await eventSource.subscribe();
+const event = await eventFeed.next();
+if (!event.done) {
+  const reading: eventSchema.base.Reading = event.value.payload;
+  // @ts-expect-error generated event payloads preserve nominal types and integer widths
+  const wrong: number = event.value.payload.value;
+  void [reading, wrong];
+}
+// @ts-expect-error publication is only available from the Node entry point
+await eventSource.publish(1n);
+await eventFeed.close();

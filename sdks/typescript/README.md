@@ -6,6 +6,8 @@ for Node and modern browsers. Both environments use the same Client/World API.
 Generated components provide typed get/set/remove/query helpers and mixed ordered projections.
 Bounded query/instance subscriptions and lifecycle observers support async iteration,
 explicit continuity loss and cancellation in both environments.
+Typed application event sources and generated inherited helpers support live Node/browser
+subscriptions; native owners publish through the Node entry point with host ownership/readiness checks.
 Generated executable contracts and clients support ordinary calls. Native registration,
 readiness and dispatch use the same package's Node-only `@framework/world-sdk/node` entry point.
 The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.

@@ -8,8 +8,8 @@ It implements authenticated
 inline WebSocket sessions, component state, structural queries, relationships,
 generated/dynamic ordinary values, persistent declarations, lifecycle targets and
 instance diagnostics, lifecycle observation, query/instance subscriptions, schema control,
-ordinary invocation and Node implementation registration/dispatch. Application event,
-stream, HTTP transfer and blob-access APIs remain in
+ordinary invocation, typed application events and Node implementation registration/dispatch.
+Stream, HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
 Build and pack the local distribution:
@@ -166,6 +166,70 @@ are saturated. Failed or uncertain cleanup closes the session. A sent subscripti
 creation that times out or is aborted also closes the session to clean up uncertain
 ownership; an explicit host refusal or a pre-send validation/admission failure does not.
 
+## Typed application events
+
+`world.callable(concrete, entity?).event(name, contract?)` selects a dynamic event
+source. The default contract is the concrete itself; an explicit contract must be
+one of its inherited interfaces. A behaviour requires a same-world entity, while a
+service has no entity. Abstract interfaces and systems cannot serve as concrete sources.
+Both exact package fingerprints and the selected event payload schema are captured.
+
+Generated declarations expose `Events.Changed`, for example, as an `EventBinding<T>`.
+Inherited events, including diamonds, are available through the derived declaration's
+`Events` namespace as well as the original interface. `.source(world, concrete, entity?)`
+selects one instance through that helper's contract view and verifies the generated
+package/dependency graph before I/O. It returns an `EventSource<T>` whose
+`.subscribe(options?)` preserves nominal payload classes and reference scope:
+
+```typescript
+const changed = events.base.Events.Changed.source(world, events.node_emitter.TYPE_ID);
+const feed = await changed.subscribe();
+try {
+  for await (const event of feed) {
+    console.log(event.sequence, event.payload.value, event.payload.owner);
+  }
+} finally { await feed.close(); }
+```
+
+Here `events` is generated from the repository's `test:typescript-events@1.0.0`
+fixture; applications use their own installed schemas. Dynamic sources use the common
+codec's value representation, including `Named` wrappers. Generated sources convert
+through their exact local binding table. Copied modules retain their own nominal classes.
+
+Native owners import `publish` from the same package's Node-only entry:
+
+```typescript
+import { publish } from "@framework/world-sdk/node";
+await publish(changed, new events.base.Reading({
+  value: 9007199254740993n, owner: world.entity(1n),
+}));
+```
+
+That `world` must belong to the current registered implementation owner. Publication
+does not create the instance, register execution or acknowledge readiness: the owner
+must already have done those steps, and the world must be Running with that owner
+Ready for the current generation. Pause/stop, failed/pending readiness, unregistration
+and old ownership after replacement reject publication. Execute alone is insufficient.
+Browsers can subscribe with Read; publication is absent from the shared entry and
+the server independently denies browser execution/publication.
+
+Event feeds share admission, bounded queues, one waiting reader, coalesced cancellation
+and the acknowledgement fence with state subscriptions. Each item is `{ sequence,
+payload }`; `current` stays null because events have no initial or retained state
+snapshot. Identical accepted payloads advance sequence independently. Subscriptions
+can start while an instance is inactive/unavailable, survive owner changes, and follow
+the same address if an instance is removed and restored. A new subscription requires
+an existing instance. State/availability notifications never manufacture events.
+
+Delivery is live-only and never retried or replayed. A slow local consumer loses queued
+events and receives `ObservationEnded("event_gap", "local_overflow")`; a server gap
+uses `slow_consumer` or `observation_limit`. Missed events are unrecoverable; a new feed
+receives future events only. Disconnect loses continuity and invalidates the feed.
+The host enforces its event payload limit (default 16 KiB). The SDK also caps encoded
+payloads at 256 KiB and half the inline frame limit, with ordinary codec bounds and
+no stream values. A publication acknowledgement confirms in-memory validation/routing,
+not subscriber processing. Local timeout/abort does not undo an accepted publication.
+
 ## Structural queries and relationships
 
 `world.query(plan, options?)` reads one consistent finite result. Plans use plain
@@ -232,7 +296,7 @@ and their nested containers are detached, application-owned values. Query result
 carry no mutation revision; read the component before a conditional update. Use
 generated `Value.fromDynamic(cell, world.codec)` for a typed value after checking
 the cell is present, or project a generated component class directly for typed cells.
-Subscriptions remain unfinished.
+Live queries also support the subscription API described above.
 
 The session validates the complete correlated query/relationship response before
 releasing admission, including late replies to cancelled/timed-out requests. Wrong
@@ -299,7 +363,7 @@ with `ProtocolError`. Host scan/row limits return `result_limit` without partial
 results. These methods accept the usual final request options; pass `undefined`
 as the entity to inspect all behaviours with options. Lifecycle replies and late
 diagnostic replies are validated before releasing request admission. Lifecycle
-broadcasts are accepted and validated; an observer API remains unfinished. Native
+broadcasts are accepted and validated; `observeLifecycle()` exposes future targets. Native
 implementation readiness reporting is available from the Node entry point below.
 
 ## Schema installation, sources and refresh
@@ -765,6 +829,16 @@ disconnect without erasing query membership. Forged peers cover initial acknowle
 ordering/correlation, sequence/world/operation errors, malformed cells/diagnostics,
 terminal gaps, local overflow, pending-feed admission, retained row/item/byte bounds
 and reserved/coalesced unsubscribe fences, including failed or uncertain cleanup.
+
+Event acceptance uses fresh inherited/diamond helpers in both environments against
+independent Node and Rust owners. It covers nominal/copied/dynamic payloads, linked
+aliases, bigint/reference contexts, absence of replay, behaviour/service sources,
+registration/readiness/pause/stop restrictions, replacement/disconnect/restored
+addresses and payload bounds. The Rust SDK independently decodes Node event payloads
+in both worlds. Forged peers cover event correlation, sequence/world/family errors,
+malformed payloads/acknowledgements, explicit server gaps, local overflow and cancellation.
+Installed consumers check typed subscriptions/publication, nominal payload errors and
+the browser-safe publication boundary; CLI/naming acceptance covers the Events namespace.
 
 The runner also invokes `generate-typescript` on fresh linked/multi-version schemas,
 compiles its output and a consumer with positive/negative type checks, and executes

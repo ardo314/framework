@@ -55,3 +55,27 @@ fn executable_contract_tables_are_used_and_relationship_only_modules_omit_them()
     .unwrap();
     assert!(!generate_typescript(&packages).contains("const _BINDINGS"));
 }
+
+#[test]
+fn event_helpers_follow_diamonds_and_reserve_the_events_namespace() {
+    let packages = compile_packages(&[SchemaSource { name: "events", text:
+        "package a:b@1.0.0; interface base { type events = u64; type events2 = u32; changed: event<events>; } interface left implements base; interface right implements base; service worker implements left, right;"
+    }]).unwrap();
+    let generated = generate_typescript(&packages);
+    assert_eq!(
+        generated
+            .matches("export const Changed = new _fw.EventBinding<")
+            .count(),
+        4
+    );
+    assert!(generated.contains("class Events3 extends _fw.ValueBinding"));
+    assert!(generated.contains("class Events2 extends _fw.ValueBinding"));
+    assert!(generated.contains("export namespace Events {"));
+    assert!(generated.contains("new _fw.EventBinding<a_b_v1_0_0.base.Events3>"));
+    let only = compile_packages(&[SchemaSource {
+        name: "events-only",
+        text: "package a:b@1.0.0; interface base { changed: event<u64>; }",
+    }])
+    .unwrap();
+    assert!(generate_typescript(&only).contains("const _BINDINGS = new _fw.Bindings"));
+}

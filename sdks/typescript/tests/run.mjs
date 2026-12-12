@@ -19,6 +19,9 @@ import { runInvocation } from "./execution.mjs";
 import { runSubscriptionEdges } from "./subscriptions-peer.mjs";
 import { runSubscriptions } from "./subscriptions.mjs";
 import { runNativeSubscriptions } from "./node-subscriptions.mjs";
+import { runEventEdges } from "./events-peer.mjs";
+import { runEvents } from "./events.mjs";
+import { startEventOwner } from "./node-events.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -27,13 +30,13 @@ assert(npmCli, "run through npm test so npm's exact CLI path is available");
 const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
 const tempRoot = path.resolve(tmpdir());
 const directory = await mkdtemp(path.join(tempRoot, "framework-typescript-"));
-let server, browser, host, browserPlugin;
+let server, browser, host, browserPlugin, eventOwner;
 try {
   // Fresh compiler output, rather than a hand-authored lookalike or embedded application schemas.
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
     "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
     "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
-    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework",
+    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework",
     "crates/sdk/tests/fixtures/sdk.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
@@ -85,6 +88,8 @@ try {
   console.log(`Node session boundaries: ${sessionResult.checks} shared; ${sessionResult.nativeChecks} native assertions`);
   const subscriptionEdges = await runSubscriptionEdges(sdk, cbor, bundle, generated);
   console.log(`Node subscription boundaries: ${subscriptionEdges.checks} assertions`);
+  const eventEdges = await runEventEdges(sdk, cbor, bundle, generated, clone, staleOnline, native);
+  console.log(`Node event boundaries: ${eventEdges.checks} shared; ${eventEdges.nativeChecks} native assertions`);
   const result = await run(sdk, bundle, fixtures);
   const { runGenerated } = await import("./generated.mjs");
   const generatedResult = runGenerated(sdk, generated, clone, staleBindings, fixtures);
@@ -113,6 +118,8 @@ try {
   routes.set("/session.mjs", ["text/javascript", await readFile(new URL("session.mjs", import.meta.url))]);
   routes.set("/subscriptions-peer.mjs", ["text/javascript", await readFile(new URL("subscriptions-peer.mjs", import.meta.url))]);
   routes.set("/subscriptions.mjs", ["text/javascript", await readFile(new URL("subscriptions.mjs", import.meta.url))]);
+  routes.set("/events-peer.mjs", ["text/javascript", await readFile(new URL("events-peer.mjs", import.meta.url))]);
+  routes.set("/events.mjs", ["text/javascript", await readFile(new URL("events.mjs", import.meta.url))]);
   for (const name of ["generated", "clone", "stale", "stale-online"]) {
     // A native browser resolves the package import to the identical installed ESM core.
     routes.set(`/generated/${name}.js`, ["text/javascript", (await readFile(path.join(directory, "compiled", name + ".js"), "utf8")).replaceAll('"@framework/world-sdk"', '"/sdk/index.js"')]);
@@ -172,6 +179,10 @@ try {
   console.log(`Node execution/invocation: ${executionResult.checks} assertions`);
   const nativeSubscriptions = await runNativeSubscriptions(sdk, native, runtimeUrl, NATIVE_TOKEN);
   console.log(`Node real-runtime registration/report observations: ${nativeSubscriptions.checks} assertions`);
+  eventOwner = await startEventOwner(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 1n);
+  const applicationEvents = await runEvents(sdk, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN, 1n, eventOwner.control);
+  console.log(`Node real-runtime application events: ${applicationEvents.checks} assertions`);
+  await eventOwner.close(); eventOwner = undefined;
   const nativeCheck = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
   try { assert(nativeCheck.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
   finally { nativeCheck.close(); }
@@ -196,6 +207,14 @@ try {
   });
   assert.deepEqual(browserSubscriptionEdges, subscriptionEdges); assert.deepEqual(errors, []);
   console.log(`Browser subscription boundaries: ${browserSubscriptionEdges.checks} assertions`);
+  const browserEventEdges = await page.evaluate(async () => {
+    const { runEventEdges } = await import("/events-peer.mjs");
+    return await runEventEdges(await import("/sdk/index.js"), await import("/sdk/cbor.js"),
+      await (await fetch("/bundle.json")).json(), await import("/generated/generated.js"),
+      await import("/generated/clone.js"), await import("/generated/stale-online.js"));
+  });
+  assert.deepEqual(browserEventEdges, { checks: eventEdges.checks, nativeChecks: 0 }); assert.deepEqual(errors, []);
+  console.log(`Browser event boundaries: ${browserEventEdges.checks} assertions`);
   const browserOnline = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), { runOnline, BROWSER_TOKEN, runBrowserRestrictions } = await import("/online.mjs");
     const online = await runOnline(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
@@ -222,6 +241,17 @@ try {
   assert.deepEqual(browserOnline.subscriptions, subscriptions);
   console.log(`Browser real-runtime subscriptions: ${browserOnline.subscriptions.checks} assertions`);
   await enableExecution(2);
+  eventOwner = await startEventOwner(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
+  await page.exposeFunction("eventControl", (action, value) => eventOwner.control(action, value));
+  const browserEvents = await page.evaluate(async runtimeUrl => {
+    const { runEvents } = await import("/events.mjs");
+    return await runEvents(await import("/sdk/index.js"), await import("/generated/generated.js"),
+      await import("/generated/clone.js"), await import("/generated/stale-online.js"), runtimeUrl,
+      "typescript-conformance-browser-credential-00001", 2n, globalThis.eventControl);
+  }, runtimeUrl);
+  assert.deepEqual(browserEvents, applicationEvents); assert.deepEqual(errors, []);
+  console.log(`Browser real-runtime application events: ${browserEvents.checks} assertions`);
+  await eventOwner.close(); eventOwner = undefined;
   browserPlugin = await startNodePlugin(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
   const browserInvocation = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), generated = await import("/generated/generated.js"), { runInvocation } = await import("/execution.mjs");
@@ -246,6 +276,7 @@ try {
     host.stdin.end("verify\n");
   });
   assert.match(hostOutput, /Rust SDK verified Node\/browser u64 writes/); lines.close();
+  assert.match(hostOutput, /Rust SDK verified Node event u64 payloads in both worlds/);
   const browserResult = await page.evaluate(async () => {
     const sdk = await import("/sdk/index.js"), { run } = await import("/shared.mjs");
     return await run(sdk, await (await fetch("/bundle.json")).json(), await (await fetch("/vectors.json")).json());
@@ -260,6 +291,7 @@ try {
   assert.deepEqual(browserGenerated, generatedResult); assert.deepEqual(errors, []);
   console.log(`Browser generated bindings: ${browserGenerated.checks} assertions`);
 } finally {
+  if (eventOwner) await eventOwner.close();
   if (browserPlugin) await browserPlugin.close();
   if (host && host.exitCode === null) { host.stdin.destroy(); host.kill(); }
   if (browser) await browser.close();

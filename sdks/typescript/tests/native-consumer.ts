@@ -1,7 +1,7 @@
-import { register, ready, reportLifecycle } from "@framework/world-sdk/node";
+import { register, ready, reportLifecycle, publish } from "@framework/world-sdk/node";
 import { PluginState, Result } from "@framework/world-sdk";
 import type { World } from "@framework/world-sdk";
-import { test_typescript_execution_v1_0_0 as schema, test_sdk_v1_0_0 as sdk } from "./generated.js";
+import { test_typescript_execution_v1_0_0 as schema, test_sdk_v1_0_0 as sdk, test_typescript_events_v1_0_0 as events } from "./generated.js";
 declare const world: World;
 const implementation: schema.node_worker.Implementation = {
   read: () => 1n, echo: (_context, value) => value, alias: (_context, value) => value,
@@ -26,3 +26,9 @@ await new sdk.worker.Client(world).input(1n);
 // @ts-expect-error empty systems require empty implementation objects
 await register(world, schema.scheduler.CONTRACT, { arbitrary: () => 1 });
 void [value, unit];
+const source = events.node_emitter.Events.Changed.source(world, events.node_emitter.TYPE_ID);
+await publish(source, new events.base.Reading({ value: 1n, owner: world.entity(1n) }));
+// @ts-expect-error payloads retain the generated nominal class
+await publish(source, { value: 1n, owner: world.entity(1n) });
+// @ts-expect-error payload inference cannot widen the typed event source
+await publish(events.base.Events.Tick.source(world, events.node_emitter.TYPE_ID), "wrong");

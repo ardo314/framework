@@ -10,7 +10,8 @@ export { WorldState, LifecycleAction, Availability, PluginState } from "./world-
 export type { LifecycleStatus, LifecycleReport, BehaviourInstance, SingletonInstance, Instances } from "./world-state.js";
 export type { SchemaSource } from "./schema-control.js";
 export { Observation, ObservationEnded } from "./subscriptions.js";
-export type { QueryChange, InstanceChange, QuerySubscription, InstanceSubscription, LifecycleObservation } from "./subscriptions.js";
+export type { QueryChange, InstanceChange, QuerySubscription, InstanceSubscription, LifecycleObservation, ApplicationEvent, EventSubscription } from "./subscriptions.js";
+export { EventSource, EventBinding } from "./events.js";
 export { DEFAULT_LIMITS } from "./cbor.js";
 export type { Limits } from "./cbor.js";
 export { Schemas } from "./schema.js";

@@ -13,6 +13,12 @@ import { Entity } from "./values.js";
 import { lifecycleResult, PluginState } from "./world-state.js";
 import type { LifecycleStatus } from "./world-state.js";
 import { ExecutableContract } from "./executable-bindings.js";
+import { eventBytes, eventState } from "./events.js";
+import type { EventSource } from "./events.js";
+export async function publish<T>(source: EventSource<T>, payload: NoInfer<T>, options?: RequestOptions): Promise<void> {
+  const state = eventState(source), data = eventBytes(source, payload);
+  await sessionFor(state.world).request(state.world.scope.world, 27, [state.body, data], options, body => { array(body, 0); });
+}
 if (!versions.node) throw new ValueError("native execution requires Node");
 interface Entry { world: World; concrete: string; handler: Handler; active: boolean; status: LifecycleStatus | undefined; }
 const KEY = Symbol("registration"), drivers = new WeakMap<SessionControl, NativeExecution>();
