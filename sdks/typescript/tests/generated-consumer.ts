@@ -61,3 +61,18 @@ await live.counter.Value.query(world, { project: [worldSchema.label.Value] });
 // @ts-expect-error named value classes have no online component methods
 await schema.values.Point.get(world, entity);
 void [typed, removed, first, second, third, singleValue, wrongColumn];
+const subscription = await world.subscribeQuery({ project: [live.counter.Value, worldSchema.label.Value, live.counter.TYPE_ID] });
+const initialCounter: live.counter.Value | null | undefined = subscription.current?.rows[0]?.components[0];
+const update = await subscription.next();
+if (!update.done) {
+  const label: worldSchema.label.Value | null = update.value.updated[0]!.components[1];
+  // @ts-expect-error projected tuple positions remain typed in subscription changes
+  const wrong: worldSchema.label.Value | null = update.value.added[0]!.components[0];
+  void [label, wrong];
+}
+await subscription.close();
+const instanceFeed = await world.subscribeInstances();
+const scope = instanceFeed.current?.scope;
+const lifecycle = world.observeLifecycle();
+await lifecycle.close(); await instanceFeed.close();
+void [initialCounter, scope];

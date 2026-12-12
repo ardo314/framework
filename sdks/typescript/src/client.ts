@@ -13,9 +13,11 @@ import { instanceResult, LifecycleAction, lifecycleFields, lifecycleResult } fro
 import type { Instances, LifecycleStatus } from "./world-state.js";
 import { installBody, installedPackages, reflectionRows, requireExtension, sourceResult } from "./schema-control.js";
 import type { SchemaSource } from "./schema-control.js";
-import { attachSession } from "./session-control.js";
+import { attachSession, sessionFor } from "./session-control.js";
 import type { ExecutionDriver, ReplyValidator, SessionControl } from "./session-control.js";
 import { Callable } from "./invocation.js";
+import { Observations } from "./subscriptions.js";
+import type { InstanceSubscription, LifecycleObservation, QuerySubscription } from "./subscriptions.js";
 
 export const Capability = Object.freeze({ Read: 0, Write: 1, InstallSchema: 2, Execute: 3, Lifecycle: 4, Invoke: 5 } as const);
 export type Capability = typeof Capability[keyof typeof Capability];
@@ -30,6 +32,7 @@ interface Pending {
   world: bigint | null; operation: number;
   resolve: (value: Wire) => void; reject: (error: Error) => void; cleanup: () => void; validate: ReplyValidator;
   received: boolean; abandoned: Error | undefined; deadline: number;
+  abandon: (error: Error) => void;
   control: boolean;
 }
 const PROFILE = "framework-value-cbor-v1", KEY = Symbol("session value");
@@ -65,16 +68,19 @@ export class Client {
   #caps: readonly Capability[] = []; #handles: readonly bigint[] = [];
   #worlds = new Map<bigint, World>();
   #execution: ExecutionDriver | undefined; #controls = 0; #session: SessionControl;
+  #observations: Observations;
   private constructor(socket: WebSocket, options: ClientOptions) {
     this.#socket = socket; this.#limits = limits(options.limits); this.#timeout = timeout(options.timeoutMs);
     this.#maxPending = options.maxPending ?? 32;
     const owner = this;
     this.#session = {
+      get observations() { return owner.#observations; },
       get closed() { return owner.#closed; }, get capabilities() { return owner.#caps; },
       close: () => this.close(), setExecution: driver => { if (this.#execution) throw new ValueError("execution driver already installed"); this.#execution = driver; },
       request: (world, operation, body, requestOptions, validate, control, abandon) => this.#request(world, operation, body, requestOptions, validate, control, abandon),
       respond: (id, world, kind, body) => this.#send([1n, BigInt(kind), id, [world], 22n, encode(body, this.#limits)]),
     };
+    this.#observations = new Observations(this.#session);
     if (!Number.isSafeInteger(this.#maxPending) || this.#maxPending < 1 || this.#maxPending > 65535)
       throw new ValueError("invalid pending request limit");
     socket.binaryType = "arraybuffer";
@@ -152,6 +158,7 @@ export class Client {
   #fail(error: Error): void {
     if (this.#closed) return; this.#closed = true;
     this.#execution?.close();
+    this.#observations.close(error);
     for (const pending of this.#pending.values()) { pending.cleanup(); pending.reject(error); }
     this.#pending.clear(); this.#worlds.clear(); this.#controls = 0;
     try { this.#socket.close(); } catch { /* A connecting/failed socket may already be closing. */ }
@@ -175,12 +182,15 @@ export class Client {
     return await new Promise<Wire>((resolve, reject) => {
       // Cancellation stops the caller's wait, not an already-sent mutation. Keep the
       // correlation/admission slot until the actual reply or disconnect; never replay.
-      const abandon = (error: Error): void => { pending.abandoned = error; cleanup(); reject(error); onAbandon?.(id); };
+      const abandon = (error: Error): void => {
+        if (pending.abandoned) return;
+        pending.abandoned = error; cleanup(); reject(error); onAbandon?.(id);
+      };
       const cancelled = (): void => abandon(new CancelledError("request cancelled"));
       const timer = setTimeout(() => abandon(new TimeoutError("request timed out")), duration);
       const cleanup = (): void => { clearTimeout(timer); options.signal?.removeEventListener("abort", cancelled); };
       const pending: Pending = { world, operation, resolve, reject, cleanup, validate, received: false, abandoned: undefined,
-        deadline: performance.now() + duration, control };
+        deadline: performance.now() + duration, control, abandon };
       if (control) this.#controls++;
       this.#pending.set(id, pending);
       options.signal?.addEventListener("abort", cancelled, { once: true });
@@ -200,10 +210,9 @@ export class Client {
       this.#execution.dispatch(id, world, body); return;
     }
     if (kind === 3n) {
-      // Lifecycle broadcasts are valid without a subscription. Other notification
-      // families require APIs/ownership which this slice never establishes.
       check(this.#ready && id === 0n && world !== null && this.#handles.includes(world));
-      if (operation === 100) { lifecycleFields(body); return; }
+      if (operation === 100) { lifecycleFields(body); this.#observations.broadcast(world, body); return; }
+      if (operation >= 102 && operation <= 104) { this.#observations.notify(world, operation, body); return; }
       check(operation === 101 && this.#execution); this.#execution.cancel(world, body); return;
     }
     check(kind === 1n || kind === 2n);
@@ -225,8 +234,10 @@ export class Client {
       const validation = pending.validate(body, () => {
         if (this.#closed) throw new ClosedError("connection closed");
         if (pending.abandoned) throw pending.abandoned;
-        if (performance.now() >= pending.deadline) throw new TimeoutError("request timed out");
-      });
+        if (performance.now() >= pending.deadline) {
+          const error = new TimeoutError("request timed out"); pending.abandon(error); throw error;
+        }
+      }, id);
       if (validation !== undefined) {
         void validation.then(() => finish(), error => {
           if (this.#pending.get(id) !== pending) return;
@@ -264,6 +275,12 @@ export class World {
   get codec(): ValueCodec { return this.#codec; }
   get schemas(): Schemas { return this.#codec.schemas; }
   callable(concrete: string, entity?: Entity): Callable { return new Callable(this, concrete, entity); }
+  /** Broadcasts only: current starts null; inspect lifecycle explicitly when needed. */
+  observeLifecycle(): LifecycleObservation { return sessionFor(this).observations.lifecycle(this); }
+  subscribeQuery<const P extends readonly Projection[] = readonly []>(query: Query<P> = {}, options?: RequestOptions): Promise<QuerySubscription<P>> {
+    return sessionFor(this).observations.query(this, query, options);
+  }
+  subscribeInstances(options?: RequestOptions): Promise<InstanceSubscription> { return sessionFor(this).observations.instances(this, options); }
   entity(id: bigint): Entity { return new Entity(this.scope, id); }
   #entity(entity: Entity): bigint {
     if (!(entity instanceof Entity) || entity.scope !== this.scope) throw new ValueError("entity belongs to a different world/session");

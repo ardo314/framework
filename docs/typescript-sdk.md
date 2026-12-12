@@ -7,8 +7,9 @@ It has no runtime dependencies. The shared entry point has no Node-specific impo
 It implements authenticated
 inline WebSocket sessions, component state, structural queries, relationships,
 generated/dynamic ordinary values, persistent declarations, lifecycle targets and
-instance diagnostics, schema control, ordinary invocation and Node implementation
-registration/dispatch. Subscription/event, stream, HTTP transfer and blob-access APIs remain in
+instance diagnostics, lifecycle observation, query/instance subscriptions, schema control,
+ordinary invocation and Node implementation registration/dispatch. Application event,
+stream, HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
 Build and pack the local distribution:
@@ -92,10 +93,78 @@ pending table; negotiated host limits can only narrow client limits.
 Only `framework-value-cbor-v1` is offered, so values must fit negotiated inline
 frame limits, including envelope overhead. No HTTP transfer profile is advertised.
 Codec `limits` also bound reflection, envelopes and ordinary values (default 1 MiB).
-Session secrets are not exposed. Valid unsolicited lifecycle broadcasts are accepted
-without an observer API; unexpected notification/dispatch families or mismatched
-correlations close the session. Dispatch and cancellation notifications are admitted
-only after the Node execution driver is installed; subscriptions remain unfinished.
+Session secrets are not exposed. Lifecycle broadcasts are valid without an observer;
+query/instance notifications require an established feed. Unexpected notification/dispatch
+families or mismatched correlations close the session. Dispatch and cancellation
+notifications are admitted only after the Node execution driver is installed.
+
+## Observing lifecycle and state
+
+`world.subscribeQuery(plan, options?)` captures an atomic initial snapshot in
+`feed.current`. The same projection types as `query` preserve ordered optional tuples,
+including generated classes and dynamic columns. `feed.next()` and `for await` yield
+`QueryChange` objects with bigint `sequence`, `added`, `removed` and `updated` fields.
+The SDK applies each whole change to `current`, retaining ascending unique roots.
+Encoded equality does not emit a change. Component absence can update an optional
+cell or remove membership, depending on the filter. Paths observe endpoint/edge changes.
+The captured schema codec and generated class tables remain fixed across explicit refresh.
+
+```typescript
+const feed = await world.subscribeQuery({
+  filter: { all: [Presence.component(Counter.TYPE_ID)] },
+  project: [Counter, Label],
+});
+try {
+  render(feed.current!); // The atomic initial snapshot; not an iterator item.
+  for await (const change of feed) {
+    console.log(change.sequence, change.added, change.removed, change.updated);
+    render(feed.current!);
+  }
+} finally { await feed.close(); }
+```
+
+Here `Presence` comes from the SDK, `Counter`/`Label` are generated component classes
+and `render` is application code. `current` reflects the latest received change, so
+it can be ahead of an item still waiting in the consumer queue. Earlier snapshots
+remain detached. Generated model container mutability follows the ordinary value API.
+
+`world.subscribeInstances(options?)` returns the same kind of handle, initially holding
+the entire world's `Instances`. Each iterator item is `{ sequence, snapshot }` and
+replaces `current`. Persistent existence, implementation availability and lifecycle reports
+remain separate facts. Feeds require Read and work in Node and browsers, including
+inactive/paused worlds; they never change lifecycle readiness.
+
+`world.observeLifecycle()` watches future lifecycle broadcasts locally. It sends no
+subscription request and starts with `current === null`; iterator items/current are
+scoped `LifecycleStatus` values. Its `sequence` is the lifecycle generation. Use
+`world.lifecycle()` explicitly for an initial target; an inspect reply is not an
+iterator item. When combining inspection and broadcasts, compare generations before
+updating application state. Each watcher is world-specific and does not report Ready.
+
+All three handles expose `active`, `current`, `sequence`, `error`, `next()` and
+`close(options?)`. They support one pending `next()`; concurrent waits reject with
+`BusyError`. There are at most 16 live/pending feeds and lifecycle watchers combined
+per SDK session and eight queued items per handle. Retained query observations also
+fit codec row, item-work and encoded-byte bounds. These are replaceable SDK resource policies;
+server admission and delivery bounds apply independently.
+
+Slow local consumers discard their queue and retained public snapshot immediately:
+`active` becomes false, `current` becomes null and iteration throws
+`ObservationEnded("resync_required", "local_overflow")`. Query/instance cleanup uses
+reserved request admission and validates frames already in flight until the unsubscribe
+fence. Server terminals throw the same typed error with `slow_consumer` or
+`observation_limit`. Discard old state and create a fresh subscription for a new snapshot.
+Lifecycle watchers can be recreated and explicitly inspected. No feed reconnects,
+resubscribes or replays automatically. Session failure invalidates all handles and rejects
+waiting consumers; malformed correlation, sequence, rows or diagnostics fail the session.
+
+`close()` coalesces concurrent cancellation, waits for the server fence for query/instance
+feeds, clears state/queued items and ends normal iteration. Breaking out of `for await`
+also closes the handle. Drop alone does not cancel. Unsubscribe uses one of the session's
+eight reserved controls, shared with execution/cancellation, even if ordinary requests
+are saturated. Failed or uncertain cleanup closes the session. A sent subscription
+creation that times out or is aborted also closes the session to clean up uncertain
+ownership; an explicit host refusal or a pre-send validation/admission failure does not.
 
 ## Structural queries and relationships
 
@@ -686,6 +755,16 @@ Browsers invoke both Node and Rust and cannot import the Node entry point. Forge
 tests cover checked registration, dispatch identities/contracts/worlds, cooperative
 cancellation, bounds/overflow, generic failures, registration uncertainty, inline
 result limits and cancellation admission when ordinary slots are full.
+
+Reactive acceptance runs in Node and the browser against Rust, with independent
+writers, typed/copied/dynamic optional projections, snapshot detachment, encoded
+equality, removals, path endpoint deletion, schema refresh, read-only feeds, lifecycle
+isolation, async-iterator cancellation and disconnect invalidation. Native ownership
+tests observe registration, readiness/failure reports, unregistration and replacement
+disconnect without erasing query membership. Forged peers cover initial acknowledgement
+ordering/correlation, sequence/world/operation errors, malformed cells/diagnostics,
+terminal gaps, local overflow, pending-feed admission, retained row/item/byte bounds
+and reserved/coalesced unsubscribe fences, including failed or uncertain cleanup.
 
 The runner also invokes `generate-typescript` on fresh linked/multi-version schemas,
 compiles its output and a consumer with positive/negative type checks, and executes
