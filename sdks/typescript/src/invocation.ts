@@ -7,6 +7,7 @@ import type { Schemas, Member, ValueType, Definition } from "./schema.js";
 import { Entity } from "./values.js";
 import type { ValueCodec } from "./values.js";
 import { EventSource } from "./events.js";
+import type { StreamCall } from "./streams.js";
 export type FunctionMember = Extract<Member, { kind: "function" }>;
 export interface CallContext {
   readonly world: World; readonly codec: ValueCodec; readonly entity: Entity | undefined;
@@ -28,11 +29,11 @@ export function methods(schemas: Schemas, concrete: string): ReadonlyMap<string,
   }
   return result;
 }
-export function ordinary(schemas: Schemas, roots: readonly (ValueType | Definition)[]): void {
+function streaming(schemas: Schemas, roots: readonly (ValueType | Definition)[]): boolean {
   const todo = [...roots], seen = new Set<string>(); let work = 0;
   while (todo.length) {
     if (++work + todo.length > 32768) throw new ValueError("call schema work limit"); const type = todo.pop()!;
-    if (type.kind === "stream") throw new ValueError("stream-bearing contracts require the transient call API");
+    if (type.kind === "stream") return true;
     if (type.kind === "named") { if (!seen.has(type.value)) { seen.add(type.value); todo.push(schemas.definition(type.value)); } }
     else if (type.kind === "record") todo.push(...type.fields.map(f => f.value));
     else if (type.kind === "alias" || type.kind === "list" || type.kind === "option") todo.push(type.value);
@@ -40,6 +41,10 @@ export function ordinary(schemas: Schemas, roots: readonly (ValueType | Definiti
     else if (type.kind === "result") { if (type.value.ok) todo.push(type.value.ok); if (type.value.error) todo.push(type.value.error); }
     else if (type.kind === "variant") for (const c of type.cases) if (c.payload) todo.push(c.payload);
   }
+  return false;
+}
+export function ordinary(schemas: Schemas, roots: readonly (ValueType | Definition)[]): void {
+  if (streaming(schemas, roots)) throw new ValueError("stream-bearing contracts require the transient call API");
 }
 export function signature(schemas: Schemas, concrete: string, method: string): { parameters: ValueType; result: ValueType } {
   const member = methods(schemas, concrete).get(method); if (!member) throw new ValueError("unknown concrete method");
@@ -59,6 +64,13 @@ export class Callable {
     this.world = world; this.concrete = concrete; this.entity = entity; Object.freeze(this);
   }
   event(name: string, contract?: string): EventSource { return new EventSource(this, name, contract); }
+  start(method: string, arguments_: readonly unknown[] = [], options: InvokeOptions = {}): StreamCall {
+    const codec = this.world.codec, member = methods(codec.schemas, this.concrete).get(method);
+    if (!member) throw new ValueError("unknown concrete method");
+    const parameters: ValueType = { kind: "tuple", value: member.parameters.map(p => p.value) }, result = member.result ?? { kind: "tuple", value: [] } as ValueType;
+    if (!streaming(codec.schemas, [parameters, result])) throw new ValueError("use call() for ordinary methods");
+    return sessionFor(this.world).streams.start(this.world, this.concrete, this.entity, method, parameters, result, arguments_, options);
+  }
   async call(method: string, arguments_: readonly unknown[] = [], options: InvokeOptions = {}): Promise<unknown> {
     const codec = this.world.codec, shape = signature(codec.schemas, this.concrete, method), deadline = options.deadlineMs ?? 30000;
     if (!Number.isSafeInteger(deadline) || deadline < 1 || deadline > 0xffffffff) throw new ValueError("invalid invocation deadline");

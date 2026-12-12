@@ -9,8 +9,9 @@ inline WebSocket sessions, component state, structural queries, relationships,
 generated/dynamic ordinary values, persistent declarations, lifecycle targets and
 instance diagnostics, lifecycle observation, query/instance subscriptions, schema control,
 ordinary invocation, typed application events and Node implementation registration/dispatch.
-An explicit transient call-value codec is available for stream declaration encoding.
-Live stream routing/endpoints, HTTP transfer and blob-access APIs remain in
+An explicit transient call-value codec and live dynamic stream callers are available
+in Node and browsers. Node stream implementations, generated stream adapters, HTTP
+transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
 Build and pack the local distribution:
@@ -204,12 +205,89 @@ register channels or validate invocation-wide uniqueness, producer roles, retire
 or session ownership. Those checks belong to stream routing. Encoded handle bits do
 not establish authority or make a channel portable. Each decode is independent.
 
-Live stream invocation, endpoint objects, receiver credit and stream notifications
-remain unfinished on #22. Current callable/registration APIs and generated stream
-bindings retain their existing rejection; generated stream fields remain `never`.
+Live dynamic caller scopes and endpoints are described below. Node stream implementation
+authoring and generated stream bindings remain unfinished on #22; generated stream
+fields remain `never`. Ordinary `call()` and Node registration keep their existing
+stream-bearing signature/contract rejection.
 The ordinary value/component/event codec is separate and continues rejecting live
 stream nodes. Use `ValueCodec` for generated ordinary serialization; a `CallValueCodec`
 cannot be passed as its replacement.
+
+## Live stream callers
+
+`world.callable(concrete, entity?).start(method, arguments?, options?)` sends a dynamic
+stream-bearing invocation and returns `StreamCall` immediately. It requires a method
+whose parameter/result schema contains streams, even if an option/list happens to
+introduce no actual channels. Request `Capability.Invoke` when connecting; the host
+decides admission. Ordinary methods use `call()`.
+
+```typescript
+const target = world.callable("test:typescript-streams@1.0.0/worker");
+const call = target.start("input", [1n], { deadlineMs: 30000, timeoutMs: 10000 });
+const scope = await call.streams();
+try {
+  const sender = await scope.sender(1n);
+  await sender.send(7n);
+  await sender.send(11n);
+  await sender.close();
+  console.log(await call.result); // 18n, from this example's Rust owner.
+  console.log(await scope.ended()); // "completed"
+} finally { await call.cancel(); }
+```
+
+The example assumes the repository's stream fixture is installed and its independent
+Rust implementation is registered/Ready. Handles in arguments belong to the caller's
+producer namespace. `scope.sender(id)` takes that endpoint; `scope.receiver(id)` takes
+an implementation-produced endpoint discovered in a result or received item. They wait
+for both schema declaration and server Open, and each endpoint can be claimed once.
+The same numeric ID can name one channel in each direction, as in duplex calls.
+Duplicate/retired IDs within one producer namespace are rejected for the invocation's
+entire lifetime. Every item uses the exact captured schema codec and reference scope.
+
+`call.result` is a Promise of the dynamic result, which may contain a producer handle,
+`Named`, `Some`, `Result` or `Variant` as dictated by the schema. `StreamReceiver` is
+an async iterator yielding dynamic values; `next()` returns an IteratorResult so a
+legitimate null payload stays distinct from EOF. `StreamSender.send(value)` waits for
+credit and host acceptance. `close()` sends ordered EOF without needing item credit;
+`fail(text)` sends an ordered failure of at most 256 UTF-8 bytes. The receiver drains
+accepted items, acknowledges consumed EOF and throws `StreamError` for a producer
+failure. `scope.ended()` reports the invocation terminal reason separately from its
+method result. A nested channel can continue after its parent reaches EOF.
+
+Receive credit starts at at most eight items and is replenished when an item is pulled.
+The driver retains at most that window plus EOF per channel. A stalled consumer blocks
+the producer without dropping accepted data. For duplex work, run both directions
+concurrently so an intentionally full output window does not prevent input progress.
+There is one pending operation per endpoint; concurrent send/close or concurrent reads
+reject with BusyError. Dropping a JavaScript handle does not cancel it: close producers,
+consume EOF, or explicitly cancel. Breaking async iteration cancels unfinished work.
+
+`call.cancel()`, `scope.cancel()` and endpoint `cancel()` cancel the entire invocation.
+Pause permits admitted streams to finish; stop, deadline, cancellation and disconnect
+end their scope. Unregister/replacement preserves original-owner completion while new
+calls use the current registration. Neither the driver nor the host reroutes/replays
+items. A method result can arrive while channels remain open; the stream admission slot,
+original host deadline and supplied AbortSignal remain active until scope termination.
+Options are captured before I/O. `timeoutMs` bounds the method-result wait (default
+10 seconds); `deadlineMs` bounds the whole invocation (default 30 seconds, positive
+integer up to 2^31-1 ms). Set both for a long-running input method. A result-wait timeout
+or abort cancels the scope and preserves TimeoutError/CancelledError on that wait;
+subsequent endpoint work fails with StreamError. Local cancellation reports its local
+reason immediately and still requires the authoritative terminal or session cleanup.
+
+SDK policies bound live caller invocations to 32, introduced channels to 16 per call
+(including retired IDs), active channels to 256, stream-item/end requests to eight in
+flight independently of ordinary pending requests, and coalesced queued controls to 768.
+Credit/finish/cancel traffic uses reserved admission with independently allocated,
+monotonically increasing request IDs. Ambiguous sends cancel their scope; failed critical
+control or a missing cancellation terminal after five seconds closes the session.
+Wire scope/key/role/sequence/credit violations fail closed. Invalid typed item decoding
+cancels its invocation. There is no reconnect, stream resume or automatic readiness.
+
+Node implementation registration/dispatch remains ordinary-only in this slice. Browsers
+use the shared caller API and still cannot obtain execution authority. Generated stream
+implementation/client adapters remain unfinished; use dynamic Named wrappers and schema
+types for this caller API. HTTP/blob surfaces remain separate work on #22.
 
 ## Typed application events
 
@@ -533,10 +611,11 @@ because generated code qualifies SDK types/helpers explicitly.
 
 Stream-bearing declarations are emitted with `never` at stream positions. Their
 ordinary codec helpers reject the entire stream-bearing schema, including an empty
-container with no handles; a later transient call API will supply those bindings.
+container with no handles; generated stream adapters remain unfinished.
 Concrete executable namespaces export stateless `Implementation` contracts and a
 verified `CONTRACT`; behaviours/services also export ordinary callable `Client`
-classes. Generated event/stream adapters remain subsequent #22 slices. The SDK's
+classes. Generated Events metadata supports the event API above; stream adapters
+remain a subsequent #22 slice. The SDK's
 `Bindings` table registers value conversions locally; it does not register execution
 or create persistent instances.
 
@@ -774,8 +853,8 @@ declared contract. Constructing a reference creates no persistent entity, regist
 or blob grant. Blob keys are copied on construction/access, and decoded byte strings
 are detached even when the input is a Node Buffer. Durable blob I/O is a later slice.
 
-The ordinary value codec rejects live streams. Stream handles will use a separate
-transient call boundary, as in the Rust and Python SDKs. All values are finite and may
+The ordinary value codec rejects live streams. Stream handles use the separate
+transient call boundary described above. Ordinary values are finite and may
 allocate a full intermediate tree and byte buffer. This is not an incremental I/O API.
 
 ## Bounds and errors
@@ -884,6 +963,13 @@ in both worlds. Forged peers cover event correlation, sequence/world/family erro
 malformed payloads/acknowledgements, explicit server gaps, local overflow and cancellation.
 Installed consumers check typed subscriptions/publication, nominal payload errors and
 the browser-safe publication boundary; CLI/naming acceptance covers the Events namespace.
+
+Live caller acceptance uses independent Rust stream owners from Node and the browser.
+It covers input/output, duplex and nested channels, optional results without handles,
+nominal/reference payloads, bounded progress under a stalled consumer, original-owner
+completion after unregistration/replacement, EOF/failure, pause/stop/deadline/abort,
+iterator break and disconnect. Peer faults cover scope/key/role/sequence/credit errors,
+pre-grant/post-EOF data, malformed bounds, live-call admission and scoped item failure.
 
 Transient-codec acceptance runs the installed package in Node and the browser, including
 all ordinary golden vectors, nested call schemas, declaration bounds, reference scopes,

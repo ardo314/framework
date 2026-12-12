@@ -444,7 +444,10 @@ mod tests {
             .unwrap();
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                if host.blobs.as_ref().unwrap().try_lock().is_err() {
+                // Upload admission intentionally uses try_lock. Polling that same
+                // mutex can reject the upload being observed. Its staging file
+                // proves the worker was admitted without introducing contention.
+                if fs::read_dir(&directory.0).unwrap().count() > 1 {
                     break;
                 }
                 tokio::task::yield_now().await;
