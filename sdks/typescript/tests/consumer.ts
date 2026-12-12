@@ -1,5 +1,5 @@
 // Compiled against the installed package's exports and declaration files.
-import { Client, Capability, Named, Presence, Schemas, Scope, Some, ValueCodec } from "@framework/world-sdk";
+import { Client, Capability, LifecycleAction, Named, Presence, Schemas, Scope, Some, ValueCodec, WorldState } from "@framework/world-sdk";
 import type { Declaration, Limits, ValueType } from "@framework/world-sdk";
 
 declare const bundle: unknown;
@@ -50,3 +50,19 @@ query.rows.push(query.rows[0]!);
 // @ts-expect-error relationship rows are readonly
 edges[0]!.source = entity;
 void [cell, changed];
+
+await world.attachBehaviour(entity, "test:typescript-world@1.0.0/marker");
+await world.declareService("test:typescript-world@1.0.0/singleton");
+await world.declareSystem("test:typescript-world@1.0.0/processing");
+const diagnostics = await world.instances(entity), lifecycle = await world.lifecycle(LifecycleAction.Start);
+const generation: bigint = lifecycle.generation;
+const running: boolean = lifecycle.state === WorldState.Running;
+// @ts-expect-error lifecycle actions form a closed numeric enum
+await world.lifecycle(4);
+// @ts-expect-error entity inspection requires a scoped reference
+await world.instances(1n);
+// @ts-expect-error snapshots and diagnostic rows are readonly
+diagnostics.reports[0]!.message = "changed";
+// @ts-expect-error lifecycle snapshots are readonly
+lifecycle.generation = 1n;
+void [generation, running];

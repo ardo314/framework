@@ -9,3 +9,6 @@ interface right implements root;
 interface diamond implements left, right;
 behaviour marker implements diamond;
 service singleton implements root;
+service owned implements root;
+behaviour owned-marker implements root;
+system processing;

@@ -1,7 +1,7 @@
 # Framework TypeScript SDK
 
 Authenticated inline world state, structural queries, directed relationships,
-schema reflection and generated/dynamic ordinary values
+declarations, lifecycle/instance diagnostics, schema reflection and generated/dynamic ordinary values
 for Node and modern browsers. Both environments use the same Client/World API.
 The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.
 See [the SDK guide](../../docs/typescript-sdk.md) for mappings and current scope.
@@ -17,4 +17,4 @@ installed browser can be selected with `FRAMEWORK_BROWSER_CHANNEL=msedge` (or
 `chrome`). Rust/Cargo is required for generating reflection and running the loopback
 runtime host. Tests cover real Node/browser reads and writes, revision conflicts,
 structural/graph queries, ordered optional projections, cross-session/world isolation,
-raw browser execution denial and malformed peer frames.
+persistent declarations/lifecycle/diagnostics, raw browser execution denial and malformed peer frames.

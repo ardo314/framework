@@ -188,6 +188,65 @@ export async function runSessionEdges(sdk, cbor, bundle) {
     const mutation = await connect(), mutationWorld = await mutation.world(1n);
     await rejects(() => mutationWorld.addRelationship(mutationWorld.entity(1n), PARENT, mutationWorld.entity(2n)), sdk.ProtocolError);
     check(mutation.closed);
+
+    const MARKER = "test:typescript-world@1.0.0/marker", SERVICE = "test:typescript-world@1.0.0/singleton", SYSTEM = "test:typescript-world@1.0.0/processing";
+    const diagnostics = () => [[[1n, MARKER, 1n]], [[SERVICE, 2n]], [[SYSTEM, 1n]], [[0n, ""], [1n, ""], [2n, "fixture failure"]]];
+    for (const bad of [[], [3n, 1n], [-1n, 1n], [true, 1n], [1n, -1n], [1n, "1"], [1n, 1n, 2n]]) {
+      handler = (socket, request) => request[4] === 16n ? socket.reply(request, bad) : normal(socket, request);
+      const peer = await connect(), view = await peer.world(1n);
+      await rejects(() => view.lifecycle(), sdk.ProtocolError); check(peer.closed);
+    }
+    for (const corrupt of [
+      () => [], body => [false, ...body.slice(1)],
+      body => [[...body[0], body[0][0]], ...body.slice(1)],
+      body => [[[0n, MARKER, 1n]], ...body.slice(1)], body => [[[2n, MARKER, 1n]], ...body.slice(1)],
+      body => [[[1n, SERVICE, 1n]], ...body.slice(1)], body => [[[1n, MARKER, 0n]], ...body.slice(1)],
+      body => [[[1n, MARKER, 3n]], ...body.slice(1)], body => [[[1n, MARKER]], ...body.slice(1)],
+      body => [body[0], [...body[1], body[1][0]], ...body.slice(2)],
+      body => [body[0], [[SYSTEM, 1n]], ...body.slice(2)],
+      body => [body[0], [[SERVICE, false]], ...body.slice(2)],
+      body => [body[0], body[1], [[SERVICE, 1n]], body[3]],
+      body => [body[0], body[1], [...body[2], body[2][0]], body[3]],
+      body => [body[0], body[1], [["unknown:package@1.0.0/system", 1n]], body[3]],
+      body => [...body.slice(0, 3), [[3n, ""]]], body => [...body.slice(0, 3), [[true, ""]]],
+      body => [...body.slice(0, 3), [[0n, "not pending"]]], body => [...body.slice(0, 3), [[1n, "not ready"]]],
+      body => [...body.slice(0, 3), [[2n, "😀".repeat(1025)]]], body => [...body.slice(0, 3), [[2n, false]]],
+    ]) {
+      handler = (socket, request) => request[4] === 19n ? socket.reply(request, corrupt(diagnostics())) : normal(socket, request);
+      const peer = await connect(), view = await peer.world(1n);
+      await rejects(() => view.instances(view.entity(1n)), sdk.ProtocolError); check(peer.closed);
+    }
+    for (const [operation, reply] of [[10n, false], [11n, []], [12n, false], [13n, []]]) {
+      handler = (socket, request) => request[4] === operation ? socket.reply(request, reply) : normal(socket, request);
+      const peer = await connect(), view = await peer.world(1n);
+      const action = operation === 10n ? () => view.attachBehaviour(view.entity(1n), MARKER)
+        : operation === 11n ? () => view.detachBehaviour(view.entity(1n), MARKER)
+        : operation === 12n ? () => view.declareSystem(SYSTEM) : () => view.removeService(SERVICE);
+      await rejects(action, sdk.ProtocolError); check(peer.closed);
+    }
+    handler = (socket, request) => request[4] === 19n ? socket.reply(request,
+      [...diagnostics().slice(0, 3), [[2n, "😀".repeat(1024)], [0n, ""], [0n, ""]]])
+      : request[4] === 16n ? socket.reply(request, [2n, (1n << 64n) - 1n]) : normal(socket, request);
+    const valid = await connect(), validWorld = await valid.world(1n), validSocket = latest;
+    const life = await validWorld.lifecycle(), instances = await validWorld.instances();
+    check(life.state === sdk.WorldState.Paused && life.generation === (1n << 64n) - 1n && life.scope === validWorld.scope);
+    check(instances.reports[0].message.length === 2048 && instances.reports.length === 3, "UTF-8 diagnostic bounds and indistinguishable reports");
+    check(instances.behaviours[0].address.entity.scope === validWorld.scope && instances.services[0].availability === sdk.Availability.Available);
+    const before = validSocket.frames.length;
+    for (const action of [4, -1, 1n, "1", true, null, NaN]) await rejects(() => validWorld.lifecycle(action), sdk.ValueError);
+    for (const action of [
+      () => validWorld.instances(null), () => validWorld.instances(new sdk.Entity(new sdk.Scope(1n), 1n)),
+      () => validWorld.attachBehaviour(validWorld.entity(1n), SERVICE), () => validWorld.declareSystem(SERVICE),
+      () => validWorld.declareService(MARKER), () => validWorld.removeSystem(ORDERED),
+    ]) await rejects(action, sdk.ValueError);
+    check(validSocket.frames.length === before, "invalid declarations/contexts/actions fail before send");
+    for (const operation of [16n, 19n]) {
+      handler = (socket, request) => { if (request[4] !== operation) normal(socket, request); };
+      const peer = await connect(), view = await peer.world(1n), raw = latest;
+      await rejects(() => operation === 16n ? view.lifecycle(sdk.LifecycleAction.Start, { timeoutMs: 10 })
+        : view.instances(undefined, { timeoutMs: 10 }), sdk.TimeoutError);
+      raw.reply(raw.frames.at(-1), []); check(peer.closed, "late diagnostics/lifecycle replies must be validated");
+    }
     return { checks };
   } finally { for (const client of clients) client.close(); globalThis.WebSocket = nativeSocket; }
 }

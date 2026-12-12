@@ -4,9 +4,9 @@
 BigInt, Web Crypto, structuredClone, TextEncoder/TextDecoder and DataView support.
 It has no runtime dependencies or Node-specific imports. It implements authenticated
 inline WebSocket sessions, component state, structural queries, relationships,
-generated/dynamic ordinary values and exact schema reflection. Declarations,
-lifecycle operations, invocation,
-execution, subscription/event, stream, HTTP transfer and blob-access APIs remain in
+generated/dynamic ordinary values, persistent declarations, lifecycle targets and
+instance diagnostics. Schema installation/refresh, invocation, execution,
+subscription/event, stream, HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
 Build and pack the local distribution:
@@ -165,6 +165,69 @@ The session validates the complete correlated query/relationship response before
 releasing admission, including late replies to cancelled/timed-out requests. Wrong
 echoed columns, duplicate/unordered roots, malformed component cells and duplicate
 or invalid relationship tuples close the session with `ProtocolError`.
+
+## Persistent declarations, lifecycle and diagnostics
+
+`attachBehaviour(entity, concreteId)` creates a persistent behaviour attachment;
+`declareService(concreteId)` and `declareSystem(concreteId)` create persistent
+singleton declarations. Repeating creation is idempotent. `detachBehaviour`,
+`removeService` and `removeSystem` return whether the declaration was removed.
+All require Write and installed declarations of the matching concrete kind.
+Cross-world/session entity references are rejected before sending. Declarations
+survive their creator disconnecting. Removing a declaration referenced by an active
+implementation registration fails with `RemoteError.code === "in_use"`; the owner
+must unregister first. Deleting an entity removes its attachments.
+
+Lifecycle inspection needs Read; start/resume, pause and stop need a negotiated
+Lifecycle capability. The default connection requests Read/Write, so request
+`Capability.Lifecycle` explicitly when authorized to control a world. The host
+decides grants for both native and browser credentials.
+
+```typescript
+import { LifecycleAction, WorldState } from "@framework/world-sdk";
+
+// world belongs to a session granted Read, Write and Lifecycle.
+const entity = await world.createEntity();
+await world.attachBehaviour(entity, "test:typescript-world@1.0.0/marker");
+await world.declareService("test:typescript-world@1.0.0/singleton");
+await world.declareSystem("test:typescript-world@1.0.0/processing");
+
+const before = await world.lifecycle(); // Inspect is the default action.
+const running = await world.lifecycle(LifecycleAction.Start);
+console.log(running.state === WorldState.Running, running.generation); // bigint
+await world.lifecycle(LifecycleAction.Pause);
+const snapshot = await world.instances(entity);
+console.log(snapshot.behaviours, snapshot.services, snapshot.systems, snapshot.reports);
+await world.lifecycle(LifecycleAction.Stop);
+```
+
+`LifecycleStatus` contains this world's `scope`, numeric `WorldState` and lossless
+bigint `generation`. The host changes generation for a changed target; repeating
+the same target preserves generation. Start acts immediately, pause blocks new
+execution admissions, and stop returns the target to Inactive while requesting
+cooperative cancellation. Declarations remain present and world state stays editable.
+Availability tracks implementation registration; reports convey cooperative
+lifecycle status. Neither is a guarantee about external device state.
+
+`instances(entity?, options?)` returns a finite detached `Instances` snapshot with
+this world's scope. The optional entity restricts behaviour rows; services, systems
+and reports remain world-wide. Behaviour rows contain a world-scoped `Behaviour`
+address and `Availability.Unavailable` or `Availability.Available`. Singleton rows
+contain `scope`, exact `typeId` and availability. Reports contain `PluginState.Pending`,
+`Ready` or `Failed` and a message. Pending/Ready messages are empty; Failed messages
+are bounded to 4096 UTF-8 bytes. Reports carry no public provider identity and can
+contain identical entries for different execution connections. A lifecycle change
+resets cooperative reports to Pending while preserving execution registrations.
+
+All snapshot containers and rows are frozen. Replies require valid declaration
+kinds, availability/status values, unique instance addresses and the selected
+behaviour context; malformed or oversized diagnostic messages close the session
+with `ProtocolError`. Host scan/row limits return `result_limit` without partial
+results. These methods accept the usual final request options; pass `undefined`
+as the entity to inspect all behaviours with options. Lifecycle replies and late
+diagnostic replies are validated before releasing request admission. Lifecycle
+broadcasts are accepted and validated; an observer API and implementation readiness
+reporting remain unfinished.
 
 ## Generated values
 
@@ -359,6 +422,15 @@ cycles/self-edges, root deduplication, deletion cleanup, read-only mutations and
 explicit query/path/predicate/enumeration overflow. Faulty peers check exact echoed
 columns, malformed cells/roots/edges, caller plan mutation, bounded input validation
 and late-response validation after a deadline.
+
+Persistent-declaration/lifecycle acceptance covers idempotent creation/removal,
+declaration survival across creator disconnect, world isolation, generation changes,
+paused editing, stop preserving declarations, read-only/negotiated-capability denial,
+scoped instance inspection and explicit diagnostics overflow. Independent Rust
+registrations supply available behaviour/service instances and real Ready/Failed
+reports; lifecycle transitions reset those reports to Pending. Faulty peers cover
+duplicate/wrong-kind/context diagnostics, invalid states/availability, UTF-8 message
+bounds, malformed mutation/lifecycle replies and late-reply validation.
 
 The runner also invokes `generate-typescript` on fresh linked/multi-version schemas,
 compiles its output and a consumer with positive/negative type checks, and executes
