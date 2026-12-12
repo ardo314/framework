@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
+import { createInterface } from "node:readline";
 import { createServer } from "node:http";
 import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -7,6 +8,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { chromium } from "playwright";
 import { run } from "./shared.mjs";
+import { runOnline, runBrowserRestrictions, NATIVE_TOKEN, BROWSER_TOKEN } from "./online.mjs";
+import { runSessionEdges } from "./session.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -15,7 +18,7 @@ assert(npmCli, "run through npm test so npm's exact CLI path is available");
 const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
 const tempRoot = path.resolve(tmpdir());
 const directory = await mkdtemp(path.join(tempRoot, "framework-typescript-"));
-let server, browser;
+let server, browser, host;
 try {
   // Fresh compiler output, rather than a hand-authored lookalike or embedded application schemas.
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
@@ -55,6 +58,9 @@ try {
     { cwd: directory, stdio: "inherit" });
   await writeFile(path.join(directory, "entry.mjs"), 'export * from "@framework/world-sdk";\n');
   const sdk = await import(pathToFileURL(path.join(directory, "entry.mjs")).href);
+  const cbor = await import(pathToFileURL(path.join(directory, "node_modules/@framework/world-sdk/dist/cbor.js")).href);
+  const sessionResult = await runSessionEdges(sdk, cbor, bundle);
+  console.log(`Node session boundaries: ${sessionResult.checks} assertions`);
   const result = await run(sdk, bundle, fixtures);
   const generated = await import(pathToFileURL(path.join(directory, "compiled/generated.js")).href);
   const clone = await import(pathToFileURL(path.join(directory, "compiled/clone.js")).href);
@@ -77,6 +83,8 @@ try {
   const dist = path.join(directory, "node_modules/@framework/world-sdk/dist"), routes = new Map();
   for (const name of await readdir(dist)) if (name.endsWith(".js")) routes.set("/sdk/" + name, ["text/javascript", await readFile(path.join(dist, name))]);
   routes.set("/shared.mjs", ["text/javascript", await readFile(new URL("shared.mjs", import.meta.url))]);
+  routes.set("/online.mjs", ["text/javascript", await readFile(new URL("online.mjs", import.meta.url))]);
+  routes.set("/session.mjs", ["text/javascript", await readFile(new URL("session.mjs", import.meta.url))]);
   for (const name of ["generated", "clone", "stale"]) {
     // A native browser resolves the package import to the identical installed ESM core.
     routes.set(`/generated/${name}.js`, ["text/javascript", (await readFile(path.join(directory, "compiled", name + ".js"), "utf8")).replaceAll('"@framework/world-sdk"', '"/sdk/index.js"')]);
@@ -89,10 +97,52 @@ try {
     response.writeHead(200, { "content-type": mime }); response.end(data);
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  execFileSync("cargo", ["build", "--quiet", "-p", "framework-sdk", "--example", "typescript_conformance"], { cwd: root, stdio: "inherit" });
+  host = spawn("cargo", ["run", "--quiet", "-p", "framework-sdk", "--example", "typescript_conformance", "--", origin],
+    { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
+  let hostError = "", hostOutput = "";
+  host.stderr.on("data", data => { hostError = (hostError + data).slice(-65536); });
+  host.stdout.on("data", data => { hostOutput = (hostOutput + data).slice(-65536); });
+  const lines = createInterface({ input: host.stdout });
+  const runtimeUrl = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Rust host startup timed out: ${hostError}`)), 30000);
+    lines.once("line", line => { clearTimeout(timer); resolve(line); });
+    host.once("error", error => { clearTimeout(timer); reject(error); });
+    host.once("exit", code => { clearTimeout(timer); reject(new Error(`Rust host exited ${code}: ${hostError}`)); });
+  });
+  assert.match(runtimeUrl, /^ws:\/\/127\.0\.0\.1:\d+\/v1\/ws$/);
+  const onlineResult = await runOnline(sdk, runtimeUrl, NATIVE_TOKEN, 1n);
+  console.log(`Node real-runtime sessions/state: ${onlineResult.checks} assertions`);
+  const native = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
+  try { assert(native.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
+  finally { native.close(); }
+  const originFree = await runBrowserRestrictions(sdk, cbor, runtimeUrl, [BROWSER_TOKEN]);
+  console.log(`Origin-free browser credential restrictions: ${originFree.checks} assertions`);
   browser = await chromium.launch({ headless: true, ...(process.env.FRAMEWORK_BROWSER_CHANNEL ? { channel: process.env.FRAMEWORK_BROWSER_CHANNEL } : {}) });
   const page = await browser.newPage(), errors = [];
   page.on("pageerror", error => errors.push(error.message));
-  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.goto(origin);
+  const browserSessions = await page.evaluate(async () => {
+    const sdk = await import("/sdk/index.js"), cbor = await import("/sdk/cbor.js"), { runSessionEdges } = await import("/session.mjs");
+    return await runSessionEdges(sdk, cbor, await (await fetch("/bundle.json")).json());
+  });
+  assert.deepEqual(browserSessions, sessionResult); assert.deepEqual(errors, []);
+  console.log(`Browser session boundaries: ${browserSessions.checks} assertions`);
+  const browserOnline = await page.evaluate(async runtimeUrl => {
+    const sdk = await import("/sdk/index.js"), { runOnline, BROWSER_TOKEN, runBrowserRestrictions } = await import("/online.mjs");
+    const online = await runOnline(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
+    const restrictions = await runBrowserRestrictions(sdk, await import("/sdk/cbor.js"), runtimeUrl);
+    return { online, restrictions };
+  }, runtimeUrl);
+  assert.deepEqual(browserOnline.online, onlineResult); assert.deepEqual(errors, []);
+  console.log(`Browser real-runtime sessions/state: ${browserOnline.online.checks} assertions; ${browserOnline.restrictions.checks} raw/SDK restriction assertions`);
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Rust verification timed out")), 10000);
+    host.once("exit", code => { clearTimeout(timer); if (code === 0) resolve(); else reject(new Error(`Rust verification ${code}: ${hostError}`)); });
+    host.stdin.end("verify\n");
+  });
+  assert.match(hostOutput, /Rust SDK verified Node\/browser u64 writes/); lines.close();
   const browserResult = await page.evaluate(async () => {
     const sdk = await import("/sdk/index.js"), { run } = await import("/shared.mjs");
     return await run(sdk, await (await fetch("/bundle.json")).json(), await (await fetch("/vectors.json")).json());
@@ -107,6 +157,7 @@ try {
   assert.deepEqual(browserGenerated, generatedResult); assert.deepEqual(errors, []);
   console.log(`Browser generated bindings: ${browserGenerated.checks} assertions`);
 } finally {
+  if (host && host.exitCode === null) { host.stdin.destroy(); host.kill(); }
   if (browser) await browser.close();
   if (server) await new Promise(resolve => server.close(resolve));
   assert.equal(path.dirname(path.resolve(directory)), tempRoot, "cleanup must stay below the test temporary root");

@@ -1,0 +1,248 @@
+/** Authenticated inline sessions shared by native Node and browser WebSockets. */
+import { decode, encode, limits } from "./cbor.js";
+import type { Limits, Wire } from "./cbor.js";
+import { BusyError, CancelledError, ClosedError, ProtocolError, RemoteError, TimeoutError, ValueError } from "./errors.js";
+import { Schemas } from "./schema.js";
+import type { ReflectionRow } from "./schema.js";
+import { Entity, Scope, ValueCodec } from "./values.js";
+
+export const Capability = Object.freeze({ Read: 0, Write: 1, InstallSchema: 2, Execute: 3, Lifecycle: 4, Invoke: 5 } as const);
+export type Capability = typeof Capability[keyof typeof Capability];
+export interface RequestOptions { readonly timeoutMs?: number; readonly signal?: AbortSignal; }
+export interface ClientOptions extends RequestOptions {
+  readonly capabilities?: readonly Capability[];
+  readonly maxPending?: number;
+  readonly limits?: Partial<Limits>;
+}
+interface Pending {
+  world: bigint | null; operation: number;
+  resolve: (value: Wire) => void; reject: (error: Error) => void; cleanup: () => void;
+}
+const MAX_ID = (1n << 64n) - 1n, PROFILE = "framework-value-cbor-v1", KEY = Symbol("session value");
+function check(condition: unknown, message = "malformed protocol reply"): asserts condition {
+  if (!condition) throw new ProtocolError(message);
+}
+function array(value: Wire | undefined, length?: number): Wire[] {
+  check(Array.isArray(value) && (length === undefined || value.length === length)); return value;
+}
+function uint(value: Wire | undefined, max = MAX_ID, nonzero = false): bigint {
+  check(typeof value === "bigint" && value >= (nonzero ? 1n : 0n) && value <= max); return value;
+}
+function bytes(value: Wire | undefined): Uint8Array { check(value instanceof Uint8Array); return value; }
+function timeout(value: number | undefined, fallback = 10000): number {
+  const result = value ?? fallback;
+  if (!Number.isSafeInteger(result) || result < 1 || result > 0x7fffffff) throw new ValueError("invalid request timeout");
+  return result;
+}
+function signal(value: AbortSignal | undefined): void {
+  if (value !== undefined && !(value instanceof AbortSignal)) throw new ValueError("invalid abort signal");
+  if (value?.aborted) throw new CancelledError("request cancelled");
+}
+function validateReply(operation: number, body: Wire): void {
+  // Validate even abandoned requests before releasing their admission slot.
+  if (operation === 0) { array(body, 6); return; }
+  if (operation === 2) {
+    for (const row of array(body)) {
+      const fields = array(row, 3); check(typeof fields[0] === "string" && typeof fields[1] === "string"); bytes(fields[2]);
+    }
+  } else if (operation === 4) uint(body, MAX_ID, true);
+  else if (operation === 5 || operation === 7) array(body, 0);
+  else if (operation === 6) {
+    const fields = array(body, 2), value = array(fields[0]); check(value.length <= 1);
+    if (value.length) bytes(value[0]); check(bytes(fields[1]).length > 0);
+  } else if (operation === 8) check(typeof body === "boolean");
+  else check(false, "unexpected reply operation");
+}
+
+/** A fresh session owns its reference scopes. Closing never reconnects or replays work. */
+export class Client {
+  #socket: WebSocket; #limits: Limits; #maxPending: number; #timeout: number;
+  #pending = new Map<bigint, Pending>(); #next = 1n; #closed = false; #ready = false;
+  #caps: readonly Capability[] = []; #handles: readonly bigint[] = [];
+  #worlds = new Map<bigint, World>();
+  private constructor(socket: WebSocket, options: ClientOptions) {
+    this.#socket = socket; this.#limits = limits(options.limits); this.#timeout = timeout(options.timeoutMs);
+    this.#maxPending = options.maxPending ?? 32;
+    if (!Number.isSafeInteger(this.#maxPending) || this.#maxPending < 1 || this.#maxPending > 65535)
+      throw new ValueError("invalid pending request limit");
+    socket.binaryType = "arraybuffer";
+    socket.addEventListener("message", event => {
+      try { this.#receive(event.data); }
+      catch (error) { this.#fail(error instanceof ProtocolError ? error : new ProtocolError("invalid server message")); }
+    });
+    socket.addEventListener("close", () => this.#fail(new ClosedError("connection closed")));
+    socket.addEventListener("error", () => this.#fail(new ClosedError("connection failed")));
+  }
+  static async connect(url: string, token: string, options: ClientOptions = {}): Promise<Client> {
+    // Validate before allocating a socket or retaining the credential in a request.
+    let address: URL;
+    try { address = new URL(url); } catch { throw new ValueError("invalid WebSocket URL"); }
+    if (!["ws:", "wss:"].includes(address.protocol) || address.username || address.password || address.hash)
+      throw new ValueError("invalid WebSocket URL");
+    if (typeof token !== "string" || !/^[\x21-\x7e]{32,512}$/.test(token)) throw new ValueError("invalid credential");
+    const caps = [...(options.capabilities ?? [Capability.Read, Capability.Write])];
+    if (caps.length > 6 || new Set(caps).size !== caps.length || caps.some(c => !Number.isInteger(c) || c < 0 || c > 5))
+      throw new ValueError("invalid capabilities");
+    limits(options.limits); timeout(options.timeoutMs); signal(options.signal);
+    if (!Number.isSafeInteger(options.maxPending ?? 32) || (options.maxPending ?? 32) < 1 || (options.maxPending ?? 32) > 65535)
+      throw new ValueError("invalid pending request limit");
+    let socket: WebSocket;
+    try { socket = new WebSocket(address.href); } catch { throw new ClosedError("could not create WebSocket"); }
+    const client = new Client(socket, options);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const done = (error?: Error): void => {
+          clearTimeout(timer); socket.removeEventListener("open", open); socket.removeEventListener("close", closed);
+          socket.removeEventListener("error", closed); options.signal?.removeEventListener("abort", cancelled);
+          if (error) reject(error); else resolve();
+        };
+        const open = (): void => done(), closed = (): void => done(new ClosedError("connection failed"));
+        const cancelled = (): void => done(new CancelledError("connection cancelled"));
+        const timer = setTimeout(() => done(new TimeoutError("connection timed out")), client.#timeout);
+        socket.addEventListener("open", open); socket.addEventListener("close", closed); socket.addEventListener("error", closed);
+        options.signal?.addEventListener("abort", cancelled, { once: true });
+      });
+      const hello = array(await client.#request(null, 0, [token, [1n], [PROFILE], new Uint8Array(caps)], options), 6);
+      check(bytes(hello[0]).length === 24);
+      const granted = [...bytes(hello[1])]; check(new Set(granted).size === granted.length && granted.every(c => caps.includes(c as Capability)));
+      const handles = array(hello[2]).map(v => uint(v, MAX_ID, true)); check(new Set(handles).size === handles.length);
+      const maxBytes = Number(uint(hello[3], 0xffffffffn, true)), pending = Number(uint(hello[4], 65535n, true));
+      check(hello[5] === PROFILE);
+      client.#caps = Object.freeze(granted as Capability[]); client.#handles = Object.freeze(handles);
+      client.#limits = limits({ ...client.#limits, maxBytes: Math.min(client.#limits.maxBytes, maxBytes) });
+      client.#maxPending = Math.min(client.#maxPending, pending); client.#ready = true;
+      return client;
+    } catch (error) { client.#fail(error instanceof Error ? error : new ProtocolError("handshake failed")); throw error; }
+  }
+  get capabilities(): readonly Capability[] { return this.#caps; }
+  get worldHandles(): readonly bigint[] { return this.#handles; }
+  get closed(): boolean { return this.#closed; }
+  close(): void { this.#fail(new ClosedError("client closed")); }
+  async world(handle: bigint, options: RequestOptions = {}): Promise<World> {
+    signal(options.signal); timeout(options.timeoutMs, this.#timeout);
+    if (this.#closed) throw new ClosedError("client closed");
+    if (!this.#ready || !this.#handles.includes(handle)) throw new ValueError("world is not authorized by this session");
+    // Cache completed views only: each caller retains its own deadline/cancellation.
+    const cached = this.#worlds.get(handle); if (cached) return cached;
+    const rows = array(await this.#request(handle, 2, [], options)).map(row => {
+      const parts = array(row, 3); check(typeof parts[0] === "string" && typeof parts[1] === "string");
+      return [parts[0], parts[1], bytes(parts[2])] as ReflectionRow;
+    });
+    const schemas = await Schemas.fromRows(rows, this.#limits); signal(options.signal);
+    if (this.#closed) throw new ClosedError("client closed");
+    // Concurrent loads must share one identity scope, even if both requested reflection.
+    const existing = this.#worlds.get(handle); if (existing) return existing;
+    const world = new World(KEY, new ValueCodec(schemas, new Scope(handle), this.#limits),
+      (operation, body, requestOptions) => this.#request(handle, operation, body, requestOptions));
+    this.#worlds.set(handle, world); return world;
+  }
+  #fail(error: Error): void {
+    if (this.#closed) return; this.#closed = true;
+    for (const pending of this.#pending.values()) { pending.cleanup(); pending.reject(error); }
+    this.#pending.clear(); this.#worlds.clear();
+    try { this.#socket.close(); } catch { /* A connecting/failed socket may already be closing. */ }
+  }
+  async #request(world: bigint | null, operation: number, body: Wire, options: RequestOptions = {}): Promise<Wire> {
+    const duration = timeout(options.timeoutMs, this.#timeout); signal(options.signal);
+    if (this.#closed || this.#socket.readyState !== WebSocket.OPEN) throw new ClosedError("connection closed");
+    if (this.#pending.size >= this.#maxPending) throw new BusyError("pending request limit");
+    if (this.#next > MAX_ID) { this.close(); throw new ClosedError("request ID space exhausted"); }
+    const id = this.#next;
+    const frame = encode([1n, 0n, id, world === null ? [] : [world], BigInt(operation), encode(body, this.#limits)], this.#limits);
+    if (this.#socket.bufferedAmount > this.#limits.maxBytes - frame.length) throw new BusyError("outgoing socket byte limit");
+    this.#next++;
+    return await new Promise<Wire>((resolve, reject) => {
+      // Cancellation stops the caller's wait, not an already-sent mutation. Keep the
+      // correlation/admission slot until the actual reply or disconnect; never replay.
+      const abandon = (error: Error): void => { cleanup(); reject(error); };
+      const cancelled = (): void => abandon(new CancelledError("request cancelled"));
+      const timer = setTimeout(() => abandon(new TimeoutError("request timed out")), duration);
+      const cleanup = (): void => { clearTimeout(timer); options.signal?.removeEventListener("abort", cancelled); };
+      this.#pending.set(id, { world, operation, resolve, reject, cleanup });
+      options.signal?.addEventListener("abort", cancelled, { once: true });
+      try { this.#socket.send(new Uint8Array(frame).buffer); } catch { this.#fail(new ClosedError("send failed")); }
+    });
+  }
+  #receive(data: unknown): void {
+    if (this.#closed) return;
+    check(data instanceof ArrayBuffer, "expected a binary WebSocket message");
+    const envelope = array(decode(new Uint8Array(data), this.#limits), 6);
+    check(envelope[0] === 1n); const kind = uint(envelope[1], 3n), id = uint(envelope[2]);
+    const worlds = array(envelope[3]); check(worlds.length <= 1);
+    const world = worlds.length ? uint(worlds[0], MAX_ID, true) : null;
+    const operation = Number(uint(envelope[4], 65535n)), body = decode(bytes(envelope[5]), this.#limits);
+    if (kind === 3n) {
+      // Lifecycle broadcasts are valid without a subscription. Other notification
+      // families require APIs/ownership which this slice never establishes.
+      check(this.#ready && id === 0n && world !== null && this.#handles.includes(world) && operation === 100);
+      const state = array(body, 2); uint(state[0], 2n); uint(state[1]); return;
+    }
+    check(kind === 1n || kind === 2n);
+    const pending = this.#pending.get(id);
+    check(pending && pending.world === world && pending.operation === operation, "reply correlation mismatch");
+    // Validate errors before removing their pending entry so malformed replies also reject it.
+    let error: RemoteError | undefined;
+    if (kind === 2n) {
+      const fields = array(body, 2); check(typeof fields[0] === "string" && typeof fields[1] === "string");
+      error = new RemoteError(fields[0], fields[1]);
+    } else validateReply(operation, body);
+    this.#pending.delete(id); pending.cleanup();
+    if (error) pending.reject(error); else pending.resolve(body);
+  }
+}
+
+const revisions = new WeakMap<Revision, { world: World; entity: Entity; typeId: string; token: Uint8Array }>();
+/** Opaque, session/world/entity/component-scoped conditional-write token. */
+export class Revision {
+  declare private readonly __revision: void;
+  constructor(key: typeof KEY, world: World, entity: Entity, typeId: string, token: Uint8Array) {
+    if (key !== KEY) throw new ValueError("revisions come from component reads");
+    revisions.set(this, { world, entity, typeId, token: new Uint8Array(token) }); Object.freeze(this);
+  }
+}
+export interface ComponentSnapshot { readonly value: Record<string, unknown> | null; readonly revision: Revision; }
+type Request = (operation: number, body: Wire, options?: RequestOptions) => Promise<Wire>;
+/** A reflection snapshot and isolated reference context belonging to one live session. */
+export class World {
+  readonly codec: ValueCodec; readonly scope: Scope; readonly schemas: Schemas; #request: Request;
+  constructor(key: typeof KEY, codec: ValueCodec, request: Request) {
+    if (key !== KEY) throw new ValueError("world views come from authenticated sessions");
+    this.codec = codec; this.scope = codec.scope; this.schemas = codec.schemas; this.#request = request; Object.freeze(this);
+  }
+  entity(id: bigint): Entity { return new Entity(this.scope, id); }
+  #entity(entity: Entity): bigint {
+    if (!(entity instanceof Entity) || entity.scope !== this.scope) throw new ValueError("entity belongs to a different world/session");
+    return entity.id;
+  }
+  #component(typeId: string): string { this.schemas.component(typeId); return this.schemas.fingerprint(typeId); }
+  #expected(entity: Entity, typeId: string, expected?: Revision): Wire[] {
+    if (expected === undefined) return [];
+    const stored = revisions.get(expected);
+    if (!stored || stored.world !== this || stored.entity.id !== entity.id || stored.typeId !== typeId)
+      throw new ValueError("revision belongs to a different session/world/entity/component");
+    return [stored.token];
+  }
+  async createEntity(options: RequestOptions = {}): Promise<Entity> {
+    return this.entity(uint(await this.#request(4, [], options), MAX_ID, true));
+  }
+  async deleteEntity(entity: Entity, options: RequestOptions = {}): Promise<void> {
+    array(await this.#request(5, [this.#entity(entity)], options), 0);
+  }
+  async getComponent(entity: Entity, typeId: string, options: RequestOptions = {}): Promise<ComponentSnapshot> {
+    const id = this.#entity(entity), fingerprint = this.#component(typeId);
+    const result = array(await this.#request(6, [id, typeId, fingerprint], options), 2), value = array(result[0]);
+    check(value.length <= 1); const token = bytes(result[1]); check(token.length > 0);
+    return Object.freeze({ value: value.length ? this.codec.decodeComponent(typeId, bytes(value[0])) : null,
+      revision: new Revision(KEY, this, entity, typeId, token) });
+  }
+  async setComponent(entity: Entity, typeId: string, value: unknown, expected?: Revision, options: RequestOptions = {}): Promise<void> {
+    const id = this.#entity(entity), fingerprint = this.#component(typeId), revision = this.#expected(entity, typeId, expected);
+    const data = this.codec.encodeComponent(typeId, value);
+    array(await this.#request(7, [id, typeId, fingerprint, data, revision], options), 0);
+  }
+  async removeComponent(entity: Entity, typeId: string, expected?: Revision, options: RequestOptions = {}): Promise<boolean> {
+    const id = this.#entity(entity), fingerprint = this.#component(typeId), revision = this.#expected(entity, typeId, expected);
+    const result = await this.#request(8, [id, typeId, fingerprint, revision], options);
+    check(typeof result === "boolean"); return result;
+  }
+}
