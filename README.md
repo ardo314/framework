@@ -55,8 +55,9 @@ including independent process loss and replacement. Merge status is tracked in i
 ## TypeScript SDK
 
 The [TypeScript SDK](docs/typescript-sdk.md) shares authenticated inline world
-connections, entity/component/revision operations, exact reflection, generated values
-and ordinary CBOR between Node and browsers, including bigint mappings. Generate
+connections, entity/component/revision operations, structural queries, relationships,
+exact reflection, generated values and ordinary CBOR between Node and browsers,
+including bigint mappings. Generate
 bindings with `framework-schema generate-typescript`. The installed package is tested
 in Node and a real browser against shared fixtures and the Rust runtime, including
 server-enforced browser execution denial. The remaining SDK surfaces stay in #22.

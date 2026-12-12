@@ -5,6 +5,9 @@ import { BusyError, CancelledError, ClosedError, ProtocolError, RemoteError, Tim
 import { Schemas } from "./schema.js";
 import type { ReflectionRow } from "./schema.js";
 import { Entity, Scope, ValueCodec } from "./values.js";
+import { array, bytes, check, MAX_ID, uint } from "./protocol.js";
+import { queryPlan, queryResult, relationshipResult } from "./queries.js";
+import type { Query, QueryResult, Relationship } from "./queries.js";
 
 export const Capability = Object.freeze({ Read: 0, Write: 1, InstallSchema: 2, Execute: 3, Lifecycle: 4, Invoke: 5 } as const);
 export type Capability = typeof Capability[keyof typeof Capability];
@@ -16,19 +19,10 @@ export interface ClientOptions extends RequestOptions {
 }
 interface Pending {
   world: bigint | null; operation: number;
-  resolve: (value: Wire) => void; reject: (error: Error) => void; cleanup: () => void;
+  resolve: (value: Wire) => void; reject: (error: Error) => void; cleanup: () => void; validate: ReplyValidator;
 }
-const MAX_ID = (1n << 64n) - 1n, PROFILE = "framework-value-cbor-v1", KEY = Symbol("session value");
-function check(condition: unknown, message = "malformed protocol reply"): asserts condition {
-  if (!condition) throw new ProtocolError(message);
-}
-function array(value: Wire | undefined, length?: number): Wire[] {
-  check(Array.isArray(value) && (length === undefined || value.length === length)); return value;
-}
-function uint(value: Wire | undefined, max = MAX_ID, nonzero = false): bigint {
-  check(typeof value === "bigint" && value >= (nonzero ? 1n : 0n) && value <= max); return value;
-}
-function bytes(value: Wire | undefined): Uint8Array { check(value instanceof Uint8Array); return value; }
+type ReplyValidator = (body: Wire) => void;
+const PROFILE = "framework-value-cbor-v1", KEY = Symbol("session value");
 function timeout(value: number | undefined, fallback = 10000): number {
   const result = value ?? fallback;
   if (!Number.isSafeInteger(result) || result < 1 || result > 0x7fffffff) throw new ValueError("invalid request timeout");
@@ -133,7 +127,7 @@ export class Client {
     // Concurrent loads must share one identity scope, even if both requested reflection.
     const existing = this.#worlds.get(handle); if (existing) return existing;
     const world = new World(KEY, new ValueCodec(schemas, new Scope(handle), this.#limits),
-      (operation, body, requestOptions) => this.#request(handle, operation, body, requestOptions));
+      (operation, body, requestOptions, validate) => this.#request(handle, operation, body, requestOptions, validate));
     this.#worlds.set(handle, world); return world;
   }
   #fail(error: Error): void {
@@ -142,7 +136,8 @@ export class Client {
     this.#pending.clear(); this.#worlds.clear();
     try { this.#socket.close(); } catch { /* A connecting/failed socket may already be closing. */ }
   }
-  async #request(world: bigint | null, operation: number, body: Wire, options: RequestOptions = {}): Promise<Wire> {
+  async #request(world: bigint | null, operation: number, body: Wire, options: RequestOptions = {},
+    validate: ReplyValidator = body => validateReply(operation, body)): Promise<Wire> {
     const duration = timeout(options.timeoutMs, this.#timeout); signal(options.signal);
     if (this.#closed || this.#socket.readyState !== WebSocket.OPEN) throw new ClosedError("connection closed");
     if (this.#pending.size >= this.#maxPending) throw new BusyError("pending request limit");
@@ -158,7 +153,7 @@ export class Client {
       const cancelled = (): void => abandon(new CancelledError("request cancelled"));
       const timer = setTimeout(() => abandon(new TimeoutError("request timed out")), duration);
       const cleanup = (): void => { clearTimeout(timer); options.signal?.removeEventListener("abort", cancelled); };
-      this.#pending.set(id, { world, operation, resolve, reject, cleanup });
+      this.#pending.set(id, { world, operation, resolve, reject, cleanup, validate });
       options.signal?.addEventListener("abort", cancelled, { once: true });
       try { this.#socket.send(new Uint8Array(frame).buffer); } catch { this.#fail(new ClosedError("send failed")); }
     });
@@ -185,7 +180,7 @@ export class Client {
     if (kind === 2n) {
       const fields = array(body, 2); check(typeof fields[0] === "string" && typeof fields[1] === "string");
       error = new RemoteError(fields[0], fields[1]);
-    } else validateReply(operation, body);
+    } else pending.validate(body);
     this.#pending.delete(id); pending.cleanup();
     if (error) pending.reject(error); else pending.resolve(body);
   }
@@ -201,7 +196,7 @@ export class Revision {
   }
 }
 export interface ComponentSnapshot { readonly value: Record<string, unknown> | null; readonly revision: Revision; }
-type Request = (operation: number, body: Wire, options?: RequestOptions) => Promise<Wire>;
+type Request = (operation: number, body: Wire, options?: RequestOptions, validate?: ReplyValidator) => Promise<Wire>;
 /** A reflection snapshot and isolated reference context belonging to one live session. */
 export class World {
   readonly codec: ValueCodec; readonly scope: Scope; readonly schemas: Schemas; #request: Request;
@@ -244,5 +239,27 @@ export class World {
     const id = this.#entity(entity), fingerprint = this.#component(typeId), revision = this.#expected(entity, typeId, expected);
     const result = await this.#request(8, [id, typeId, fingerprint, revision], options);
     check(typeof result === "boolean"); return result;
+  }
+  async query(query: Query = {}, options: RequestOptions = {}): Promise<QueryResult> {
+    const plan = queryPlan(this.codec, query); let result: QueryResult | undefined;
+    await this.#request(9, plan.body, options, body => { result = queryResult(this.codec, plan.columns, body); });
+    check(result); return result;
+  }
+  async #relationship(action: bigint, source: Entity, typeId: string, target: Entity, options: RequestOptions): Promise<boolean> {
+    const first = this.#entity(source), last = this.#entity(target);
+    if (this.schemas.declaration(typeId).kind !== "relationship") throw new ValueError("expected a relationship declaration");
+    const result = await this.#request(18, [action, first, typeId, last], options, body => check(typeof body === "boolean"));
+    check(typeof result === "boolean"); return result;
+  }
+  async addRelationship(source: Entity, typeId: string, target: Entity, options: RequestOptions = {}): Promise<boolean> {
+    return await this.#relationship(0n, source, typeId, target, options);
+  }
+  async removeRelationship(source: Entity, typeId: string, target: Entity, options: RequestOptions = {}): Promise<boolean> {
+    return await this.#relationship(1n, source, typeId, target, options);
+  }
+  async relationships(options: RequestOptions = {}): Promise<readonly Relationship[]> {
+    let result: readonly Relationship[] | undefined;
+    await this.#request(18, [2n, 0n, "", 0n], options, body => { result = relationshipResult(this.codec, body); });
+    check(result); return result;
   }
 }

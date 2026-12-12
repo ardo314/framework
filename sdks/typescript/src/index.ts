@@ -1,6 +1,8 @@
 export { FrameworkError, ProtocolError, ValueError, ClosedError, BusyError, TimeoutError, CancelledError, RemoteError } from "./errors.js";
 export { Capability, Client, World, Revision } from "./client.js";
 export type { ClientOptions, RequestOptions, ComponentSnapshot } from "./client.js";
+export { Presence } from "./queries.js";
+export type { EntityFilter, RelationshipStep, RelationshipMatch, Query, ComponentColumn, QueryRow, QueryResult, Relationship } from "./queries.js";
 export { DEFAULT_LIMITS } from "./cbor.js";
 export type { Limits } from "./cbor.js";
 export { Schemas } from "./schema.js";
