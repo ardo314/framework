@@ -75,6 +75,9 @@ export async function runStreamEdges(sdk, cbor, bundle) {
     check(cbor.decode(socket.frames.filter(f => f[4] === 28n)[1][5])[1] === 1n);
     socket.notify(110, [[1n, 1n, 1n], 2n, []]); check((await receiver.next()).done);
     check(await scope.ended() === "completed" && !client.closed);
+    handler = (s, f) => f[4] === 32n ? s.reply(f, ["stream_ended", "retired selected channel"], 2n) : normal(s, f);
+    ({ client, socket, target } = await open()); call = target.start("output"); scope = await call.streams(); await call.result;
+    await scope.cancel(); check(socket.frames.some(f => f[4] === 21n) && !client.closed, "retired-channel cancellation falls back to the owning invocation");
 
     const badScopes = [f => [0n, 1n, 0n], f => [f[2] + 1n, 1n, 0n], f => [f[2], 0n, 0n], f => [f[2], 1n, 1n]];
     for (const make of badScopes) {

@@ -258,8 +258,19 @@ export class Streams {
             if (endpoint) { endpoint.queuedCredit -= count; endpoint.allowance += count; }
           }); control.done.resolve();
         } catch (error) {
-          if (error instanceof RemoteError && error.code === "stream_ended") control.done.resolve();
-          else { control.done.reject(error instanceof Error ? error : new StreamError("control_failed")); this.closeSession(); return; }
+          if (error instanceof RemoteError && error.code === "stream_ended") {
+            // A selected channel may retire before cancellation reaches the host,
+            // while sibling channels still belong to this invocation.
+            if (operation === 32 && !call.authoritative) {
+              try {
+                await this.session.request(call.world.scope.world, 21, [call.request], {}, body => check(typeof body === "boolean"), true,
+                  () => this.closeSession());
+              } catch (failure) {
+                control.done.reject(failure instanceof Error ? failure : new StreamError("control_failed")); this.closeSession(); return;
+              }
+            }
+            control.done.resolve();
+          } else { control.done.reject(error instanceof Error ? error : new StreamError("control_failed")); this.closeSession(); return; }
         }
       }
     } finally { this.#working = false; }
