@@ -5,7 +5,7 @@ BigInt, Web Crypto, structuredClone, TextEncoder/TextDecoder and DataView suppor
 It has no runtime dependencies or Node-specific imports. It implements authenticated
 inline WebSocket sessions, component state, structural queries, relationships,
 generated/dynamic ordinary values, persistent declarations, lifecycle targets and
-instance diagnostics. Schema installation/refresh, invocation, execution,
+instance diagnostics and schema installation/source/refresh helpers. Invocation, execution,
 subscription/event, stream, HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
@@ -59,8 +59,8 @@ try {
 ```
 
 `world(handle)` loads and verifies installed reflection. Repeated/concurrent loads
-share one identity scope; `world.schemas` is a cached reflection snapshot. Installing
-schemas and refreshing this view are not exposed yet. `world.codec` supports the
+share one identity scope; `world.schemas` is a reflection snapshot updated explicitly
+by `refreshSchemas()`. `world.codec` supports the
 same generated value helpers as an offline codec: pass `value.toDynamic()` to
 `setComponent`, or use a generated component's `Value.fromDynamic(read.value,
 world.codec)` after checking the value is present. Generated online adapters remain
@@ -228,6 +228,65 @@ as the entity to inspect all behaviours with options. Lifecycle replies and late
 diagnostic replies are validated before releasing request admission. Lifecycle
 broadcasts are accepted and validated; an observer API and implementation readiness
 reporting remain unfinished.
+
+## Schema installation, sources and refresh
+
+`installSchemas(sources, options?)` sends 1..16 IDL source strings to the Rust runtime
+compiler, including the complete exact dependency set. Request
+`Capability.InstallSchema` explicitly alongside Read/Write when authorized; installation
+requires that negotiated host grant. Browsers can install schemas when granted the
+capability. Read grants allow reflection refresh and source retrieval.
+
+```typescript
+// world belongs to a session granted Read, Write and InstallSchema.
+await world.installSchemas([
+  "package example:state@1.0.0; component counter { value: u64 }",
+]);
+const schemas = await world.refreshSchemas();
+const entity = await world.createEntity();
+await world.setComponent(entity, "example:state@1.0.0/counter", { value: 42n });
+const sources = await world.schemaSources();
+console.log(schemas.packages, sources.map(row => row.packageId));
+```
+
+The host compiles and installs the supplied set atomically. Identical packages are
+idempotent; conflicting existing fingerprints fail with `schema_conflict`, and bad
+syntax/missing exact dependencies fail with `schema_error`. An installation reply
+acknowledges in-memory installation. It leaves the local reflection view unchanged;
+refresh explicitly before using new declarations. Other sessions/worlds keep their
+own views. A cancelled/timed-out sent installation can still apply and is never replayed.
+
+`refreshSchemas(options?)` loads and verifies complete canonical reflection and
+dependencies, then publishes `world.schemas` and `world.codec` together. Existing
+package contracts must remain present with identical fingerprints. The `World`
+object, reference scope and valid revision handles are preserved. Previously retained
+schemas/codecs remain immutable snapshots; in-flight reads, queries and diagnostics
+decode against the codec captured when requested. A concurrent older refresh cannot
+overwrite a newer completed refresh; its successful return uses the published view.
+Failed verification preserves the last verified view and reports `ValueError`.
+Malformed wire replies report `ProtocolError` and close the session.
+
+Verification runs asynchronously while the socket continues reading. Its request
+admission slot and deadline remain active until verification completes. A deadline,
+AbortSignal or disconnect ends the caller's wait and prevents metadata publication.
+An abandoned response is still validated before its admission slot is released.
+Duplicate replies during verification are protocol failures. Initial `client.world`
+reflection loading uses the same bounded verification path.
+
+`schemaSources(options?)` returns frozen `{ packageId, fingerprint, source }` records.
+The Rust compiler produces comment-free IDL text. The SDK checks bounded row shape,
+package identity/fingerprint syntax, uniqueness, UTF-8 and correlation with packages
+already known to this view. The response may include packages installed since the
+last refresh. The SDK does not parse IDL or prove that returned source text compiles
+to the advertised fingerprint; compile the complete returned set with the Rust CLI
+for that check or for code generation. Source text is compiler input, separate from
+verified canonical reflection. The acceptance suite recompiles fetched sources and
+compares every fingerprint in both Node and browser runs.
+
+Install inputs and source/reflection outputs use the inline byte/string/work limits.
+No filesystem is read by installation, no package is loaded from canonical JSON as
+trusted compiler input, and no new persistent instances or execution registrations
+are created by installing schemas.
 
 ## Generated values
 
@@ -431,6 +490,14 @@ registrations supply available behaviour/service instances and real Ready/Failed
 reports; lifecycle transitions reset those reports to Pending. Faulty peers cover
 duplicate/wrong-kind/context diagnostics, invalid states/availability, UTF-8 message
 bounds, malformed mutation/lifecycle replies and late-reply validation.
+
+Schema-control acceptance covers complete linked installation, explicit refresh,
+idempotence, exact versions, atomic conflict rejection, permission/world isolation,
+preserved references/revisions and Rust source/fingerprint roundtrips. Faulty peers
+exercise stale/concurrent refresh completion, failed verification, old in-flight codec
+contexts, source metadata/UTF-8 faults and mutable input arrays. Paused Web Crypto
+checks independent socket reading, verification admission/deadlines, cancellation,
+disconnect and duplicate replies without publishing unverified or abandoned views.
 
 The runner also invokes `generate-typescript` on fresh linked/multi-version schemas,
 compiles its output and a consumer with positive/negative type checks, and executes

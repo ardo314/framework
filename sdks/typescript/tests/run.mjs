@@ -12,6 +12,7 @@ import { runOnline, runBrowserRestrictions, NATIVE_TOKEN, BROWSER_TOKEN } from "
 import { runSessionEdges } from "./session.mjs";
 import { runQueries } from "./queries.mjs";
 import { runWorldState } from "./world-state.mjs";
+import { runSchemaControl } from "./schema-control.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -30,7 +31,7 @@ try {
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
     "package foo:bar-baz@1.0.0; interface values { type count = u32; }",
-    "package test:typescript@2.0.0; component counter { value: u64 }",
+    "package test:typescript@2.0.0; component counter { value: u64 } behaviour worker implements demo:api/sensor@1.0.0; relationship parent;",
   ];
   for (const [i, source] of extraSources.entries()) {
     const input = path.join(directory, `extra-${i}.framework`); await writeFile(input, source); inputs.push(input);
@@ -89,6 +90,7 @@ try {
   routes.set("/online.mjs", ["text/javascript", await readFile(new URL("online.mjs", import.meta.url))]);
   routes.set("/queries.mjs", ["text/javascript", await readFile(new URL("queries.mjs", import.meta.url))]);
   routes.set("/world-state.mjs", ["text/javascript", await readFile(new URL("world-state.mjs", import.meta.url))]);
+  routes.set("/schema-control.mjs", ["text/javascript", await readFile(new URL("schema-control.mjs", import.meta.url))]);
   routes.set("/session.mjs", ["text/javascript", await readFile(new URL("session.mjs", import.meta.url))]);
   for (const name of ["generated", "clone", "stale"]) {
     // A native browser resolves the package import to the identical installed ESM core.
@@ -123,6 +125,18 @@ try {
   console.log(`Node real-runtime queries/relationships: ${queryResult.checks} assertions`);
   const worldResult = await runWorldState(sdk, runtimeUrl, NATIVE_TOKEN, 1n);
   console.log(`Node real-runtime declarations/lifecycle/diagnostics: ${worldResult.checks} assertions`);
+  const schemaResult = await runSchemaControl(sdk, runtimeUrl, NATIVE_TOKEN, 1n);
+  const verifySources = async (name, result) => {
+    const inputs = [];
+    for (const [index, row] of result.sources.entries()) {
+      const input = path.join(directory, `fetched-${name}-${index}.framework`); await writeFile(input, row.source); inputs.push(input);
+    }
+    const compiled = JSON.parse(execFileSync("cargo", ["run", "--quiet", "-p", "framework-schema", "--", "link", ...inputs],
+      { cwd: root, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }));
+    assert.deepEqual(compiled.packages.map(p => [p.schema.package, p.fingerprint]).sort(), result.fingerprints);
+  };
+  await verifySources("node", schemaResult);
+  console.log(`Node real-runtime schema control: ${schemaResult.checks} assertions; Rust source/fingerprint roundtrip`);
   const native = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
   try { assert(native.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
   finally { native.close(); }
@@ -145,12 +159,17 @@ try {
     const queries = await runQueries(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
     const { runWorldState } = await import("/world-state.mjs");
     const world = await runWorldState(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
+    const { runSchemaControl } = await import("/schema-control.mjs");
+    const schemas = await runSchemaControl(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
     const restrictions = await runBrowserRestrictions(sdk, await import("/sdk/cbor.js"), runtimeUrl);
-    return { online, restrictions, queries, world };
+    return { online, restrictions, queries, world, schemas };
   }, runtimeUrl);
   assert.deepEqual(browserOnline.online, onlineResult); assert.deepEqual(errors, []);
   assert.deepEqual(browserOnline.queries, queryResult);
   assert.deepEqual(browserOnline.world, worldResult);
+  assert.deepEqual(browserOnline.schemas, schemaResult);
+  await verifySources("browser", browserOnline.schemas);
+  console.log(`Browser real-runtime schema control: ${browserOnline.schemas.checks} assertions; Rust source/fingerprint roundtrip`);
   console.log(`Browser real-runtime declarations/lifecycle/diagnostics: ${browserOnline.world.checks} assertions`);
   console.log(`Browser real-runtime queries/relationships: ${browserOnline.queries.checks} assertions`);
   console.log(`Browser real-runtime sessions/state: ${browserOnline.online.checks} assertions; ${browserOnline.restrictions.checks} raw/SDK restriction assertions`);
