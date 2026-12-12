@@ -118,6 +118,86 @@ fn cli_links_sources_in_any_order_to_stdout_or_file() {
 }
 
 #[test]
+fn cli_generates_typescript_and_keeps_inputs_and_existing_output_on_failure() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/schemas/linked");
+    let inputs = [
+        root.join("device.framework"),
+        root.join("types.framework"),
+        root.join("api.framework"),
+    ];
+    let stdout = command()
+        .arg("generate-typescript")
+        .args(&inputs)
+        .output()
+        .unwrap();
+    assert!(
+        stdout.status.success(),
+        "{}",
+        String::from_utf8_lossy(&stdout.stderr)
+    );
+    let source = String::from_utf8(stdout.stdout.clone()).unwrap();
+    assert!(source.contains("export namespace demo_types_v1_0_0"));
+    assert!(source.contains("class Reading extends _fw.ValueBinding"));
+    assert!(!source.contains('\r'));
+    let temp = TempDirectory::new();
+    let output = temp.0.join("bindings.ts");
+    let generated = command()
+        .arg("generate-typescript")
+        .args(inputs.iter().rev())
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(generated.status.success());
+    assert!(generated.stdout.is_empty());
+    assert_eq!(fs::read(&output).unwrap(), stdout.stdout);
+    let missing = command()
+        .arg("generate-typescript")
+        .arg(&inputs[0])
+        .arg("--output")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(!missing.status.success());
+    assert_eq!(fs::read(&output).unwrap(), stdout.stdout);
+    let before = fs::read(&inputs[0]).unwrap();
+    let overwrite = command()
+        .arg("generate-typescript")
+        .args(&inputs)
+        .arg("--output")
+        .arg(&inputs[0])
+        .output()
+        .unwrap();
+    assert!(!overwrite.status.success());
+    assert_eq!(fs::read(&inputs[0]).unwrap(), before);
+    for args in [
+        vec!["generate-typescript"],
+        vec!["generate-typescript", "--output", "file"],
+        vec!["generate-typescript", "missing", "--unknown"],
+    ] {
+        assert!(!command().args(args).output().unwrap().status.success());
+    }
+    let invalid = temp.0.join("invalid.framework");
+    fs::write(
+        &invalid,
+        "package a:b@1.0.0; component bad { value: missing }",
+    )
+    .unwrap();
+    assert!(
+        !command()
+            .arg("generate-typescript")
+            .arg(&invalid)
+            .arg("--output")
+            .arg(&output)
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
+    assert_eq!(fs::read(output).unwrap(), stdout.stdout);
+}
+
+#[test]
 fn cli_generates_python_to_stdout_or_file_and_preserves_output_on_failure() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/schemas/linked");
     let inputs = [

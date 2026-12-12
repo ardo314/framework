@@ -1,6 +1,6 @@
 use std::{env, fs, path::PathBuf, process::ExitCode};
 
-const USAGE: &str = "Usage: framework-schema check <input>\n       framework-schema compile <input> [--output <file>]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file>]\n       framework-schema generate-python <input>... [--output <file>]\n\ncheck/compile process a local package; link and generators resolve explicitly supplied packages. Output defaults to stdout.";
+const USAGE: &str = "Usage: framework-schema check <input>\n       framework-schema compile <input> [--output <file>]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file>]\n       framework-schema generate-python <input>... [--output <file>]\n       framework-schema generate-typescript <input>... [--output <file>]\n\ncheck/compile process a local package; link and generators resolve explicitly supplied packages. Output defaults to stdout.";
 
 fn main() -> ExitCode {
     match run() {
@@ -25,6 +25,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         || command == "generate-rust"
         || command == "generate-rust-sdk"
         || command == "generate-python"
+        || command == "generate-typescript"
     {
         return package_command(args.collect(), command.to_str().ok_or(USAGE)?);
     }
@@ -88,7 +89,9 @@ fn package_command(
         .map(|(name, text)| framework_schema::SchemaSource { name, text })
         .collect();
     let compiled = framework_schema::compile_packages(&sources)?;
-    let content = if command == "generate-python" {
+    let content = if command == "generate-typescript" {
+        framework_schema::generate_typescript(&compiled)
+    } else if command == "generate-python" {
         framework_schema::generate_python(&compiled)
     } else if command == "generate-rust-sdk" {
         framework_schema::generate_rust_sdk(&compiled)

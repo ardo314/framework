@@ -12,6 +12,12 @@ for `framework-world-sdk`. See [the Python SDK guide](python-sdk.md) for generat
 names, local contracts, validation and current limits. This command uses the same
 compiler and canonical fingerprints as the Rust generators.
 
+`generate-typescript <input>... [--output <file>]` emits an ES2022 TypeScript module
+of typed nominal values, component value classes and exact local contracts for
+`@framework/world-sdk`. See [the TypeScript SDK guide](typescript-sdk.md) for naming,
+bigint mappings, top-level await, validation and current limits. This command uses
+the same linked canonical packages; online SDK adapters remain separate work.
+
 ## Source structure
 
 One UTF-8 input contains one exact-version package, followed by declarations:

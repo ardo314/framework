@@ -1,0 +1,179 @@
+/** Runtime conversions shared by compiler-generated ordinary value classes. */
+import { ValueError } from "./errors.js";
+import { Schemas } from "./schema.js";
+import type { Definition, Field, ValueType } from "./schema.js";
+import { Behaviour, Blob, Entity, Named, Result, Service, Some, ValueCodec, Variant } from "./values.js";
+
+export type List<T> = readonly T[];
+export type Bytes = Uint8Array;
+export type EmptyFields = { readonly [key: string]: never };
+export type Flags<T extends string> = ReadonlySet<T>;
+export type ConstructorFields<C> = C extends new (fields: infer F) => ValueBinding ? F : never;
+export interface BindingType<T extends ValueBinding> {
+  readonly TYPE_ID: string;
+  readonly PACKAGE_FINGERPRINT: string;
+  readonly _bindings: Bindings;
+  readonly prototype: T;
+}
+interface Entry {
+  type: BindingType<ValueBinding>;
+  create: (fields: Record<string, unknown>) => ValueBinding;
+  fields: Record<string, string>;
+  definition: Definition | { kind: "component"; fields: Field[] };
+  streaming: boolean;
+}
+function require(condition: unknown, message = "value does not match generated binding"): asserts condition {
+  if (!condition) throw new ValueError(message);
+}
+function fieldsObject(value: unknown, names: readonly string[]): Record<string, unknown> {
+  require(value !== null && typeof value === "object" && !Array.isArray(value));
+  require(Object.keys(value).sort().join("\0") === [...names].sort().join("\0"));
+  return value as Record<string, unknown>;
+}
+/** Used by generated constructors; rejects missing/extra fields and freezes the outer value. */
+export function initializeValue(target: ValueBinding, fields: unknown, names: readonly string[]): void {
+  require(names.length <= 4096);
+  const input = fieldsObject(fields, names);
+  for (const name of names) Object.defineProperty(target, name, { value: input[name], enumerable: true });
+  Object.freeze(target);
+}
+function owner(value: ValueBinding): Bindings {
+  const type = Object.getPrototypeOf(value)?.constructor as BindingType<ValueBinding> | undefined;
+  require(type?._bindings instanceof Bindings, "unregistered generated value"); return type._bindings;
+}
+export abstract class ValueBinding {
+  /** Structural conversion; scalar/context validation takes place in encode/fromDynamic/decode. */
+  toDynamic(): unknown { return owner(this).toDynamic(this); }
+  encode(codec: ValueCodec): Uint8Array { return owner(this).encode(this, codec); }
+}
+
+export class Bindings {
+  readonly schemas: Schemas;
+  #types = new Map<string, Entry>();
+  #classes = new Map<object, Entry>();
+  #packages: Map<string, { fingerprint: string; dependencies: string[] }>;
+  constructor(schemas: Schemas) {
+    require(schemas instanceof Schemas); this.schemas = schemas;
+    this.#packages = new Map(schemas.packages.map(p => [p.package, {
+      fingerprint: schemas.fingerprint(p.package), dependencies: p.dependencies.map(d => d.package),
+    }]));
+  }
+  /** Registers generated value adapters, independently of execution registration. */
+  register<T extends ValueBinding>(type: BindingType<T>, create: (fields: Record<string, unknown>) => T,
+                                   fields: Record<string, string>): void {
+    require(type._bindings === this && typeof create === "function" && !this.#types.has(type.TYPE_ID)
+      && !this.#classes.has(type), "duplicate or foreign generated binding");
+    require(type.PACKAGE_FINGERPRINT === this.schemas.fingerprint(type.TYPE_ID), "generated fingerprint mismatch");
+    const component = !type.TYPE_ID.slice(type.TYPE_ID.indexOf("/") + 1).includes("/");
+    const definition = component ? { kind: "component" as const, fields: this.schemas.component(type.TYPE_ID) }
+      : this.schemas.definition(type.TYPE_ID);
+    const expected = definition.kind === "component" || definition.kind === "record" ? definition.fields.map(f => f.name) : [];
+    require(Object.keys(fields).sort().join("\0") === expected.sort().join("\0"));
+    const attributes = Object.values(fields);
+    require(new Set(attributes).size === attributes.length && attributes.every(n => typeof n === "string" && n !== "constructor"));
+    const entry: Entry = { type, create, fields: { ...fields }, definition, streaming: this.#streaming(definition) };
+    this.#types.set(type.TYPE_ID, entry); this.#classes.set(type, entry);
+    Object.freeze(type.prototype); Object.freeze(type);
+  }
+  #streaming(root: ValueType | Definition | { kind: "component"; fields: Field[] }): boolean {
+    const todo = [root], seen = new Set<string>(); let work = 0;
+    while (todo.length) {
+      require(++work <= 32768, "binding schema work limit"); const type = todo.pop()!;
+      if (type.kind === "stream") return true;
+      if (type.kind === "named") { if (!seen.has(type.value)) { seen.add(type.value); todo.push(this.schemas.definition(type.value)); } }
+      else if (type.kind === "record" || type.kind === "component") todo.push(...type.fields.map(f => f.value));
+      else if (type.kind === "alias" || type.kind === "list" || type.kind === "option") todo.push(type.value);
+      else if (type.kind === "tuple") todo.push(...type.value);
+      else if (type.kind === "result") { if (type.value.ok) todo.push(type.value.ok); if (type.value.error) todo.push(type.value.error); }
+      else if (type.kind === "variant") for (const c of type.cases) if (c.payload) todo.push(c.payload);
+    }
+    return false;
+  }
+  #entry(value: ValueBinding): Entry {
+    const entry = this.#classes.get(Object.getPrototypeOf(value)?.constructor);
+    require(entry, "value comes from a different generated module"); return entry;
+  }
+  #type<T extends ValueBinding>(type: BindingType<T>): Entry {
+    const entry = this.#classes.get(type); require(entry, "unknown generated class"); return entry;
+  }
+  #verify(entry: Entry, codec: ValueCodec): void {
+    require(codec instanceof ValueCodec); const todo = [entry.type.TYPE_ID.split("/")[0]!], seen = new Set<string>();
+    while (todo.length) {
+      require(seen.size <= 32768, "binding dependency work limit"); const id = todo.pop()!;
+      if (seen.has(id)) continue; seen.add(id);
+      const pkg = this.#packages.get(id); require(pkg && codec.schemas.fingerprint(id) === pkg.fingerprint, "generated package fingerprint mismatch");
+      todo.push(...pkg.dependencies);
+    }
+    require(!entry.streaming, "stream-bearing generated values require a transient call API");
+  }
+  #encode(entry: Entry, codec: ValueCodec, dynamic: unknown): Uint8Array {
+    return entry.definition.kind === "component" ? codec.encodeComponent(entry.type.TYPE_ID, dynamic)
+      : codec.encode({ kind: "named", value: entry.type.TYPE_ID }, dynamic);
+  }
+  encode(value: ValueBinding, codec: ValueCodec): Uint8Array {
+    const entry = this.#entry(value); this.#verify(entry, codec); return this.#encode(entry, codec, this.toDynamic(value));
+  }
+  fromDynamic<T extends ValueBinding>(type: BindingType<T>, value: unknown, codec: ValueCodec): T {
+    const entry = this.#type(type); this.#verify(entry, codec);
+    this.#encode(entry, codec, value); // Validate scalars, nominal IDs, context and limits before exposing a typed value.
+    return (entry.definition.kind === "component" ? this.#convert(value, true, entry) : this.#convert(value, true)) as T;
+  }
+  decode<T extends ValueBinding>(type: BindingType<T>, codec: ValueCodec, data: Uint8Array): T {
+    const entry = this.#type(type); this.#verify(entry, codec);
+    const value = entry.definition.kind === "component" ? codec.decodeComponent(entry.type.TYPE_ID, data)
+      : codec.decode({ kind: "named", value: entry.type.TYPE_ID }, data);
+    return (entry.definition.kind === "component" ? this.#convert(value, true, entry) : this.#convert(value, true)) as T;
+  }
+  toDynamic(value: ValueBinding): unknown { return this.#convert(value, false); }
+
+  #convert(value: unknown, reading: boolean, component?: Entry): unknown {
+    let items = 0;
+    const model = (entry: Entry, value: unknown, depth: number): unknown => {
+      require(depth <= 32, "binding depth limit"); const definition = entry.definition;
+      let properties: Record<string, unknown>;
+      if (definition.kind === "component" || definition.kind === "record") {
+        if (reading) require(value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype);
+        const source = fieldsObject(value, reading ? Object.keys(entry.fields) : Object.values(entry.fields));
+        properties = Object.fromEntries(Object.entries(entry.fields).map(([field, attribute]) =>
+          [reading ? attribute : field, walk(source[reading ? field : attribute], depth + 1)]));
+      } else {
+        if (reading && definition.kind === "variant") {
+          require(value instanceof Variant);
+          properties = { value: { case: value.case, value: walk(value.value, depth + 1) } };
+        } else {
+          const body = reading ? value : fieldsObject(value, ["value"]).value;
+          if (!reading && definition.kind === "variant") {
+            const variant = fieldsObject(body, ["case", "value"]); require(typeof variant.case === "string");
+            return new Variant(variant.case, walk(variant.value, depth + 1));
+          }
+          properties = { value: walk(body, depth + 1) };
+        }
+      }
+      return reading ? entry.create(properties) : (definition.kind === "component" || definition.kind === "record" ? properties : properties.value);
+    };
+    const walk = (value: unknown, depth: number): unknown => {
+      require(depth <= 32 && ++items <= 32768, "binding depth/item limit");
+      if (reading && value instanceof Named) {
+        const entry = this.#types.get(value.typeId); require(entry && entry.definition.kind !== "component", "unknown generated nominal value");
+        return model(entry, value.value, depth + 1);
+      }
+      if (!reading && value instanceof ValueBinding) {
+        const entry = this.#entry(value), data = model(entry, value, depth + 1);
+        return entry.definition.kind === "component" ? data : new Named(entry.type.TYPE_ID, data);
+      }
+      require(!(value instanceof Named) && !(value instanceof ValueBinding), "mixed dynamic/generated value");
+      if (value instanceof Some) return new Some(walk(value.value, depth + 1));
+      if (value instanceof Result) return new Result(value.ok, walk(value.value, depth + 1));
+      if (value instanceof Variant) return new Variant(value.case, walk(value.value, depth + 1));
+      if (Array.isArray(value)) { require(value.length <= 4096); return value.map(v => walk(v, depth + 1)); }
+      if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+        const entries = Object.entries(value); require(entries.length <= 4096);
+        return Object.fromEntries(entries.map(([k, v]) => [k, walk(v, depth + 1)]));
+      }
+      require(value === null || ["number", "bigint", "string", "boolean"].includes(typeof value)
+        || value instanceof Uint8Array || value instanceof Set || value instanceof Entity || value instanceof Blob || value instanceof Behaviour || value instanceof Service);
+      return value;
+    };
+    return component ? model(component, value, 0) : walk(value, 0);
+  }
+}

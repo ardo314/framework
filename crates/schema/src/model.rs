@@ -138,6 +138,19 @@ pub enum MemberKind {
     Event { payload: ValueType },
 }
 
+impl MemberKind {
+    pub(crate) fn is_value(&self) -> bool {
+        matches!(
+            self,
+            Self::Record { .. }
+                | Self::Alias { .. }
+                | Self::Enum { .. }
+                | Self::Flags { .. }
+                | Self::Variant { .. }
+        )
+    }
+}
+
 /// A named record field or function parameter.
 #[derive(Debug, Clone, Serialize)]
 pub struct Field {

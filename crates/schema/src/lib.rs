@@ -12,6 +12,7 @@ mod parser;
 mod python_codegen;
 mod rust_codegen;
 mod rust_names;
+mod typescript_codegen;
 mod validate;
 /// Shared contracts used by SDK-enabled generated bindings.
 pub mod rust_binding {
@@ -26,6 +27,7 @@ pub use linker::{PackageError, SchemaSource, compile_packages};
 pub use model::*;
 pub use python_codegen::generate_python;
 pub use rust_codegen::{generate_rust, generate_rust_sdk};
+pub use typescript_codegen::generate_typescript;
 
 /// A schema that passed parsing, name resolution and semantic validation.
 #[derive(Debug, Clone)]

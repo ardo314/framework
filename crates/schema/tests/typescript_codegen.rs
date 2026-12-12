@@ -1,0 +1,47 @@
+use framework_schema::{SchemaSource, compile_packages, generate_typescript};
+
+#[test]
+fn typescript_generation_preserves_exact_versions_and_deterministic_names() {
+    let first = "// private source comment\npackage foo-bar:baz@1.0.0; interface class { type value = u64; type value2 = u32; }";
+    let second = "package foo:bar-baz@1.0.0; component counter { encode: u64, encode2: u64, constructor: u8 }";
+    let third = "package foo:bar-baz@2.0.0; component counter { from: u32 }";
+    let sources: Vec<_> = [first, second, third]
+        .iter()
+        .map(|text| SchemaSource {
+            name: "names",
+            text,
+        })
+        .collect();
+    let packages = compile_packages(&sources).unwrap();
+    let generated = generate_typescript(&packages);
+    let reversed: Vec<_> = sources.into_iter().rev().collect();
+    assert_eq!(
+        generated,
+        generate_typescript(&compile_packages(&reversed).unwrap())
+    );
+    assert!(!generated.contains('\r'));
+    assert!(!generated.contains("private source comment"));
+    assert!(generated.contains("namespace foo_bar_baz_v1_0_0 {"));
+    assert!(generated.contains("namespace foo_bar_baz_v1_0_0_2 {"));
+    assert!(generated.contains("namespace foo_bar_baz_v2_0_0 {"));
+    assert!(generated.contains("namespace class_ {"));
+    assert!(generated.contains("class Value3 extends _fw.ValueBinding"));
+    assert!(generated.contains("readonly encode3: bigint"));
+    assert!(generated.contains("readonly encode2: bigint"));
+    for package in packages.packages() {
+        assert!(generated.contains(package.fingerprint()));
+    }
+}
+
+#[test]
+fn metadata_only_typescript_modules_do_not_emit_unused_binding_tables() {
+    let packages = compile_packages(&[SchemaSource {
+        name: "empty",
+        text: "package a:b@1.0.0; system processing; relationship parent;",
+    }])
+    .unwrap();
+    let generated = generate_typescript(&packages);
+    assert!(generated.contains("export const SCHEMAS"));
+    assert!(generated.contains("a:b@1.0.0/processing"));
+    assert!(!generated.contains("const _BINDINGS"));
+}

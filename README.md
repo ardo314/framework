@@ -54,10 +54,11 @@ including independent process loss and replacement. Merge status is tracked in i
 
 ## TypeScript SDK
 
-The initial [TypeScript value core](docs/typescript-sdk.md) shares exact schema
-reflection and ordinary CBOR values between Node and browsers, including bigint
-integer mappings. The packed package is tested in Node and a real browser against
-the shared fixtures. Generated bindings and online SDK operations remain in #22.
+The [TypeScript SDK value layer](docs/typescript-sdk.md) shares exact schema
+reflection, generated nominal values and ordinary CBOR between Node and browsers,
+including bigint mappings. Generate bindings with `framework-schema generate-typescript`.
+The packed package and generated modules are tested in Node and a real browser
+against shared fixtures. Online SDK operations remain in #22.
 
 ## Local world engine
 
