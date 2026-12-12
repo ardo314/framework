@@ -49,8 +49,8 @@ plugin execution with generated callable clients, typed subscriptions/events and
 streams, HTTP invocation transfers and incremental durable blob access. Generate
 bindings with `framework-schema generate-python`. Shared value fixtures and Rust
 interoperability tests cover the public state APIs. See [the Python SDK guide](docs/python-sdk.md)
-for installation, usage and current limits. Full Python plugin conformance remains
-tracked in issue #21.
+for installation, usage, current limits and the installed-package conformance suite,
+including independent process loss and replacement. Merge status is tracked in issue #21.
 
 ## Local world engine
 

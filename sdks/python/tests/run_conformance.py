@@ -24,7 +24,7 @@ async def run(generated):
               "conformance/schemas/linked/types.framework", "conformance/schemas/linked/api.framework",
               "conformance/schemas/linked/device.framework", "conformance/schemas/python/world.framework",
               "conformance/schemas/python/execution.framework", "conformance/schemas/python/streams.framework",
-              "conformance/schemas/python/transfers.framework"]
+              "conformance/schemas/python/transfers.framework", "conformance/schemas/python/conformance.framework"]
     generate = await asyncio.create_subprocess_exec(
         str(compiler_path), "generate-python", *inputs, "--output", str(Path(generated) / "generated.py"), cwd=ROOT)
     if await generate.wait():
