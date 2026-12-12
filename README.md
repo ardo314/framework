@@ -58,7 +58,8 @@ The [TypeScript SDK](docs/typescript-sdk.md) shares authenticated inline world
 connections, entity/component/revision operations, structural queries, relationships,
 declarations, lifecycle/instance diagnostics, schema installation/source/refresh,
 exact reflection, generated values and ordinary CBOR between Node and browsers.
-Generated component adapters support typed reads/writes and mixed tuple projections,
+Generated component adapters support typed reads/writes and mixed tuple projections;
+generated callable contracts support Node implementations and Node/browser invocation,
 including bigint mappings. Generate
 bindings with `framework-schema generate-typescript`. The installed package is tested
 in Node and a real browser against shared fixtures and the Rust runtime, including

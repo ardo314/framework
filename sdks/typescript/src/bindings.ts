@@ -125,15 +125,22 @@ export class Bindings {
     const entry = this.#classes.get(type); require(entry, "unknown generated class"); return entry;
   }
   #verify(entry: Entry, codec: ValueCodec): void {
-    require(codec instanceof ValueCodec); const todo = [entry.type.TYPE_ID.split("/")[0]!], seen = new Set<string>();
+    this.verifyContract(entry.type.TYPE_ID, codec);
+    require(!entry.streaming, "stream-bearing generated values require a transient call API");
+  }
+  verifyContract(typeId: string, codec: ValueCodec): void {
+    require(codec instanceof ValueCodec); const todo = [typeId.split("/")[0]!], seen = new Set<string>();
     while (todo.length) {
       require(seen.size <= 32768, "binding dependency work limit"); const id = todo.pop()!;
       if (seen.has(id)) continue; seen.add(id);
       const pkg = this.#packages.get(id); require(pkg && codec.schemas.fingerprint(id) === pkg.fingerprint, "generated package fingerprint mismatch");
       todo.push(...pkg.dependencies);
     }
-    require(!entry.streaming, "stream-bearing generated values require a transient call API");
   }
+  fromValue(type: ValueType, value: unknown, codec: ValueCodec): unknown {
+    codec.encode(type, value); return this.#convert(value, true);
+  }
+  toValue(value: unknown): unknown { return this.#convert(value, false); }
   verifyComponent<T extends ComponentBinding>(type: ComponentType<T>, codec: ValueCodec): void {
     const entry = this.#type(type); require(entry.definition.kind === "component", "expected a component adapter");
     this.#verify(entry, codec);

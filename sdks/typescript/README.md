@@ -4,6 +4,8 @@ Authenticated inline world state, structural queries, directed relationships,
 declarations, lifecycle/instance diagnostics, schema installation/source/refresh and generated/dynamic ordinary values
 for Node and modern browsers. Both environments use the same Client/World API.
 Generated components provide typed get/set/remove/query helpers and mixed ordered projections.
+Generated executable contracts and clients support ordinary calls. Native registration,
+readiness and dispatch use the same package's Node-only `@framework/world-sdk/node` entry point.
 The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.
 See [the SDK guide](../../docs/typescript-sdk.md) for mappings and current scope.
 

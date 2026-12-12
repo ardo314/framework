@@ -404,6 +404,131 @@ export async function runSessionEdges(sdk, cbor, bundle, adapters) {
       isolatedRaw.reply(context, [cbor.decode(context[5])[1], [[1n, [[wiring]]]]]);
       await rejects(() => pending, sdk.ProtocolError); check(isolated.closed);
     }
-    return { checks };
+    {
+      const concrete = "test:typescript-execution@1.0.0/node-worker";
+      handler = (socket, request) => {
+        if (request[4] === 20n) socket.reply(request, [cbor.encode(42n)]);
+        else normal(socket, request);
+      };
+      const client = await connect(), view = await client.world(1n), raw = latest;
+      check(await view.callable(concrete).call("read") === 42n);
+      const body = cbor.decode(raw.frames.at(-1)[5]);
+      check(body[0] === 1n && body[1].length === 0 && body[3] === view.schemas.fingerprint(concrete) && body[6] === 30000n);
+      const before = raw.frames.length;
+      for (const action of [
+        () => view.callable(concrete).call("read", [], { deadlineMs: 0 }),
+        () => view.callable(concrete).call("read", [], { deadlineMs: 0x100000000 }),
+        () => view.callable(concrete).call("sum", [1, 2n]),
+        () => view.callable("test:sdk@1.0.0/worker").call("input", [[]]),
+        () => view.callable("test:sdk@1.0.0/worker").call("output"),
+      ]) await rejects(action, sdk.ValueError);
+      check(raw.frames.length === before);
+      for (const response of [[], [cbor.encode(1n), cbor.encode(2n)], [cbor.encode("wrong u64")]]) {
+        handler = (socket, request) => request[4] === 20n ? socket.reply(request, response) : normal(socket, request);
+        const peer = await connect(), view = await peer.world(1n);
+        await rejects(() => view.callable(concrete).call("read"), sdk.ProtocolError); check(peer.closed);
+      }
+      for (const mode of ["abort", "timeout"]) {
+        handler = (socket, request) => {
+          if (request[4] === 21n) socket.reply(request, true);
+          else if (request[4] !== 20n) normal(socket, request);
+        };
+        const peer = await connect({ maxPending: 1 }), view = await peer.world(1n), raw = latest, controller = new AbortController();
+        const call = view.callable(concrete).call("wait", [], { signal: controller.signal, timeoutMs: mode === "timeout" ? 10 : 10000 });
+        const invocation = raw.frames.at(-1); if (mode === "abort") controller.abort();
+        await rejects(() => call, mode === "abort" ? sdk.CancelledError : sdk.TimeoutError);
+        const cancel = raw.frames.find(frame => frame[4] === 21n);
+        check(cancel && cbor.decode(cancel[5])[0] === invocation[2], "cancellation uses reserved admission and exact call identity");
+        check(raw.frames.filter(frame => frame[4] === 20n).length === 1, "invocation must never replay");
+        raw.reply(invocation, ["cancelled", "cancelled"], 2n);
+        check((await view.createEntity()).id === 9n && !peer.closed);
+      }
+    }
+    {
+      handler = (socket, request) => { if (request[4] !== 20n && request[4] !== 21n) normal(socket, request); };
+      const peer = await connect({ maxPending: 9 }), view = await peer.world(1n), raw = latest;
+      const controllers = Array.from({ length: 9 }, () => new AbortController());
+      const outcomes = controllers.map(controller => rejects(() => view.callable("test:typescript-execution@1.0.0/node-worker")
+        .call("wait", [], { signal: controller.signal }), sdk.FrameworkError));
+      for (const controller of controllers) controller.abort(); await Promise.all(outcomes); await Promise.resolve();
+      check(peer.closed && raw.frames.filter(frame => frame[4] === 21n).length === 8, "control overflow fails closed within its reserved bound");
+    }
+    const sharedChecks = checks;
+    if (adapters.native) {
+      const native = adapters.native, concrete = "test:typescript-world@1.0.0/owned";
+      const nativeHandler = (socket, frame) => {
+        if (frame[1] !== 0n) return;
+        if (frame[4] === 0n) { const grant = hello(); grant[1] = new Uint8Array([0, 1, 3]); socket.reply(frame, grant); }
+        else if (frame[4] === 34n || frame[4] === 15n) socket.reply(frame, [0n, 0n]);
+        else if (frame[4] === 17n) socket.reply(frame, []);
+        else normal(socket, frame);
+      };
+      const dispatch = (socket, view, id = 1n, changes = {}) => {
+        const body = [1n, [], concrete, view.schemas.fingerprint(concrete), "read", cbor.encode([]), 1000n];
+        for (const [index, value] of Object.entries(changes)) body[index] = value;
+        socket.message(cbor.encode([1n, 0n, id, [1n], 22n, cbor.encode(body)]).buffer);
+      };
+      const settled = async predicate => {
+        for (let i = 0; i < 1000; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 1)); }
+        throw Error("native mock dispatch did not settle");
+      };
+      for (const mode of ["ok", "exception", "value", "cancel", "nested"]) {
+        handler = nativeHandler;
+        const peer = await connect({ capabilities: [0, 1, 3] }), view = await peer.world(1n), raw = latest;
+        let context;
+        const reg = await native.register(view, concrete, async ctx => {
+          context = ctx;
+          if (mode === "exception") throw Error("fixture-secret");
+          if (mode === "value") return "wrong u64";
+          if (mode === "nested") return (await ctx.world.createEntity()).id;
+          if (mode === "cancel") await new Promise(resolve => ctx.signal.addEventListener("abort", resolve, { once: true }));
+          return 42n;
+        });
+        check(raw.frames.at(-1)[4] === 34n, "registration must use checked fingerprints");
+        dispatch(raw, view); await settled(() => context !== undefined);
+        if (mode === "cancel") raw.message(cbor.encode([1n, 3n, 0n, [1n], 101n, cbor.encode([1n, "test_cancel"])]).buffer);
+        await settled(() => raw.frames.some(frame => frame[1] !== 0n && frame[4] === 22n));
+        const reply = raw.frames.find(frame => frame[1] !== 0n && frame[4] === 22n), body = cbor.decode(reply[5]);
+        if (mode === "exception" || mode === "value") check(reply[1] === 2n && body[0] === "implementation_error" && !body[1].includes("fixture-secret"));
+        else check(reply[1] === 1n && cbor.decode(body[0]) === (mode === "nested" ? 9n : 42n));
+        check(context.world === view && context.codec.scope === view.scope && context.entity === undefined);
+        if (mode === "cancel") check(context.signal.aborted && context.signal.reason === "test_cancel");
+        await Promise.all([reg.unregister(), reg.unregister()]); check(!reg.active);
+        check(raw.frames.filter(frame => frame[4] === 15n).length === 1, "concurrent unregister calls coalesce");
+        await rejects(() => native.register(view, concrete, () => 1n), sdk.ValueError);
+      }
+      for (const fault of ["id", "world", "fingerprint", "target", "entity", "deadline", "future-cancel", "cancel-world", "overflow"]) {
+        handler = nativeHandler;
+        const peer = await connect({ capabilities: [0, 1, 3] }), view = await peer.world(1n), raw = latest;
+        await native.register(view, concrete, async ctx => await new Promise(resolve => ctx.signal.addEventListener("abort", () => resolve(0n), { once: true })));
+        if (fault === "world") raw.message(cbor.encode([1n, 0n, 1n, [2n], 22n, cbor.encode([1n, [], concrete, view.schemas.fingerprint(concrete), "read", cbor.encode([]), 1000n])]).buffer);
+        else if (fault === "future-cancel") raw.message(cbor.encode([1n, 3n, 0n, [1n], 101n, cbor.encode([1n, "bad"])]).buffer);
+        else if (fault === "cancel-world") {
+          dispatch(raw, view); raw.message(cbor.encode([1n, 3n, 0n, [2n], 101n, cbor.encode([1n, "bad"])]).buffer);
+        } else if (fault === "overflow") for (let i = 1n; i <= 33n; i++) dispatch(raw, view, i);
+        else dispatch(raw, view, fault === "id" ? 0n : 1n,
+          fault === "fingerprint" ? { 3: "sha256:wrong" } : fault === "target" ? { 0: 2n }
+            : fault === "entity" ? { 1: [1n] } : { 6: 0n });
+        check(peer.closed && raw.readyState === 3, fault);
+      }
+      handler = (socket, frame) => frame[4] === 34n ? socket.reply(frame, []) : nativeHandler(socket, frame);
+      const peer = await connect({ capabilities: [0, 1, 3] }), view = await peer.world(1n);
+      await rejects(() => native.register(view, concrete, () => 1n), sdk.ProtocolError); check(peer.closed);
+      handler = (socket, request) => { if (request[4] !== 34n) nativeHandler(socket, request); };
+      const uncertain = await connect({ capabilities: [0, 1, 3] }), uncertainWorld = await uncertain.world(1n);
+      await rejects(() => native.register(uncertainWorld, concrete, () => 1n, { timeoutMs: 10 }), sdk.TimeoutError);
+      check(uncertain.closed, "uncertain registration ownership requires deterministic disconnect cleanup");
+      handler = nativeHandler;
+      const bounded = await connect({ capabilities: [0, 1, 3] }), boundedWorld = await bounded.world(1n), socket = latest;
+      const aborted = new AbortController(); aborted.abort();
+      await rejects(() => native.register(boundedWorld, concrete, () => 1n, { signal: aborted.signal }), sdk.CancelledError); check(!bounded.closed);
+      const byteType = "test:typescript-execution@1.0.0/byte-worker";
+      await native.register(boundedWorld, byteType, () => new Uint8Array(1048560));
+      socket.message(cbor.encode([1n, 0n, 1n, [1n], 22n,
+        cbor.encode([1n, [], byteType, boundedWorld.schemas.fingerprint(byteType), "echo", cbor.encode([new Uint8Array()]), 1000n])]).buffer);
+      await settled(() => socket.frames.some(frame => frame[4] === 22n && frame[1] !== 0n));
+      check(socket.frames.at(-1)[1] === 2n && !bounded.closed, "oversized inline completion fails the call without dropping execution ownership");
+    }
+    return { checks: sharedChecks, nativeChecks: checks - sharedChecks };
   } finally { for (const client of clients) client.close(); globalThis.WebSocket = nativeSocket; }
 }

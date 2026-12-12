@@ -1,0 +1,29 @@
+package test:typescript-execution@1.0.0;
+interface values {
+    record reading { value: u64, owner: entity-ref }
+    type count = u64;
+}
+interface base {
+    use values.{reading, count};
+    read: func() -> u64;
+    echo: func(value: reading) -> reading;
+    alias: func(value: count) -> count;
+    sum: func(left: u64, right: u64) -> u64;
+    domain: func() -> result<u64, string>;
+    fail: func() -> u64;
+    wait: func() -> u64;
+    hold: func() -> u64;
+    nested: func() -> u64;
+    unit: func();
+}
+interface left implements base;
+interface right implements base;
+interface diamond implements left, right;
+service rust-worker implements diamond;
+service node-worker implements diamond;
+behaviour node-device implements diamond;
+service nested-worker { read: func() -> u64; }
+service limited { read: func() -> u64; }
+service byte-worker { echo: func(value: list<u8>) -> list<u8>; }
+service collisions { constructor: func(options: u64) -> u64; then: func() -> u64; then2: func() -> u64; }
+system scheduler;

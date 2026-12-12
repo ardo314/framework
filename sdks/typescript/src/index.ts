@@ -1,6 +1,9 @@
 export { FrameworkError, ProtocolError, ValueError, ClosedError, BusyError, TimeoutError, CancelledError, RemoteError } from "./errors.js";
 export { Capability, Client, World, Revision } from "./client.js";
-export type { ClientOptions, RequestOptions, ComponentSnapshot } from "./client.js";
+export type { ClientOptions, RequestOptions, InvokeOptions, ComponentSnapshot } from "./client.js";
+export { Callable } from "./invocation.js";
+export type { Awaitable, CallContext, Handler } from "./invocation.js";
+export { ExecutableContract, GeneratedCallable } from "./executable-bindings.js";
 export { Presence } from "./queries.js";
 export type { EntityFilter, RelationshipStep, RelationshipMatch, Query, ComponentColumn, QueryRow, QueryResult, Relationship, Projection, ProjectionValue, ProjectedValues } from "./queries.js";
 export { WorldState, LifecycleAction, Availability, PluginState } from "./world-state.js";

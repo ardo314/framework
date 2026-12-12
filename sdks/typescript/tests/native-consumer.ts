@@ -1,0 +1,28 @@
+import { register, ready, reportLifecycle } from "@framework/world-sdk/node";
+import { PluginState, Result } from "@framework/world-sdk";
+import type { World } from "@framework/world-sdk";
+import { test_typescript_execution_v1_0_0 as schema, test_sdk_v1_0_0 as sdk } from "./generated.js";
+declare const world: World;
+const implementation: schema.node_worker.Implementation = {
+  read: () => 1n, echo: (_context, value) => value, alias: (_context, value) => value,
+  sum: (_context, left, right) => left + right, domain: () => new Result<bigint, string>(false, "domain"),
+  fail: () => { throw Error("failed"); }, wait: () => 1n, hold: () => 1n, nested: () => 1n, unit: () => {},
+};
+const registration = await register(world, schema.node_worker.CONTRACT, implementation);
+await ready(world);
+await reportLifecycle(world, await world.lifecycle(), PluginState.Failed, "diagnostic");
+const client = new schema.node_worker.Client(world);
+const value: schema.values.Reading = await client.echo(new schema.values.Reading({ value: 1n, owner: world.entity(1n) }));
+const unit: void = await client.unit();
+await registration.unregister();
+// @ts-expect-error typed implementation results retain exact integer mapping
+await register(world, schema.node_worker.CONTRACT, { ...implementation, read: () => 1 });
+// @ts-expect-error all inherited methods are required
+await register(world, schema.node_worker.CONTRACT, { read: () => 1n });
+// @ts-expect-error generated clients validate arguments statically
+await client.sum(1, 2n);
+// @ts-expect-error stream handles are unavailable in ordinary clients
+await new sdk.worker.Client(world).input(1n);
+// @ts-expect-error empty systems require empty implementation objects
+await register(world, schema.scheduler.CONTRACT, { arbitrary: () => 1 });
+void [value, unit];
