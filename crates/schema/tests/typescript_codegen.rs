@@ -2,8 +2,8 @@ use framework_schema::{SchemaSource, compile_packages, generate_typescript};
 
 #[test]
 fn typescript_generation_preserves_exact_versions_and_deterministic_names() {
-    let first = "// private source comment\npackage foo-bar:baz@1.0.0; interface class { type value = u64; type value2 = u32; }";
-    let second = "package foo:bar-baz@1.0.0; component counter { encode: u64, encode2: u64, constructor: u8 }";
+    let first = "// private source comment\npackage foo-bar:baz@1.0.0; interface class { type value = u64; type value2 = u32; record methods { set: u64 } }";
+    let second = "package foo:bar-baz@1.0.0; component counter { encode: u64, encode2: u64, constructor: u8, set: u64, set2: u64 }";
     let third = "package foo:bar-baz@2.0.0; component counter { from: u32 }";
     let sources: Vec<_> = [first, second, third]
         .iter()
@@ -28,6 +28,10 @@ fn typescript_generation_preserves_exact_versions_and_deterministic_names() {
     assert!(generated.contains("class Value3 extends _fw.ValueBinding"));
     assert!(generated.contains("readonly encode3: bigint"));
     assert!(generated.contains("readonly encode2: bigint"));
+    assert!(generated.contains("class Value extends _fw.ComponentBinding"));
+    assert!(generated.contains("readonly set3: bigint"));
+    assert!(generated.contains("readonly set2: bigint"));
+    assert!(generated.contains("readonly set: bigint"));
     for package in packages.packages() {
         assert!(generated.contains(package.fingerprint()));
     }

@@ -63,8 +63,9 @@ share one identity scope; `world.schemas` is a reflection snapshot updated expli
 by `refreshSchemas()`. `world.codec` supports the
 same generated value helpers as an offline codec: pass `value.toDynamic()` to
 `setComponent`, or use a generated component's `Value.fromDynamic(read.value,
-world.codec)` after checking the value is present. Generated online adapters remain
-unfinished. A missing component returns `value: null`, with a revision even for
+world.codec)` after checking the value is present. Generated component classes can
+also be passed directly to the online APIs described below. A missing component
+returns `value: null`, with a revision even for
 absence. `removeComponent` returns whether a component was removed.
 
 All entity IDs and world handles are bigint. Create references with
@@ -159,7 +160,8 @@ also apply. Result containers and metadata are frozen; decoded component records
 and their nested containers are detached, application-owned values. Query results
 carry no mutation revision; read the component before a conditional update. Use
 generated `Value.fromDynamic(cell, world.codec)` for a typed value after checking
-the cell is present. Generated projection adapters and subscriptions remain unfinished.
+the cell is present, or project a generated component class directly for typed cells.
+Subscriptions remain unfinished.
 
 The session validates the complete correlated query/relationship response before
 releasing admission, including late replies to cancelled/timed-out requests. Wrong
@@ -352,10 +354,74 @@ because generated code qualifies SDK types/helpers explicitly.
 Stream-bearing declarations are emitted with `never` at stream positions. Their
 ordinary codec helpers reject the entire stream-bearing schema, including an empty
 container with no handles; a later transient call API will supply those bindings.
-Executable declarations currently supply metadata only. Generated online component,
-callable, event and registration adapters remain subsequent #22 slices. The SDK's
+Executable declarations currently supply metadata only. Generated callable, event
+and registration adapters remain subsequent #22 slices. The SDK's
 `Bindings` table registers value conversions locally; it does not register execution
 or create persistent instances.
+
+## Generated online component and projection adapters
+
+Regenerate bindings to use component `Value` classes derived from `ComponentBinding`.
+Named records/aliases/enums remain ordinary `ValueBinding` classes. For an example
+using the repository's counter schema:
+
+```sh
+cargo run -p framework-schema -- generate-typescript crates/sdk/tests/fixtures/sdk.framework --output bindings.ts
+```
+
+```typescript
+import { test_sdk_v1_0_0 as schema } from "./bindings.js";
+
+// world is an authenticated view with the exact generated packages installed.
+const entity = await world.createEntity();
+const Counter = schema.counter.Value;
+const before = await Counter.get(world, entity); // ComponentSnapshot<Counter>
+await new Counter({ value: 9007199254740993n }).set(world, entity, before.revision);
+const after = await world.getComponent(entity, Counter);
+console.log(after.value?.value); // bigint | undefined
+await world.setComponent(entity, Counter, new Counter({ value: 7n }), after.revision);
+
+const result = await world.query({
+  filter: { entities: [entity] },
+  project: [Counter, schema.references.Value, schema.counter.TYPE_ID],
+});
+const [typed, references, dynamic] = result.rows[0]!.components;
+console.log(typed?.value, references?.owner, dynamic); // typed classes, then a dynamic record
+
+const single = await Counter.query(world, { filter: { entities: [entity] } });
+const fresh = await Counter.get(world, entity);
+await Counter.remove(world, entity, fresh.revision);
+```
+
+Inherited static `get`, `remove` and `query` preserve each generated component's
+concrete type; instance `set` accepts its typed fields. They use the same World APIs,
+request options and revision/context rules as dynamic operations. Generated classes
+also work directly in `getComponent`, `setComponent` and `removeComponent`. Typed
+writes require an instance of the requested class, including at runtime; copied
+modules can read/write through their own classes with identical exact contracts.
+Named value classes and unregistered lookalike adapters are rejected as component
+arguments. Classes from a different module remain distinct nominal TypeScript types.
+
+Projection arrays accept component IDs and generated component classes together.
+Inline arrays infer ordered readonly tuples, including each class's concrete type
+and optional `null` cells. IDs produce dynamic records. A widened array/Query
+annotation gives the corresponding union of possible cell types. Duplicate columns
+are decoded independently using their own module's class table. Query result
+containers and generated values are frozen; nested containers remain application-owned.
+Component-specific `query` fixes one projection column and adds no presence condition;
+use an explicit presence filter when only present components should match.
+
+Every generated column/read/write/removal checks exact owning-package and dependency
+fingerprints before I/O, even for an absent component or a query selecting no rows.
+Results decode against the request's captured codec and class table, so later
+reflection refresh cannot broaden an in-flight value's reference context. Dynamic
+and generated operations share the ordinary codec and wire protocol. Regenerating
+does not install schemas, create instances or register execution.
+
+Component fields also reserve the inherited instance `set` method. With natural
+`set2` already present, field `set` becomes `set3`; static `get`/`query`/`remove`
+do not conflict with instance fields of those names. This is a replaceable naming
+policy; wire field identities are unchanged.
 
 ## Reflection and value encoding
 
@@ -498,6 +564,15 @@ exercise stale/concurrent refresh completion, failed verification, old in-flight
 contexts, source metadata/UTF-8 faults and mutable input arrays. Paused Web Crypto
 checks independent socket reading, verification admission/deadlines, cancellation,
 disconnect and duplicate replies without publishing unverified or abandoned views.
+
+Generated online acceptance runs fresh classes and copied/stale modules through real
+Node/browser reads, conditional writes/removals and mixed optional projections. It
+covers linked nominal models, reference scopes, bigint values, empty components,
+method collisions, refresh/revision preservation, permission denial and nominal
+type errors. Faulty peers verify pre-I/O contract checks for absent/empty results,
+lookalike rejection, projection-array snapshots, malformed typed replies and old
+in-flight generated-column contexts after refresh. Rust CLI/naming acceptance and
+installed-consumer positive/negative types cover the generator boundary.
 
 The runner also invokes `generate-typescript` on fresh linked/multi-version schemas,
 compiles its output and a consumer with positive/negative type checks, and executes

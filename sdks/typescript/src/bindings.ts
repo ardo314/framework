@@ -3,6 +3,8 @@ import { ValueError } from "./errors.js";
 import { Schemas } from "./schema.js";
 import type { Definition, Field, ValueType } from "./schema.js";
 import { Behaviour, Blob, Entity, Named, Result, Service, Some, ValueCodec, Variant } from "./values.js";
+import type { ComponentSnapshot, RequestOptions, Revision, World } from "./client.js";
+import type { Query, QueryResult } from "./queries.js";
 
 export type List<T> = readonly T[];
 export type Bytes = Uint8Array;
@@ -15,6 +17,7 @@ export interface BindingType<T extends ValueBinding> {
   readonly _bindings: Bindings;
   readonly prototype: T;
 }
+export type ComponentType<T extends ComponentBinding = ComponentBinding> = BindingType<T>;
 interface Entry {
   type: BindingType<ValueBinding>;
   create: (fields: Record<string, unknown>) => ValueBinding;
@@ -45,6 +48,31 @@ export abstract class ValueBinding {
   /** Structural conversion; scalar/context validation takes place in encode/fromDynamic/decode. */
   toDynamic(): unknown { return owner(this).toDynamic(this); }
   encode(codec: ValueCodec): Uint8Array { return owner(this).encode(this, codec); }
+}
+/** Online operations inherited only by generated component Value classes. */
+export abstract class ComponentBinding extends ValueBinding {
+  declare private readonly __component: void;
+  static async get<T extends ComponentBinding>(this: ComponentType<T>, world: World, entity: Entity,
+    options: RequestOptions = {}): Promise<ComponentSnapshot<T>> { return await world.getComponent(entity, this, options); }
+  set(world: World, entity: Entity, expected?: Revision, options: RequestOptions = {}): Promise<void> {
+    const type = Object.getPrototypeOf(this).constructor as ComponentType<this>;
+    return world.setComponent(entity, type, this, expected, options);
+  }
+  static async remove<T extends ComponentBinding>(this: ComponentType<T>, world: World, entity: Entity,
+    expected?: Revision, options: RequestOptions = {}): Promise<boolean> { return await world.removeComponent(entity, this, expected, options); }
+  static async query<T extends ComponentBinding>(this: ComponentType<T>, world: World,
+    query: Omit<Query, "project"> = {}, options: RequestOptions = {}): Promise<QueryResult<readonly [ComponentType<T>]>> {
+    require(query !== null && typeof query === "object" && Object.getPrototypeOf(query) === Object.prototype
+      && Object.keys(query).every(key => key === "filter" || key === "related"), "invalid generated component query");
+    return await world.query({ ...query, project: [this] as const }, options);
+  }
+}
+/** Internal checked generated-column boundary, also used before absent reads/removals. */
+export function componentType(value: unknown, codec: ValueCodec): ComponentType {
+  require(typeof value === "function" && value.prototype instanceof ComponentBinding, "expected a generated component class");
+  const type = value as unknown as ComponentType;
+  require(type._bindings instanceof Bindings, "unknown generated component adapter");
+  type._bindings.verifyComponent(type, codec); return type;
 }
 
 export class Bindings {
@@ -105,6 +133,15 @@ export class Bindings {
       todo.push(...pkg.dependencies);
     }
     require(!entry.streaming, "stream-bearing generated values require a transient call API");
+  }
+  verifyComponent<T extends ComponentBinding>(type: ComponentType<T>, codec: ValueCodec): void {
+    const entry = this.#type(type); require(entry.definition.kind === "component", "expected a component adapter");
+    this.#verify(entry, codec);
+  }
+  encodeComponent<T extends ComponentBinding>(type: ComponentType<T>, value: T, codec: ValueCodec): Uint8Array {
+    this.verifyComponent(type, codec);
+    require(value instanceof ComponentBinding && Object.getPrototypeOf(value).constructor === type, "wrong generated component class");
+    return this.encode(value, codec);
   }
   #encode(entry: Entry, codec: ValueCodec, dynamic: unknown): Uint8Array {
     return entry.definition.kind === "component" ? codec.encodeComponent(entry.type.TYPE_ID, dynamic)

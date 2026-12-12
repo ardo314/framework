@@ -1,5 +1,7 @@
 import { Some, Result, Scope, ValueCodec } from "@framework/world-sdk";
-import { SCHEMAS, test_bindings_v1_0_0 as schema, test_typescript_v1_0_0 as names } from "./generated.js";
+import type { World } from "@framework/world-sdk";
+import { SCHEMAS, test_bindings_v1_0_0 as schema, test_typescript_v1_0_0 as names,
+  test_sdk_v1_0_0 as live, test_typescript_world_v1_0_0 as worldSchema } from "./generated.js";
 
 const point = new schema.values.Point({ x: 1.0, y: 2.0 });
 const payload = new schema.values.Payload({ value: { case: "sample", value: point } });
@@ -30,3 +32,32 @@ new schema.values.Readings({ value: 1n });
 // @ts-expect-error empty components require an object
 new names.empty.Value(1);
 void foreign;
+
+declare const world: World;
+const entity = world.entity(1n), counter = new live.counter.Value({ value: 7n });
+const component = await live.counter.Value.get(world, entity);
+const typed: live.counter.Value | null = component.value;
+await counter.set(world, entity, component.revision);
+await world.setComponent(entity, live.counter.Value, counter);
+const removed: boolean = await live.counter.Value.remove(world, entity);
+const mixed = await world.query({ project: [live.counter.Value, worldSchema.label.Value, live.counter.TYPE_ID] });
+const first: live.counter.Value | null = mixed.rows[0]!.components[0];
+const second: worldSchema.label.Value | null = mixed.rows[0]!.components[1];
+const third: Record<string, unknown> | null = mixed.rows[0]!.components[2];
+const single = await live.counter.Value.query(world, { filter: { entities: [entity] } });
+const singleValue: live.counter.Value | null = single.rows[0]!.components[0];
+const methods = new worldSchema.methods.Value({ set3: 1n, set2: 2n, get: 3n, remove: 4n, query: 5n });
+await methods.set(world, entity);
+// @ts-expect-error nominal component brands prevent same-shape typed writes
+await world.setComponent(entity, live.counter.Value, new worldSchema.counter_copy.Value({ value: 7n }));
+// @ts-expect-error named records are not component adapters
+await world.getComponent(entity, schema.values.Point);
+// @ts-expect-error tuple projection inference preserves column positions
+const wrongColumn: worldSchema.label.Value | null = mixed.rows[0]!.components[0];
+// @ts-expect-error the tuple has exactly three cells
+mixed.rows[0]!.components[3];
+// @ts-expect-error component-specific queries choose their own projection
+await live.counter.Value.query(world, { project: [worldSchema.label.Value] });
+// @ts-expect-error named value classes have no online component methods
+await schema.values.Point.get(world, entity);
+void [typed, removed, first, second, third, singleValue, wrongColumn];

@@ -1,5 +1,5 @@
 // Deterministic peer faults exercise bounded admission, correlation and cleanup in both runtimes.
-export async function runSessionEdges(sdk, cbor, bundle) {
+export async function runSessionEdges(sdk, cbor, bundle, adapters) {
   let checks = 0;
   const check = (v, message = "session assertion failed") => { checks++; if (!v) throw new Error(message); };
   const rejects = async (action, type) => {
@@ -352,6 +352,57 @@ export async function runSessionEdges(sdk, cbor, bundle) {
       } finally {
         release(); if (descriptor) Object.defineProperty(subtle, "digest", descriptor); else delete subtle.digest;
       }
+    }
+    {
+      const Counter = adapters.generated.test_sdk_v1_0_0.counter.Value, Copy = adapters.clone.test_sdk_v1_0_0.counter.Value;
+      const Stale = adapters.stale.test_sdk_v1_0_0.counter.Value, Named = adapters.generated.test_sdk_v1_0_0.values.Count;
+      handler = (socket, request) => request[4] === 6n ? socket.reply(request, [[], new Uint8Array([1])]) : normal(socket, request);
+      const peer = await connect(), view = await peer.world(1n), raw = latest;
+      check((await Counter.get(view, view.entity(1n))).value === null);
+      const before = raw.frames.length;
+      class Pretender extends sdk.ComponentBinding {
+        static TYPE_ID = Counter.TYPE_ID;
+        static PACKAGE_FINGERPRINT = Counter.PACKAGE_FINGERPRINT;
+        static _bindings = Counter._bindings;
+      }
+      let called = false;
+      const fake = { TYPE_ID: Counter.TYPE_ID, decode() { called = true; throw Error("must not run"); } };
+      for (const action of [
+        () => Stale.get(view, view.entity(1n)), () => Stale.remove(view, view.entity(1n)), () => Stale.query(view),
+        () => new Stale({ value: 1 }).set(view, view.entity(1n)),
+        () => view.query({ filter: { entities: [] }, project: [Stale] }),
+        () => view.getComponent(view.entity(1n), Named), () => view.getComponent(view.entity(1n), Pretender),
+        () => view.query({ project: [fake] }), () => view.setComponent(view.entity(1n), Counter, new Copy({ value: 1n })),
+      ]) await rejects(action, sdk.ValueError);
+      check(raw.frames.length === before && !called, "adapter validation must precede I/O, including absent reads/removals/queries");
+
+      handler = (socket, request) => { if (request[4] !== 9n) normal(socket, request); };
+      const projected = await connect(), projectedWorld = await projected.world(1n), projectedRaw = latest;
+      const project = [Counter, Copy, Counter.TYPE_ID];
+      const waiting = projectedWorld.query({ project }), request = projectedRaw.frames.at(-1), metadata = cbor.decode(request[5])[1];
+      project.length = 0;
+      projectedRaw.reply(request, [metadata, [[1n, [[cbor.encode([7n])], [cbor.encode([8n])], []]]]]);
+      const cells = (await waiting).rows[0].components;
+      check(cells[0] instanceof Counter && cells[0].value === 7n && cells[1] instanceof Copy && cells[1].value === 8n && cells[2] === null);
+      for (const corrupt of [body => [[], body[1]], body => [body[0], [[1n, [[cbor.encode(["invalid u64"])]]]]]]) {
+        handler = (socket, request) => { if (request[4] !== 9n) normal(socket, request); };
+        const bad = await connect(), badWorld = await bad.world(1n), socket = latest;
+        const pending = badWorld.query({ project: [Counter] }), request = socket.frames.at(-1);
+        socket.reply(request, corrupt([cbor.decode(request[5])[1], [[1n, [[cbor.encode([7n])]]]]]));
+        await rejects(() => pending, sdk.ProtocolError); check(bad.closed);
+      }
+      // Refresh must not broaden reference decoding for a generated column already in flight.
+      let loaded = false;
+      handler = (socket, request) => {
+        if (request[4] === 2n) { socket.reply(request, loaded ? rows : reduced); loaded = true; }
+        else if (request[4] !== 9n) normal(socket, request);
+      };
+      const isolated = await connect(), isolatedWorld = await isolated.world(1n), isolatedRaw = latest;
+      const Wiring = adapters.generated.demo_device_v1_0_0.wiring.Value;
+      const pending = isolatedWorld.query({ project: [Wiring] }), context = isolatedRaw.frames.at(-1);
+      await isolatedWorld.refreshSchemas();
+      isolatedRaw.reply(context, [cbor.decode(context[5])[1], [[1n, [[wiring]]]]]);
+      await rejects(() => pending, sdk.ProtocolError); check(isolated.closed);
     }
     return { checks };
   } finally { for (const client of clients) client.close(); globalThis.WebSocket = nativeSocket; }

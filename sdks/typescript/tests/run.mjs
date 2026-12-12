@@ -13,6 +13,7 @@ import { runSessionEdges } from "./session.mjs";
 import { runQueries } from "./queries.mjs";
 import { runWorldState } from "./world-state.mjs";
 import { runSchemaControl } from "./schema-control.mjs";
+import { runComponentAdapters } from "./component-adapters.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -27,7 +28,7 @@ try {
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
     "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
     "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
-    "conformance/schemas/typescript/world.framework"];
+    "conformance/schemas/typescript/world.framework", "crates/sdk/tests/fixtures/sdk.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
     "package foo:bar-baz@1.0.0; interface values { type count = u32; }",
@@ -49,6 +50,10 @@ try {
   const stale = path.join(directory, "stale.framework");
   await writeFile(stale, (await readFile(path.join(root, inputs[0]), "utf8")).replaceAll("z: u16", "z: u32"));
   generate("stale", [stale, ...inputs.slice(1)]);
+  const staleSdk = path.join(directory, "stale-sdk.framework");
+  await writeFile(staleSdk, (await readFile(path.join(root, "crates/sdk/tests/fixtures/sdk.framework"), "utf8"))
+    .replace("component counter { value: u64,", "component counter { value: u32,"));
+  generate("stale-online", inputs.map(input => input === "crates/sdk/tests/fixtures/sdk.framework" ? staleSdk : input));
   const metadata = path.join(directory, "metadata.framework"); await writeFile(metadata, "package empty:metadata@1.0.0; system processing; relationship parent;");
   generate("metadata", [metadata]);
   await writeFile(path.join(directory, "consumer.ts"), await readFile(new URL("consumer.ts", import.meta.url)));
@@ -57,18 +62,19 @@ try {
     target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", strict: true,
     lib: ["ES2022", "DOM"], types: [], noUnusedLocals: true, noUnusedParameters: true,
     outDir: "compiled", declaration: true, noEmitOnError: true,
-  }, files: ["consumer.ts", "generated-consumer.ts", "generated.ts", "clone.ts", "stale.ts", "metadata.ts"] }));
+  }, files: ["consumer.ts", "generated-consumer.ts", "generated.ts", "clone.ts", "stale.ts", "stale-online.ts", "metadata.ts"] }));
   execFileSync(process.execPath, [path.join(sdkRoot, "node_modules/typescript/bin/tsc"), "-p", path.join(directory, "tsconfig.json")],
     { cwd: directory, stdio: "inherit" });
   await writeFile(path.join(directory, "entry.mjs"), 'export * from "@framework/world-sdk";\n');
   const sdk = await import(pathToFileURL(path.join(directory, "entry.mjs")).href);
   const cbor = await import(pathToFileURL(path.join(directory, "node_modules/@framework/world-sdk/dist/cbor.js")).href);
-  const sessionResult = await runSessionEdges(sdk, cbor, bundle);
-  console.log(`Node session boundaries: ${sessionResult.checks} assertions`);
-  const result = await run(sdk, bundle, fixtures);
   const generated = await import(pathToFileURL(path.join(directory, "compiled/generated.js")).href);
   const clone = await import(pathToFileURL(path.join(directory, "compiled/clone.js")).href);
   const staleBindings = await import(pathToFileURL(path.join(directory, "compiled/stale.js")).href);
+  const staleOnline = await import(pathToFileURL(path.join(directory, "compiled/stale-online.js")).href);
+  const sessionResult = await runSessionEdges(sdk, cbor, bundle, { generated, clone, stale: staleOnline });
+  console.log(`Node session boundaries: ${sessionResult.checks} assertions`);
+  const result = await run(sdk, bundle, fixtures);
   const { runGenerated } = await import("./generated.mjs");
   const generatedResult = runGenerated(sdk, generated, clone, staleBindings, fixtures);
   console.log(`Node generated bindings: ${generatedResult.checks} assertions`);
@@ -91,8 +97,9 @@ try {
   routes.set("/queries.mjs", ["text/javascript", await readFile(new URL("queries.mjs", import.meta.url))]);
   routes.set("/world-state.mjs", ["text/javascript", await readFile(new URL("world-state.mjs", import.meta.url))]);
   routes.set("/schema-control.mjs", ["text/javascript", await readFile(new URL("schema-control.mjs", import.meta.url))]);
+  routes.set("/component-adapters.mjs", ["text/javascript", await readFile(new URL("component-adapters.mjs", import.meta.url))]);
   routes.set("/session.mjs", ["text/javascript", await readFile(new URL("session.mjs", import.meta.url))]);
-  for (const name of ["generated", "clone", "stale"]) {
+  for (const name of ["generated", "clone", "stale", "stale-online"]) {
     // A native browser resolves the package import to the identical installed ESM core.
     routes.set(`/generated/${name}.js`, ["text/javascript", (await readFile(path.join(directory, "compiled", name + ".js"), "utf8")).replaceAll('"@framework/world-sdk"', '"/sdk/index.js"')]);
   }
@@ -137,6 +144,8 @@ try {
   };
   await verifySources("node", schemaResult);
   console.log(`Node real-runtime schema control: ${schemaResult.checks} assertions; Rust source/fingerprint roundtrip`);
+  const adapterResult = await runComponentAdapters(sdk, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN, 1n);
+  console.log(`Node real-runtime generated component/projection adapters: ${adapterResult.checks} assertions`);
   const native = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
   try { assert(native.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
   finally { native.close(); }
@@ -148,7 +157,9 @@ try {
   await page.goto(origin);
   const browserSessions = await page.evaluate(async () => {
     const sdk = await import("/sdk/index.js"), cbor = await import("/sdk/cbor.js"), { runSessionEdges } = await import("/session.mjs");
-    return await runSessionEdges(sdk, cbor, await (await fetch("/bundle.json")).json());
+    return await runSessionEdges(sdk, cbor, await (await fetch("/bundle.json")).json(), {
+      generated: await import("/generated/generated.js"), clone: await import("/generated/clone.js"), stale: await import("/generated/stale-online.js"),
+    });
   });
   assert.deepEqual(browserSessions, sessionResult); assert.deepEqual(errors, []);
   console.log(`Browser session boundaries: ${browserSessions.checks} assertions`);
@@ -161,13 +172,18 @@ try {
     const world = await runWorldState(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
     const { runSchemaControl } = await import("/schema-control.mjs");
     const schemas = await runSchemaControl(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
+    const { runComponentAdapters } = await import("/component-adapters.mjs");
+    const adapters = await runComponentAdapters(sdk, await import("/generated/generated.js"), await import("/generated/clone.js"),
+      await import("/generated/stale-online.js"), runtimeUrl, BROWSER_TOKEN, 2n);
     const restrictions = await runBrowserRestrictions(sdk, await import("/sdk/cbor.js"), runtimeUrl);
-    return { online, restrictions, queries, world, schemas };
+    return { online, restrictions, queries, world, schemas, adapters };
   }, runtimeUrl);
   assert.deepEqual(browserOnline.online, onlineResult); assert.deepEqual(errors, []);
   assert.deepEqual(browserOnline.queries, queryResult);
   assert.deepEqual(browserOnline.world, worldResult);
   assert.deepEqual(browserOnline.schemas, schemaResult);
+  assert.deepEqual(browserOnline.adapters, adapterResult);
+  console.log(`Browser real-runtime generated component/projection adapters: ${browserOnline.adapters.checks} assertions`);
   await verifySources("browser", browserOnline.schemas);
   console.log(`Browser real-runtime schema control: ${browserOnline.schemas.checks} assertions; Rust source/fingerprint roundtrip`);
   console.log(`Browser real-runtime declarations/lifecycle/diagnostics: ${browserOnline.world.checks} assertions`);
