@@ -2,8 +2,8 @@
 
 `@framework/world-sdk` is an ESM package for Node 22+ and modern browsers with
 BigInt, Web Crypto, structuredClone, TextEncoder/TextDecoder and DataView support.
-It has no runtime dependencies or Node-specific imports. This first slice implements
-ordinary values and exact schema reflection. Generated bindings and online world,
+It has no runtime dependencies or Node-specific imports. It implements generated and
+dynamic ordinary values and exact schema reflection. Online world,
 execution, subscription/event, stream, HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
@@ -20,6 +20,75 @@ Install that tarball in a consumer project. Import from `@framework/world-sdk` i
 Node or a browser bundler. For native browser ESM, serve the contents of `dist`
 together and import `index.js` by URL; its relative modules must remain adjacent.
 The package has not been published to a registry by this workflow.
+
+## Generated values
+
+Generate a TypeScript module from the complete explicit dependency set:
+
+```sh
+cargo run -p framework-schema -- generate-typescript conformance/encoding/values.framework --output bindings.ts
+```
+
+Compile the generated ESM with TypeScript targeting ES2022 (for example, NodeNext
+modules). Its import of `@framework/world-sdk` must resolve to the installed package
+or a browser import map/bundler alias. The module uses top-level await to verify its
+embedded canonical contracts with Web Crypto, then exports a ready `SCHEMAS` view.
+It contains no source comments, implementation code or runtime credentials. Output
+is deterministic LF text; invalid input/missing dependencies fail before replacing
+an existing output, and input-file overwrite is rejected.
+
+```typescript
+import { Scope, ValueCodec } from "@framework/world-sdk";
+import { SCHEMAS, t_e_v1_0_0 as schema } from "./bindings.js";
+
+const codec = new ValueCodec(SCHEMAS, new Scope(1n));
+const pair = new schema.types.Pair({ z: 7, a: "ok" });
+const decoded = schema.types.Pair.decode(codec, pair.encode(codec));
+console.log(decoded.a); // "ok"
+
+const count = new schema.types.Count({ value: 7n });
+const restored = schema.types.Count.fromDynamic(count.toDynamic(), codec);
+const ordered = new schema.ordered.Value({ z: 7, a: "ok" });
+console.log(ordered.toDynamic()); // { z: 7, a: "ok" }
+```
+
+Each package has a versioned snake_case namespace and each declaration has a nested
+namespace with `TYPE_ID`/`PACKAGE_FINGERPRINT`. Named values use PascalCase classes;
+components expose a `Value` class. Record/component fields use lowerCamelCase and
+constructors take one exact field object (`{}` for empty values). Missing/extra
+fields produce `ValueError`. Outer instances are frozen; referenced containers are
+application-owned and are not deeply frozen. Constructors do not validate scalar
+ranges or world context until `encode`, `decode` or `fromDynamic(value, codec)`.
+These codec helpers check exact package/dependency fingerprints before conversion.
+`fromDynamic` validates the dynamic value with the supplied codec before returning
+a typed instance; `toDynamic` performs bounded structural conversion.
+
+Aliases and enums have a typed `value` field. Flags use a readonly set of literal
+case names. Variants also use a `value` field, containing a discriminated union:
+`{ case: "empty", value: null }` or `{ case: "number", value: 256 }`, for example.
+Type checking correlates tags and payloads, and private declared brands distinguish
+otherwise identical generated classes. Named types retain their dynamic `Named`
+wrapper; component values convert to plain field objects. Nested generated values
+convert through options/results/lists/tuples and aliases using the common codec.
+Public constructors from another generated copy are distinct; wire bytes can still
+interoperate when exact fingerprints agree.
+
+Keyword declaration namespaces append `_` (`class` becomes `class_`). Names that
+collide with binding metadata or methods receive deterministic suffixes; natural
+names are reserved before suffix allocation. For example, fields `encode` and
+`encode2` become `encode3` and `encode2`, preserving the existing `encode` method.
+Package namespace collisions and coexisting versions are resolved the same way.
+`Value` is reserved for component classes, so an interface alias named `value`
+receives a suffix. Builtin names such as `Uint8Array` remain valid schema class names
+because generated code qualifies SDK types/helpers explicitly.
+
+Stream-bearing declarations are emitted with `never` at stream positions. Their
+ordinary codec helpers reject the entire stream-bearing schema, including an empty
+container with no handles; a later transient call API will supply those bindings.
+Executable declarations currently supply metadata only. Generated online component,
+callable, event and registration adapters remain subsequent #22 slices. The SDK's
+`Bindings` table registers value conversions locally; it does not register execution
+or create persistent instances.
 
 ## Reflection and value encoding
 
@@ -126,3 +195,12 @@ snapshots and detached byte/metadata outputs. Node adds Buffer-specific copy che
 Select an installed Edge/Chrome with `FRAMEWORK_BROWSER_CHANNEL=msedge` or `chrome`.
 CI runs Node 22/24 and Chromium on Windows/Linux. These offline browser checks do not
 claim browser world operations or registration-denial coverage yet.
+
+The runner also invokes `generate-typescript` on fresh linked/multi-version schemas,
+compiles its output and a consumer with positive/negative type checks, and executes
+the generated models in both Node and the browser. All 58 vectors pass through typed
+component construction, nominal conversions and encode/decode. Additional checks cover
+keyword/method/builtin collisions, linked and copied modules, discriminated variants,
+stale fingerprints, malformed constructor/dynamic values, empty components, nested
+aliases/options/results, cyclic application input and the stream boundary. Metadata-only
+modules compile without an unused conversion table.

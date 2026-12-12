@@ -1,4 +1,26 @@
 // Exactly the same installed-package acceptance suite runs in Node and a real browser.
+export function fixtureValue(sdk, scope, node) {
+  const { Entity, Blob, Behaviour, Service, Named, Some, Result, Variant } = sdk;
+  const logical = value => fixtureValue(sdk, scope, value);
+  const bytes = hex => Uint8Array.from(hex.match(/../g) ?? [], b => parseInt(b, 16));
+  const [tag, value] = Object.entries(node)[0];
+  if (/^[us](8|16|32|64)$/.test(tag)) return tag.endsWith("64") ? BigInt(value) : Number(value);
+  if (tag === "f32" || tag === "f64") { const data = bytes(value), view = new DataView(data.buffer); return tag === "f32" ? view.getFloat32(0) : view.getFloat64(0); }
+  if (["bool", "string", "char", "enum"].includes(tag)) return value;
+  if (tag === "bytes") return bytes(value);
+  if (tag === "blob") return new Blob(scope, bytes(value));
+  if (tag === "entity") return new Entity(scope, BigInt(value));
+  if (tag === "behaviour") return new Behaviour(new Entity(scope, BigInt(value.entity)), value.type);
+  if (tag === "service") return new Service(scope, value);
+  if (tag === "named") return new Named(value.id, logical(value.value));
+  if (tag === "option") return value === null ? null : new Some(logical(value));
+  if (tag === "result") return new Result(value.ok, value.payload === null ? null : logical(value.payload));
+  if (tag === "variant") return new Variant(value.case, value.payload === null ? null : logical(value.payload));
+  if (tag === "flags") return new Set(value);
+  if (tag === "record") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, logical(v)]));
+  if (tag === "tuple" || tag === "list") return value.map(logical);
+  throw Error(`unknown fixture node: ${tag}`);
+}
 export async function run(sdk, bundle, fixtures) {
   const { Schemas, Scope, Entity, Blob, Behaviour, Service, Named, Some, Result, Variant, ValueCodec, FrameworkError } = sdk;
   let checks = 0;
@@ -16,25 +38,7 @@ export async function run(sdk, bundle, fixtures) {
   const primitive = value => ({ kind: "primitive", value });
   const schemas = await Schemas.fromBundle(bundle);
   const scope = new Scope(1n), codec = new ValueCodec(schemas, scope);
-  function logical(node) {
-    const [tag, value] = Object.entries(node)[0];
-    if (/^[us](8|16|32|64)$/.test(tag)) return tag.endsWith("64") ? BigInt(value) : Number(value);
-    if (tag === "f32" || tag === "f64") { const data = bytes(value), view = new DataView(data.buffer); return tag === "f32" ? view.getFloat32(0) : view.getFloat64(0); }
-    if (["bool", "string", "char", "enum"].includes(tag)) return value;
-    if (tag === "bytes") return bytes(value);
-    if (tag === "blob") return new Blob(scope, bytes(value));
-    if (tag === "entity") return new Entity(scope, BigInt(value));
-    if (tag === "behaviour") return new Behaviour(new Entity(scope, BigInt(value.entity)), value.type);
-    if (tag === "service") return new Service(scope, value);
-    if (tag === "named") return new Named(value.id, logical(value.value));
-    if (tag === "option") return value === null ? null : new Some(logical(value));
-    if (tag === "result") return new Result(value.ok, value.payload === null ? null : logical(value.payload));
-    if (tag === "variant") return new Variant(value.case, value.payload === null ? null : logical(value.payload));
-    if (tag === "flags") return new Set(value);
-    if (tag === "record") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, logical(v)]));
-    if (tag === "tuple" || tag === "list") return value.map(logical);
-    throw Error(`unknown fixture node: ${tag}`);
-  }
+  const logical = node => fixtureValue(sdk, scope, node);
   function normalized(value) {
     if (typeof value === "bigint") return ["bigint", value.toString()];
     if (typeof value === "number") return ["number", Number.isNaN(value) ? "nan" : Object.is(value, -0) ? "-0" : String(value)];
