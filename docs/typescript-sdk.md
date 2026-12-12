@@ -3,8 +3,9 @@
 `@framework/world-sdk` is an ESM package for Node 22+ and modern browsers with
 BigInt, Web Crypto, structuredClone, TextEncoder/TextDecoder and DataView support.
 It has no runtime dependencies or Node-specific imports. It implements authenticated
-inline WebSocket sessions, basic world state, generated/dynamic ordinary values and
-exact schema reflection. Queries, declarations, lifecycle operations, invocation,
+inline WebSocket sessions, component state, structural queries, relationships,
+generated/dynamic ordinary values and exact schema reflection. Declarations,
+lifecycle operations, invocation,
 execution, subscription/event, stream, HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
@@ -92,6 +93,78 @@ Session secrets are not exposed. Valid unsolicited lifecycle broadcasts are acce
 without an observer API; unexpected notification/dispatch families or mismatched
 correlations close the session. Invocation, registration and subscription APIs are
 not exposed by this slice.
+
+## Structural queries and relationships
+
+`world.query(plan, options?)` reads one consistent finite result. Plans use plain
+objects and readonly arrays; the SDK validates their structure, declaration kinds,
+world contexts and bounded work, then snapshots the input before sending it.
+Projection columns are installed component IDs. Results contain exact echoed column
+identities/fingerprints and unique ascending entity rows. Each row has one optional
+dynamic component value per projection column, in request order; a missing component
+is `null`. Duplicate projection columns are allowed and decoded independently.
+
+```typescript
+import { Presence } from "@framework/world-sdk";
+
+const counter = "test:sdk@1.0.0/counter";
+const result = await world.query({
+  filter: { all: [Presence.component(counter)] },
+  project: [counter],
+});
+for (const row of result.rows) console.log(row.entity.id, row.components[0]);
+```
+
+Filters combine `all`, `any` and `none` lists of `Presence.component(id)`,
+`Presence.behaviour(id)` and `Presence.interface(id)` predicates. Interface presence
+matches an attached concrete behaviour through inherited interfaces, independently
+of its execution availability. Predicates require installed declarations of the
+matching kind. Empty predicate lists add no condition. All filter groups and related
+conditions must match. `entities` restricts roots to references from this world;
+omitted/null is unrestricted, while an empty list selects no roots. Repeated or
+nonexistent entity addresses add no duplicate rows.
+
+Directed, payload-free relationship tuples have idempotent mutation APIs:
+
+```typescript
+// This assumes the host installed test:typescript-world@1.0.0/parent.
+const parent = "test:typescript-world@1.0.0/parent";
+const changed = await world.addRelationship(source, parent, target);
+const edges = await world.relationships(); // { source, typeId, target }[]
+await world.removeRelationship(source, parent, target);
+
+const related = await world.query({
+  related: [{
+    path: [{ typeId: parent }, { typeId: parent, incoming: true }],
+    target: { all: [Presence.component(counter)] },
+  }],
+  project: [counter],
+});
+```
+
+Each nonempty path follows its steps in order from a root and requires at least one
+endpoint matching its target filter. A step defaults to outgoing; `incoming: true`
+reverses it. Cycles, self-edges and multiple paths are valid; each matching root
+appears once. Multiple `related` entries are ANDed. Mutation replies report whether
+the tuple changed; enumeration returns unique edges with world-scoped endpoints.
+Deleting an entity atomically removes its incident edges. Queries/enumeration need
+Read, relationship mutations need Write, and the host enforces these capabilities.
+
+There is no pagination or retained server cursor. Host limits (currently 128 query
+rows, 128 columns, 1024 predicates/restricted addresses and 32 total path steps by
+default) fail with `RemoteError.code === "result_limit"`. Relationship enumeration
+also fails when it exceeds the host row limit. Narrow the request after failure;
+the SDK exposes no partial result. Client codec/plan bounds and inline frame limits
+also apply. Result containers and metadata are frozen; decoded component records
+and their nested containers are detached, application-owned values. Query results
+carry no mutation revision; read the component before a conditional update. Use
+generated `Value.fromDynamic(cell, world.codec)` for a typed value after checking
+the cell is present. Generated projection adapters and subscriptions remain unfinished.
+
+The session validates the complete correlated query/relationship response before
+releasing admission, including late replies to cancelled/timed-out requests. Wrong
+echoed columns, duplicate/unordered roots, malformed component cells and duplicate
+or invalid relationship tuples close the session with `ProtocolError`.
 
 ## Generated values
 
@@ -278,6 +351,14 @@ native credentials too. A deterministic faulty peer tests malformed handshakes a
 envelopes, out-of-order replies, wrong correlation, negotiated admission, buffered
 output, late timeout/cancellation replies, disconnect cleanup and lifecycle broadcasts
 in both JavaScript environments. No registration or invocation SDK API is claimed.
+
+Query/relationship acceptance in both environments covers all/any/none predicates,
+entity restrictions, inherited persistent behaviour presence, ordered optional/duplicate
+projections, reference contexts, detached results, directed multistep paths through
+cycles/self-edges, root deduplication, deletion cleanup, read-only mutations and
+explicit query/path/predicate/enumeration overflow. Faulty peers check exact echoed
+columns, malformed cells/roots/edges, caller plan mutation, bounded input validation
+and late-response validation after a deadline.
 
 The runner also invokes `generate-typescript` on fresh linked/multi-version schemas,
 compiles its output and a consumer with positive/negative type checks, and executes

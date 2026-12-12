@@ -133,6 +133,61 @@ export async function runSessionEdges(sdk, cbor, bundle) {
       ? socket.reply(request, ["forbidden", "read-only"], 2n) : normal(socket, request);
     const remote = await connect(), remoteWorld = await remote.world(1n);
     await rejects(() => remoteWorld.createEntity(), sdk.RemoteError); check(!remote.closed);
+
+    const ORDERED = "t:e@1.0.0/ordered", PARENT = "test:typescript-world@1.0.0/parent";
+    const encoded = cbor.encode([7n, "ok"]);
+    const queryReply = view => [[[ORDERED, view.schemas.fingerprint(ORDERED)]], [[1n, [[encoded]]]]];
+    // Validate echoed projection identities/fingerprints, root uniqueness and every optional cell.
+    for (const corrupt of [
+      () => [], body => [[], body[1]], body => [[[ORDERED, "sha256:wrong"]], body[1]],
+      body => [[["t:e@1.0.0/vectors", body[0][0][1]]], body[1]],
+      body => [body[0], [body[1][0], body[1][0]]],
+      body => [body[0], [[2n, [[encoded]]], [1n, [[encoded]]]]],
+      body => [body[0], [[0n, [[encoded]]]]], body => [body[0], [[-1n, [[encoded]]]]],
+      body => [body[0], [[1n, []]]], body => [body[0], [[1n, [[[encoded, encoded]]]]]],
+      body => [body[0], [[1n, [[encoded, encoded]]]]], body => [body[0], [[1n, [encoded]]]],
+      body => [body[0], [[1n, [["not bytes"]]]]], body => [body[0], [[1n, [[new Uint8Array([0xff])]]]]],
+      body => [body[0], [[1n, [[cbor.encode([65536n, "overflow"])]]]]],
+    ]) {
+      handler = (socket, request) => { if (request[4] !== 9n) normal(socket, request); };
+      const peer = await connect(), view = await peer.world(1n), raw = latest;
+      const waiting = view.query({ project: [ORDERED] }), request = raw.frames.at(-1);
+      raw.reply(request, corrupt(queryReply(view)));
+      await rejects(() => waiting, sdk.ProtocolError); check(peer.closed);
+    }
+    // A caller can mutate its input objects after send without changing decoding context.
+    handler = (socket, request) => { if (request[4] !== 9n) normal(socket, request); };
+    const snapshotClient = await connect(), snapshotWorld = await snapshotClient.world(1n), raw = latest;
+    const project = [ORDERED], filterEntities = [snapshotWorld.entity(1n)], input = { project, filter: { entities: filterEntities } };
+    const waiting = snapshotWorld.query(input), request = raw.frames.at(-1);
+    project[0] = "t:e@1.0.0/vectors"; filterEntities.length = 0; input.filter.entities = [];
+    raw.reply(request, queryReply(snapshotWorld));
+    const result = await waiting;
+    check(result.columns[0].typeId === ORDERED && result.rows[0].components[0].z === 7);
+    check(cbor.decode(request[5])[0][3][0][0] === 1n, "entity restriction must be snapshotted");
+    const count = raw.frames.length;
+    for (const query of [null, [], { filter: null }, { filter: { all: null } }, { project: null }, { related: null },
+      { filter: { all: [null] } }, { filter: { all: [{ kind: "system", typeId: ORDERED }] } },
+      { project: new Array(1) }, { related: [{ path: [{ typeId: PARENT }], target: null }] },
+      { related: [{ path: Array(4097).fill({ typeId: PARENT }) }] },
+      { related: Array(9).fill({ path: Array(4096).fill({ typeId: PARENT }) }) },
+      { filter: { entities: [new sdk.Entity(new sdk.Scope(1n), 1n)] } },
+    ]) await rejects(() => snapshotWorld.query(query), sdk.ValueError);
+    check(raw.frames.length === count, "invalid plans must fail before send");
+    // Even after a caller stops waiting, late data must satisfy its original plan.
+    await rejects(() => snapshotWorld.query({ project: [ORDERED] }, { timeoutMs: 10 }), sdk.TimeoutError);
+    raw.reply(raw.frames.at(-1), [[], []]); check(snapshotClient.closed);
+
+    for (const body of [false, [[0n, PARENT, 1n]], [[1n, PARENT, 0n]], [[1n, ORDERED, 1n]],
+      [[1n, "unknown:package@1.0.0/parent", 1n]], [[1n, PARENT, 2n], [1n, PARENT, 2n]], [[1n, 2n, 3n]], [[1n, PARENT]]]) {
+      handler = (socket, request) => request[4] === 18n ? socket.reply(request, body) : normal(socket, request);
+      const peer = await connect(), view = await peer.world(1n);
+      await rejects(() => view.relationships(), sdk.ProtocolError); check(peer.closed);
+    }
+    handler = (socket, request) => request[4] === 18n ? socket.reply(request, []) : normal(socket, request);
+    const mutation = await connect(), mutationWorld = await mutation.world(1n);
+    await rejects(() => mutationWorld.addRelationship(mutationWorld.entity(1n), PARENT, mutationWorld.entity(2n)), sdk.ProtocolError);
+    check(mutation.closed);
     return { checks };
   } finally { for (const client of clients) client.close(); globalThis.WebSocket = nativeSocket; }
 }

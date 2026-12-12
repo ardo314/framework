@@ -15,10 +15,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let origin = std::env::args()
         .nth(1)
         .ok_or("expected test browser Origin")?;
-    let packages = compile_packages(&[SchemaSource {
-        name: "sdk.framework",
-        text: include_str!("../tests/fixtures/sdk.framework"),
-    }])?;
+    let packages = compile_packages(&[
+        SchemaSource {
+            name: "sdk.framework",
+            text: include_str!("../tests/fixtures/sdk.framework"),
+        },
+        SchemaSource {
+            name: "world.framework",
+            text: include_str!("../../../conformance/schemas/typescript/world.framework"),
+        },
+    ])?;
     let mut store = WorldStore::new()?;
     let first = store.create_world()?;
     let second = store.create_world()?;
@@ -28,6 +34,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         let entity = world.create_entity()?;
         let component = world.component_type(COUNTER)?;
         world.set_component(entity, &component, counter(42))?;
+        // Persistent presence remains queryable without an execution registration.
+        world.attach_behaviour(entity, "test:typescript-world@1.0.0/marker")?;
     }
     let caps = [Capability::Read, Capability::Write, Capability::Execute];
     let server = Server::new(

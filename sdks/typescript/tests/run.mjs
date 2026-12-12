@@ -10,6 +10,7 @@ import { chromium } from "playwright";
 import { run } from "./shared.mjs";
 import { runOnline, runBrowserRestrictions, NATIVE_TOKEN, BROWSER_TOKEN } from "./online.mjs";
 import { runSessionEdges } from "./session.mjs";
+import { runQueries } from "./queries.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -23,7 +24,8 @@ try {
   // Fresh compiler output, rather than a hand-authored lookalike or embedded application schemas.
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
     "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
-    "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework"];
+    "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
+    "conformance/schemas/typescript/world.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
     "package foo:bar-baz@1.0.0; interface values { type count = u32; }",
@@ -84,6 +86,7 @@ try {
   for (const name of await readdir(dist)) if (name.endsWith(".js")) routes.set("/sdk/" + name, ["text/javascript", await readFile(path.join(dist, name))]);
   routes.set("/shared.mjs", ["text/javascript", await readFile(new URL("shared.mjs", import.meta.url))]);
   routes.set("/online.mjs", ["text/javascript", await readFile(new URL("online.mjs", import.meta.url))]);
+  routes.set("/queries.mjs", ["text/javascript", await readFile(new URL("queries.mjs", import.meta.url))]);
   routes.set("/session.mjs", ["text/javascript", await readFile(new URL("session.mjs", import.meta.url))]);
   for (const name of ["generated", "clone", "stale"]) {
     // A native browser resolves the package import to the identical installed ESM core.
@@ -114,6 +117,8 @@ try {
   assert.match(runtimeUrl, /^ws:\/\/127\.0\.0\.1:\d+\/v1\/ws$/);
   const onlineResult = await runOnline(sdk, runtimeUrl, NATIVE_TOKEN, 1n);
   console.log(`Node real-runtime sessions/state: ${onlineResult.checks} assertions`);
+  const queryResult = await runQueries(sdk, runtimeUrl, NATIVE_TOKEN, 1n);
+  console.log(`Node real-runtime queries/relationships: ${queryResult.checks} assertions`);
   const native = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
   try { assert(native.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
   finally { native.close(); }
@@ -132,10 +137,14 @@ try {
   const browserOnline = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), { runOnline, BROWSER_TOKEN, runBrowserRestrictions } = await import("/online.mjs");
     const online = await runOnline(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
+    const { runQueries } = await import("/queries.mjs");
+    const queries = await runQueries(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
     const restrictions = await runBrowserRestrictions(sdk, await import("/sdk/cbor.js"), runtimeUrl);
-    return { online, restrictions };
+    return { online, restrictions, queries };
   }, runtimeUrl);
   assert.deepEqual(browserOnline.online, onlineResult); assert.deepEqual(errors, []);
+  assert.deepEqual(browserOnline.queries, queryResult);
+  console.log(`Browser real-runtime queries/relationships: ${browserOnline.queries.checks} assertions`);
   console.log(`Browser real-runtime sessions/state: ${browserOnline.online.checks} assertions; ${browserOnline.restrictions.checks} raw/SDK restriction assertions`);
   await new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error("Rust verification timed out")), 10000);

@@ -1,5 +1,5 @@
 // Compiled against the installed package's exports and declaration files.
-import { Client, Capability, Named, Schemas, Scope, Some, ValueCodec } from "@framework/world-sdk";
+import { Client, Capability, Named, Presence, Schemas, Scope, Some, ValueCodec } from "@framework/world-sdk";
 import type { Declaration, Limits, ValueType } from "@framework/world-sdk";
 
 declare const bundle: unknown;
@@ -31,3 +31,22 @@ await client.world(1);
 // @ts-expect-error component revisions must come from a read
 await world.setComponent(entity, "test:sdk@1.0.0/counter", { value: 1n }, new Uint8Array());
 client.close();
+
+const query = await world.query({ filter: { all: [Presence.component("test:sdk@1.0.0/counter")], entities: [entity] },
+  project: ["test:sdk@1.0.0/counter"], related: [{ path: [{ typeId: "test:typescript-world@1.0.0/parent", incoming: true }] }] });
+const cell: Record<string, unknown> | null = query.rows[0]!.components[0]!;
+const changed: boolean = await world.addRelationship(entity, "test:typescript-world@1.0.0/parent", entity);
+const edges = await world.relationships({ timeoutMs: 100 });
+// @ts-expect-error projections contain component identities
+await world.query({ project: [entity] });
+// @ts-expect-error entity restrictions must carry world-scoped references
+await world.query({ filter: { entities: [1n] } });
+// @ts-expect-error presence kinds exclude singleton services
+await world.query({ filter: { all: [{ kind: "service", typeId: "test:sdk@1.0.0/worker" }] } });
+// @ts-expect-error relationship direction is boolean
+await world.query({ related: [{ path: [{ typeId: "test:typescript-world@1.0.0/parent", incoming: 1 }] }] });
+// @ts-expect-error result containers are readonly
+query.rows.push(query.rows[0]!);
+// @ts-expect-error relationship rows are readonly
+edges[0]!.source = entity;
+void [cell, changed];

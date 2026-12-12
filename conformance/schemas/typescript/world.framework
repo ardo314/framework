@@ -1,0 +1,11 @@
+package test:typescript-world@1.0.0;
+
+component label { text: string }
+relationship parent;
+
+interface root { read: func() -> u64; }
+interface left implements root;
+interface right implements root;
+interface diamond implements left, right;
+behaviour marker implements diamond;
+service singleton implements root;
