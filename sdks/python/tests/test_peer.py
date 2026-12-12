@@ -21,13 +21,17 @@ def notification():
 
 
 class PeerFixture(unittest.IsolatedAsyncioTestCase):
-    async def client(self, handler, config=Config(), capabilities=(0, 1)):
+    async def client(self, handler, config=Config(), capabilities=(0, 1), *, http=False, worlds=(1,)):
         async def handshake(socket):
             hello = cbor.decode(await socket.recv())
             self.assertEqual(hello[:5], [1, 0, 1, [], 0])
             caps = bytes(sorted(capabilities))
-            self.assertEqual(cbor.decode(hello[5]), [TOKEN, [1], ["framework-value-cbor-v1"], caps])
-            await socket.send(reply(hello, [bytes(24), caps, [1], 1024 * 1024, 32, "framework-value-cbor-v1"]))
+            profiles = ["framework-value-cbor-v1"]
+            if config.http_transfers:
+                profiles.append("framework-value-cbor-v1+http-v1")
+            self.assertEqual(cbor.decode(hello[5]), [TOKEN, [1], profiles, caps])
+            profile = "framework-value-cbor-v1+http-v1" if http else "framework-value-cbor-v1"
+            await socket.send(reply(hello, [bytes(24), caps, list(worlds), 1024 * 1024, 32, profile]))
             await handler(socket)
 
         server = await serve(handshake, "127.0.0.1", 0, compression=None)

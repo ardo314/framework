@@ -1,7 +1,7 @@
 # Asynchronous Python world client
 
 The `framework-world-sdk` package requires Python 3.11 or newer. It uses
-`asyncio` and `websockets` 15.x. Install the local distribution from the repository:
+`asyncio`, `websockets` 15.x and `httpx` 0.28.x. Install the local distribution from the repository:
 
 ```sh
 python -m pip install ./sdks/python
@@ -197,8 +197,85 @@ dispatch table, invalid dispatch correlation or failed control/completion transp
 closes the connection. The control queue holds at most `max_pending + max_registrations`
 entries; one worker sends them in order. Exception text from application handlers is
 not transmitted; it produces a generic `implementation_error`. The protocol still
-uses the original dispatch owner and validates results. HTTP bulk transfer is not
-yet negotiated; streaming uses the common invocation protocol below.
+uses the original dispatch owner and validates results. Large finite invocation
+bodies use the optional HTTP profile described below; streaming uses the common
+invocation protocol.
+
+## HTTP invocation values and durable blobs
+
+`Config.http_transfers` defaults to true. If the server selects the HTTP profile,
+dynamic and generated callable clients and registered implementations transparently
+transfer Invoke/Dispatch argument and result bodies above half the negotiated frame
+limit over HTTP. Small bodies stay inline. Value types and nominal conversions do
+not change. Other world operations, events and stream items keep their frame limits.
+The encoding limits for finite invocation bodies allow `Config.max_bulk_bytes`
+(64 MiB by default); depth/item/array/string limits still apply. This is a whole-value
+API and can allocate several bounded full-value copies. Use streams or blobs for
+incremental application processing.
+
+The HTTP authority comes from the WebSocket endpoint (`ws` becomes `http`, `wss`
+becomes `https`); redirects, proxies, retries and reconnect resume are disabled.
+HTTPS uses ordinary certificate verification. Every HTTP operation authenticates
+with the live negotiated session, and temporary bodies bind to exact world,
+direction, operation and request identity. Downloads verify length and SHA-256
+before decoding. Failed downloads fail the affected caller wait or report a
+dispatch failure; they never reroute/replay execution. `HttpError.status` exposes
+an HTTP rejection (zero for a transport failure), without returning response bodies
+or credentials. Malformed WebSocket reference context closes the session.
+
+`Config.max_transfers` bounds concurrent HTTP operations (eight by default), with
+immediate `BusyError` at capacity. The request timeout bounds each operation,
+including an incremental upload producer. Upload preparation precedes request ID
+allocation and invocation deadline admission. Interrupted preparations attempt
+DELETE withdrawal; server expiry bounds unreachable cleanup. The reader continues
+processing controls while downloads run. Preparing dispatch identities are reserved
+immediately, preserving cancellation and ordering when later inline calls arrive.
+Disconnect cancels active HTTP work, so an application awaiting HTTP I/O can receive
+`asyncio.CancelledError`. Applications must still handle uncertain mutation outcomes.
+See [the wire contract](http-values.md) for server quotas and lifetime rules.
+
+`world.blobs` provides durable content access, independently of lifecycle activation:
+
+```python
+import hashlib
+
+
+async def store_asset(world, chunks, length, digest):
+    # chunks is an async iterator of bytes, each at most 64 KiB.
+    blob = await world.blobs.upload(chunks, length=length, sha256=digest)
+    first = await world.blobs.read_range(blob, 0, 1024)
+    print(first.offset, first.total, first.data)
+    return blob
+
+
+async def small_asset(world):
+    return await world.blobs.upload_bytes(b"asset")
+
+
+async def consume_asset(world, blob):
+    digest = hashlib.sha256()
+    async for chunk in world.blobs.read(blob):
+        digest.update(chunk)  # Each chunk is at most 64 KiB.
+    assert digest.digest() == blob.key
+```
+
+`upload` validates the supplied length and 32-byte SHA-256 digest locally and on the
+server before returning a world-scoped `Blob`. `upload_bytes` hashes bytes already
+in application memory. Uploads require Write, reads require Read. Reads reject
+references from other worlds/connections. A same-world digest alone does not grant
+access: only successful upload or trusted host restore/clone can do so. The SDK
+defaults to a 16 GiB content limit (`Config.max_blob_bytes`); server quotas also apply.
+
+`read_range(blob, offset, length=65536)` returns `BlobRange(data, offset, total)`.
+Length must be 1..65536; the final range clamps at EOF. Invalid/empty ranges return
+HTTP 416. `read(blob)` iterates ranges and verifies the whole content digest only
+after full consumption, including empty content. Partial reads or an early iterator
+exit cannot verify the whole digest; already yielded chunks are not buffered for
+rollback. Content length, range metadata and digest identity are checked on each
+response. No full-size allocation is needed for incremental upload/read. A producer
+can still retain its own arbitrary memory. Attach blob references to stored world
+data before the host's collection grace expires; call-local references alone do
+not retain content. See [blob retention and recovery](blobs.md).
 
 ## Typed invocation streams
 
@@ -454,7 +531,7 @@ subscription queues, bypassing the lifecycle diagnostic queue.
 and a 10-second request timeout. Negotiation can lower frame and pending-request limits.
 The codec additionally bounds depth (32), items (32,768), arrays (4,096) and UTF-8
 strings (256 KiB). It builds a bounded intermediate CBOR tree before applying schema
-checks. Large-value HTTP transfer is not negotiated. Proxy auto-discovery is disabled;
+checks. HTTP invocation bodies have a separate negotiated byte bound. Proxy auto-discovery is disabled;
 the supplied endpoint is connected directly. `wss://` uses the WebSocket library's
 normal TLS verification.
 
@@ -545,7 +622,7 @@ capability denials, server result limits and malformed operation replies.
 Execution coverage includes generated/dynamic calls, Python/Rust nested execution,
 domain results, cancellation/deadlines, capacity, malformed dispatch, registration
 cleanup, unregister/replacement, disconnect/reconnect, pause/stop and renewed readiness.
-HTTP transfers and full cross-plugin conformance remain unfinished in
+The remaining full cross-plugin conformance is tracked in
 [issue #21](https://github.com/ardo314/framework/issues/21).
 
 Subscription coverage includes snapshot/write races, optional duplicate typed projections,
@@ -559,3 +636,10 @@ items through alias/option/record shapes, ordered failure after items, credit st
 with cancellation at full ordinary admission, interrupted sends and receives, exclusive
 endpoint claims, EOF acknowledgement, owner loss, pause/deadline/disconnect, malformed
 scope/key/credit/sequence/payload frames and real Python/Rust nested duplex bridging.
+
+HTTP acceptance covers generated/dynamic 2 MiB arguments/results, Python/Rust nested
+round trips, inline-only negotiation, incremental blob uploads/ranges/empty content,
+capability and world/connection fencing, integrity failure and disconnect cleanup.
+Adversarial peer tests exercise malformed references, length/hash/status/redirect
+failures, cancelled upload withdrawal before request ID allocation, bounded slow
+downloads with live controls, and dispatch ordering/cancellation during preparation.

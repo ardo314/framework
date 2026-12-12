@@ -44,12 +44,13 @@ SDK integration contract. Generated code needs only the Rust standard library.
 
 The native asynchronous Python client supports exact reflection, generated typed
 values and component adapters, structural queries with typed projections, and world
-declarations, relationships, diagnostics, lifecycle controls and inline stateless
-plugin execution with generated callable clients. Generate
+declarations, relationships, diagnostics, lifecycle controls and stateless
+plugin execution with generated callable clients, typed subscriptions/events and
+streams, HTTP invocation transfers and incremental durable blob access. Generate
 bindings with `framework-schema generate-python`. Shared value fixtures and Rust
 interoperability tests cover the public state APIs. See [the Python SDK guide](docs/python-sdk.md)
-for installation, usage and current limits. Python subscriptions/events, streams and
-HTTP transfers remain in progress.
+for installation, usage and current limits. Full Python plugin conformance remains
+tracked in issue #21.
 
 ## Local world engine
 

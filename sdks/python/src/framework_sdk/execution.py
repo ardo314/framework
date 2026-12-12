@@ -180,7 +180,8 @@ class Call:
         if self._stream_state is not None:
             return self._stream_state.value
         (payload,) = cbor.array(reply, 1)
-        return self.callable.world.codec.decode(self._result, cbor.binary(payload))
+        return CallValueCodec(self.callable.world.schemas, self.callable.world._scope,
+                              client._call_limits).decode(self._result, cbor.binary(payload)).value
 
 
 class Callable:
@@ -204,7 +205,7 @@ class Callable:
         parameters, result = signature(self.world, self.concrete, method)
         streaming = _inline(self.world.schemas, [parameters, result], allow_streams=True)
         client = self.world._client
-        codec = CallValueCodec(self.world.schemas, self.world._scope, client._limits,
+        codec = CallValueCodec(self.world.schemas, self.world._scope, client._call_limits,
                                max_streams=client._config.streams_per_call)
         payload, declarations = codec.encode_declared(parameters, arguments)
         state = client._streams.prepare(self.world, result, declarations) if streaming else None
@@ -257,6 +258,7 @@ class Execution:
         self.entries = {}
         self.incoming = {}
         self.last_dispatch = 0
+        self.preparing = {}
         self.lifecycle = {}
         self.controls = asyncio.Queue(client._config.max_pending + client._config.max_registrations)
         self.worker = None
@@ -374,15 +376,29 @@ class Execution:
             if context.world._scope.world != world:
                 raise ProtocolError("cancellation world mismatch")
             context.cancellation._cancel(reason)
+        elif dispatch_id in self.preparing:
+            prepared_world, previous = self.preparing[dispatch_id]
+            if prepared_world != world:
+                raise ProtocolError("preparing cancellation world mismatch")
+            if previous is None:
+                self.preparing[dispatch_id] = (world, reason)
         else:
             self.enqueue(22, world, [dispatch_id, reason])
 
-    def dispatch(self, dispatch_id, world_id, body):
+    def reserve_dispatch(self, dispatch_id, world):
         if 3 not in self.client.capabilities or not 0 < cbor.uint(dispatch_id) > self.last_dispatch:
             raise ProtocolError("invalid dispatch identity or capability")
         self.last_dispatch = dispatch_id
-        if len(self.incoming) >= self.client._config.max_incoming:
+        if len(self.incoming) + len(self.preparing) >= self.client._config.max_incoming:
             raise ProtocolError("incoming dispatch capacity exceeded")
+        self.preparing[dispatch_id] = (world, None)
+
+    def dispatch(self, dispatch_id, world_id, body, *, reserved=False):
+        if not reserved:
+            self.reserve_dispatch(dispatch_id, world_id)
+        prepared_world, cancellation = self.preparing.pop(dispatch_id)
+        if prepared_world != world_id:
+            raise ProtocolError("preparing dispatch world mismatch")
         target, selected, concrete, fingerprint, method, payload, timeout = cbor.array(body, 7)
         cbor.uint(target, 8)
         cbor.array(selected)
@@ -410,6 +426,8 @@ class Execution:
             scope.world = world
             scope._changed.set()
         context = CallContext(world, None if not selected else world.entity(selected[0]), concrete, Cancellation(), timeout, scope)
+        if cancellation is not None:
+            context.cancellation._cancel(cancellation)
         task = asyncio.create_task(self._run(dispatch_id, context, method, payload, handler), name="framework-handler")
         self.incoming[dispatch_id] = (context, task)
         task.add_done_callback(_consume)
@@ -419,7 +437,7 @@ class Execution:
         try:
             try:
                 parameters, result = signature(world, context.concrete, method)
-                codec = CallValueCodec(world.schemas, world._scope, self.client._limits,
+                codec = CallValueCodec(world.schemas, world._scope, self.client._call_limits,
                                        max_streams=self.client._config.streams_per_call)
                 decoded = codec.decode(parameters, payload)
                 if context.streams is not None:
@@ -449,9 +467,15 @@ class Execution:
             self.incoming.pop(dispatch_id, None)
 
     async def _response(self, world_id, dispatch_id, kind, body):
+        if self.client._http is not None and kind == 1:
+            async with self.client._http.prepare(world_id, 22, kind, body) as (operation, encoded):
+                await self._send_response(world_id, dispatch_id, kind, operation, encoded)
+            return
+        await self._send_response(world_id, dispatch_id, kind, 22, cbor.encode(body, self.client._limits))
+
+    async def _send_response(self, world_id, dispatch_id, kind, operation, encoded):
         async with self.client._send_lock:
             self.client._check()
-            data = cbor.encode([1, kind, dispatch_id, [world_id], 22,
-                                cbor.encode(body, self.client._limits)], self.client._limits)
+            data = cbor.encode([1, kind, dispatch_id, [world_id], operation, encoded], self.client._limits)
             async with asyncio.timeout(self.client._config.request_timeout):
                 await self.client._socket.send(data)

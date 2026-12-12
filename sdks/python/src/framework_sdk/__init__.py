@@ -1,10 +1,11 @@
 """Native asynchronous Framework world SDK with generated and dynamic state APIs."""
 
 from .streams import StreamScope, StreamSender, StreamReceiver
+from .blobs import Blobs, BlobRange
 from .values import CallValueCodec, CallValue, StreamValue, StreamId
 from .errors import StreamError
 from .client import Capability, Client, Component, Config, Notification, Revision, World
-from .errors import BusyError, ClosedError, FrameworkError, ProtocolError, RemoteError, ValueError
+from .errors import BusyError, ClosedError, FrameworkError, HttpError, ProtocolError, RemoteError, ValueError
 from .schema import Schemas
 from .values import Behaviour, Blob, Entity, Named, Result, Scope, Service, Some, ValueCodec, Variant
 from .bindings import Bindings, ComponentBinding, ValueBinding
@@ -20,11 +21,12 @@ from .events import EventBinding, EventSource
 from .call_bindings import GeneratedCall, GeneratedCallable, register_generated
 
 __all__ = [
+    "Blobs", "BlobRange",
     "SubscriptionEnded", "Subscription", "QuerySubscription", "InstanceSubscription", "EventSubscription",
     "QueryChange", "InstanceChange", "ApplicationEvent", "EventBinding", "EventSource",
     "GeneratedCall", "StreamScope", "StreamSender", "StreamReceiver", "CallValueCodec", "CallValue", "StreamValue", "StreamId", "StreamError",
     "Behaviour", "Bindings", "Blob", "BusyError", "Capability", "Client", "ClosedError", "Component", "ComponentBinding",
-    "Config", "Entity", "FrameworkError", "Named", "Notification", "ProtocolError",
+    "Config", "Entity", "FrameworkError", "HttpError", "Named", "Notification", "ProtocolError",
     "RemoteError", "Result", "Revision", "Schemas", "Scope", "Service", "Some",
     "ValueBinding", "ValueCodec", "ValueError", "Variant", "World",
     "Availability", "BehaviourInstance", "ComponentColumn", "EntityFilter", "Instances",

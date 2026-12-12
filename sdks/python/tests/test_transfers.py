@@ -1,0 +1,118 @@
+"""Installed SDK against a real Rust HTTP/WebSocket host and independent plugin."""
+
+import asyncio
+import hashlib
+import unittest
+
+from framework_sdk import (Blob, Capability, Client, Config, HttpError, ProtocolError,
+                           ValueError)
+from test_generated import generated
+from test_runtime import TOKEN, READ_TOKEN, URL
+
+ROOT = "test:python-transfers@1.0.0/"
+
+
+@unittest.skipUnless(generated and URL, "run tests/run_conformance.py for HTTP acceptance")
+class TransferTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        loop = asyncio.get_running_loop()
+        previous = loop.get_exception_handler()
+        self.errors = []
+        loop.set_exception_handler(lambda _, ctx: self.errors.append(ctx))
+        async def verify():
+            await asyncio.sleep(0)
+            loop.set_exception_handler(previous)
+            self.assertEqual(self.errors, [], "background HTTP task/future failed")
+        self.addAsyncCleanup(verify)
+        self.client = await Client.connect(URL, TOKEN, list(Capability))
+        self.addAsyncCleanup(self.client.close)
+        self.world = await self.client.world(2)
+        self.schema = generated.test_python_transfers_v1_0_0
+
+    async def test_bidirectional_bulk_generated_dynamic_nested_and_legacy(self):
+        plugin = await Client.connect(URL, TOKEN, [Capability.EXECUTE, Capability.INVOKE])
+        self.addAsyncCleanup(plugin.close)
+        local = plugin.world_with_schemas(2, generated.SCHEMAS)
+        await self.world.declare_service(ROOT + "worker")
+        async def echo(context, value):
+            return value
+        async def relay(context, value):
+            return await self.schema.rust_worker.Client(context.world).echo(value=value)
+        registration = await self.schema.worker.register(local, dict(echo=echo, relay=relay))
+        self.addAsyncCleanup(registration.unregister)
+        await local.ready()
+        payload = bytes(range(256)) * 8192
+        for value in (b"inline", payload):
+            self.assertEqual(await self.schema.rust_worker.Client(self.world).echo(value=value), value)
+            self.assertEqual(await self.schema.worker.Client(self.world).echo(value=value), value)
+            self.assertEqual(await self.schema.rust_worker.Client(self.world).relay(value=value), value)
+            self.assertEqual(await self.world.callable(ROOT + "worker").call("relay", (value,)), value)
+        # A legacy caller remains usable for small values and rejects oversize input locally.
+        legacy = await Client.connect(URL, TOKEN, [Capability.READ, Capability.INVOKE],
+                                      config=Config(http_transfers=False))
+        self.addAsyncCleanup(legacy.close)
+        old = await legacy.world(2)
+        self.assertIsNone(legacy._http)
+        self.assertEqual(await old.callable(ROOT + "worker").call("echo", (b"legacy",)), b"legacy")
+        with self.assertRaises((ProtocolError, ValueError)):
+            await old.callable(ROOT + "worker").call("echo", (payload,))
+
+    async def test_incremental_blob_upload_ranges_digest_and_world_isolation(self):
+        chunks = [bytes([n % 256]) * 65536 for n in range(33)]
+        payload = b"".join(chunks)
+        async def source():
+            for chunk in chunks:
+                # Socket controls work during an active HTTP upload.
+                await self.world.lifecycle()
+                yield chunk
+        blob = await self.world.blobs.upload(source(), length=len(payload), sha256=hashlib.sha256(payload).digest())
+        result = await self.world.blobs.read_range(blob, 65530, 20)
+        self.assertEqual((result.data, result.offset, result.total), (payload[65530:65550], 65530, len(payload)))
+        tail = await self.world.blobs.read_range(blob, len(payload) - 3)
+        self.assertEqual(tail.data, payload[-3:])
+        self.assertEqual(b"".join([c async for c in self.world.blobs.read(blob)]), payload)
+        self.assertTrue(all(len(c) <= 65536 for c in [c async for c in self.world.blobs.read(blob)]))
+        other = await self.client.world(1)
+        with self.assertRaises(ValueError):
+            await other.blobs.read_range(blob, 0)
+        with self.assertRaises(HttpError) as error:
+            await other.blobs.read_range(Blob(other._scope, blob.key), 0)
+        self.assertEqual(error.exception.status, 404)  # A digest alone grants no access.
+        with self.assertRaises(HttpError) as error:
+            await self.world.blobs.read_range(blob, len(payload))
+        self.assertEqual(error.exception.status, 416)
+        fresh = await Client.connect(URL, TOKEN)
+        self.addAsyncCleanup(fresh.close)
+        rebound = await fresh.world(2)
+        with self.assertRaises(ValueError):
+            await rebound.blobs.read_range(blob, 0)
+        self.assertEqual((await rebound.blobs.read_range(Blob(rebound._scope, blob.key), 0, 3)).data, payload[:3])
+
+    async def test_blob_empty_integrity_invalid_chunks_capabilities_and_disconnect(self):
+        blob = await self.world.blobs.upload_bytes(b"")
+        self.assertEqual([c async for c in self.world.blobs.read(blob)], [])
+        async def wrong():
+            yield b"bad"
+        with self.assertRaises((ValueError, HttpError)):
+            await self.world.blobs.upload(wrong(), length=3, sha256=bytes(32))
+        async def oversized():
+            yield b"x" * 65537
+        with self.assertRaises(ValueError):
+            await self.world.blobs.upload(oversized(), length=65537, sha256=bytes(32))
+        read_client = await Client.connect(URL, READ_TOKEN, [Capability.READ])
+        self.addAsyncCleanup(read_client.close)
+        readonly = await read_client.world(1)
+        with self.assertRaises(HttpError) as error:
+            await readonly.blobs.upload_bytes(b"forbidden")
+        self.assertEqual(error.exception.status, 403)
+        # Disconnect aborts an incremental producer without retaining a background worker.
+        started = asyncio.Event()
+        async def stalled():
+            started.set()
+            await asyncio.Event().wait()
+            yield b"x"
+        task = asyncio.create_task(self.world.blobs.upload(stalled(), length=1, sha256=hashlib.sha256(b"x").digest()))
+        await asyncio.wait_for(started.wait(), 2)
+        await self.client.close()
+        with self.assertRaises(asyncio.CancelledError):
+            await task

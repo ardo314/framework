@@ -7,7 +7,7 @@ name = "framework-world-sdk"
 version = "0.1.0"
 description = "Asynchronous Python client for Framework worlds"
 requires-python = ">=3.11"
-dependencies = ["websockets>=15,<16"]
+dependencies = ["websockets>=15,<16", "httpx>=0.28,<0.29"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
