@@ -1,0 +1,128 @@
+# Shared TypeScript value core
+
+`@framework/world-sdk` is an ESM package for Node 22+ and modern browsers with
+BigInt, Web Crypto, structuredClone, TextEncoder/TextDecoder and DataView support.
+It has no runtime dependencies or Node-specific imports. This first slice implements
+ordinary values and exact schema reflection. Generated bindings and online world,
+execution, subscription/event, stream, HTTP transfer and blob-access APIs remain in
+[issue #22](https://github.com/ardo314/framework/issues/22).
+
+Build and pack the local distribution:
+
+```sh
+cd sdks/typescript
+npm ci
+npm run build
+npm pack
+```
+
+Install that tarball in a consumer project. Import from `@framework/world-sdk` in
+Node or a browser bundler. For native browser ESM, serve the contents of `dist`
+together and import `index.js` by URL; its relative modules must remain adjacent.
+The package has not been published to a registry by this workflow.
+
+## Reflection and value encoding
+
+Create a linked compiler bundle with the complete dependency set:
+
+```sh
+cargo run -p framework-schema -- link conformance/encoding/values.framework --output schemas.json
+```
+
+Load the parsed bundle in either environment:
+
+```typescript
+import { Schemas, Scope, ValueCodec, Named, Some } from "@framework/world-sdk";
+
+// bundle is parsed JSON from the compiler's link command.
+const schemas = await Schemas.fromBundle(bundle);
+const codec = new ValueCodec(schemas, new Scope(1n));
+const encoded = codec.encode({ kind: "primitive", value: "u64" }, 18446744073709551615n);
+const decoded = codec.decode({ kind: "primitive", value: "u64" }, encoded);
+console.log(decoded); // 18446744073709551615n
+
+const count = new Named("t:e@1.0.0/types/count", 7n);
+codec.encode({ kind: "named", value: count.typeId }, count);
+codec.encode({ kind: "option", value: { kind: "option", value: { kind: "primitive", value: "string" } } }, new Some(null));
+
+const component = codec.encodeComponent("t:e@1.0.0/ordered", { a: "ok", z: 7 });
+console.log(codec.decodeComponent("t:e@1.0.0/ordered", component));
+```
+
+`Schemas.fromRows` accepts `[packageId, fingerprint, canonicalBytes]` tuples matching
+the existing protocol reflection rows. Both factories snapshot bytes before their
+first digest await and verify domain-separated SHA-256 fingerprints. Row bytes must
+be compact canonical JSON with sorted object keys; duplicate JSON keys, unknown
+shapes, invalid exact package identities, missing/conflicting dependencies, invalid
+reference targets and cyclic package/inheritance/value graphs are rejected. Components
+and event payloads cannot conceal streams through aliases or other nested value types.
+Schema metadata is bounded during serialization and validation; this loader does not
+replace the Rust compiler's source-language validation or authorize world access.
+Web Crypto requires a secure browser context (HTTPS or loopback).
+
+`packages`, `declaration(id)`, `definition(id)` and `component(id)` return detached
+metadata. `fingerprint(identity)` selects its exact package, and `implements` follows
+the validated inheritance graph. Coexisting exact versions remain distinct; no nearby
+version is selected. Changing returned metadata never changes the codec's schema view.
+
+## JavaScript mappings
+
+| Schema value | Dynamic JavaScript value |
+| --- | --- |
+| `u8/u16/u32`, `s8/s16/s32` | Integral `number`, validated against the declared width |
+| `u64`, `s64` | `bigint`, including small values such as `1n`; `number` is rejected |
+| `f32/f64` | `number`, encoded at the schema's exact width; negative zero and infinities survive, NaNs use canonical bits |
+| `bool`, `char`, `string` | `boolean` / `string`; char is one Unicode scalar |
+| `list<u8>` | `Uint8Array`; a `number[]` input normalizes to packed bytes |
+| Other lists and tuples | Arrays; empty tuple is `[]` |
+| Records/components | Exact field-name objects, encoded in schema field order |
+| Named records/aliases/enums/flags/variants | `new Named(exactTypeId, value)` preserves the nominal wrapper |
+| Enum / flags / variant body | Case string / `Set<string>` / `new Variant(caseName, payload)` |
+| Option | `null` for none, `new Some(value)` for some, including `new Some(null)` |
+| Result | `new Result(ok, payload)`; absent unit payload is `null`, explicit tuple-unit payload is `[]` |
+| Entity/blob reference | `new Entity(scope, id)` / `new Blob(scope, keyBytes)` |
+| Concrete callable reference | `new Behaviour(entity, typeId)` / `new Service(scope, typeId)` |
+
+A `Scope` is an identity context, not a portable identifier. Separate scopes with
+the same numeric world handle reject each other's references. Entity IDs are nonzero
+u64 bigints, and callable references must identify concrete types implementing the
+declared contract. Constructing a reference creates no persistent entity, registration
+or blob grant. Blob keys are copied on construction/access, and decoded byte strings
+are detached even when the input is a Node Buffer. Durable blob I/O is a later slice.
+
+The ordinary value codec rejects live streams. Stream handles will use a separate
+transient call boundary, as in the Rust and Python SDKs. All values are finite and may
+allocate a full intermediate tree and byte buffer. This is not an incremental I/O API.
+
+## Bounds and errors
+
+Defaults match the existing ordinary codec profile: 1 MiB bytes, depth 32, 32,768
+items, arrays of at most 4,096 entries and UTF-8 strings of at most 256 KiB. Pass
+limits as the third `ValueCodec` argument or the second schema factory argument.
+Depth is capped at 64; the configurable byte ceiling is 2 GiB. Packed bytes are
+bounded by the byte limit rather than the ordinary array-element limit. Reflection
+also bounds total bytes across the complete package set and validation work.
+
+`ProtocolError` reports malformed/unsupported/oversized CBOR. `ValueError` reports
+schema, value and context failures; both extend `FrameworkError`. Errors contain
+bounded diagnostics, rather than raw values or schema payloads. Integers never pass
+through a lossy Number conversion before their declared range is checked.
+
+## Reproducible acceptance
+
+```sh
+cd sdks/typescript
+npm ci
+npx playwright install chromium
+npm test
+```
+
+The runner compiles fresh Rust reflection (including linked packages), packs and
+installs the npm distribution in an isolated consumer, then runs the same 58 shared
+vectors and malformed-input/context/limit checks in Node and a real headless browser.
+It checks exact versions, nominal wrappers, nested options/results, float widths,
+Unicode, reference isolation, metadata integrity/dependencies/cycles, mutable-input
+snapshots and detached byte/metadata outputs. Node adds Buffer-specific copy checks.
+Select an installed Edge/Chrome with `FRAMEWORK_BROWSER_CHANNEL=msedge` or `chrome`.
+CI runs Node 22/24 and Chromium on Windows/Linux. These offline browser checks do not
+claim browser world operations or registration-denial coverage yet.

@@ -6,3 +6,5 @@ __pycache__/
 *.egg-info/
 /sdks/python/build/
 /sdks/python/dist/
+/sdks/typescript/node_modules/
+/sdks/typescript/dist/
