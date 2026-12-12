@@ -15,6 +15,8 @@ const READ: &str = "typescript-conformance-read-credential-00000001";
 const COUNTER: &str = "test:sdk@1.0.0/counter";
 const OWNED: &str = "test:typescript-world@1.0.0/owned";
 const OWNED_MARKER: &str = "test:typescript-world@1.0.0/owned-marker";
+#[path = "typescript_conformance/streams.rs"]
+mod streams;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -37,6 +39,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         SchemaSource {
             name: "events.framework",
             text: include_str!("../../../conformance/schemas/typescript/events.framework"),
+        },
+        SchemaSource {
+            name: "streams.framework",
+            text: include_str!("../../../conformance/schemas/typescript/streams.framework"),
         },
     ])?;
     let mut store = WorldStore::new()?;
@@ -139,8 +145,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let mut registrations = Vec::new();
+    let mut stream_registrations = BTreeMap::new();
+    let mut stream_progress = BTreeMap::new();
+    let mut stream_owners = Vec::new();
+    let mut stream_drains = Vec::new();
     for handle in [1, 2] {
         let world = plugin.world(handle).await?;
+        world.declare_service(streams::WORKER).await?;
+        let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        stream_progress.insert(handle, progress.clone());
+        stream_registrations.insert(
+            handle,
+            world
+                .register(streams::WORKER, move |context, method, arguments| {
+                    streams::handle(context, method, arguments, progress.clone())
+                })
+                .await?,
+        );
         world.declare_service(OWNED).await?;
         for concrete in [OWNED, OWNED_MARKER] {
             registrations.push(
@@ -221,6 +242,61 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         if line.trim() == "verify" || line.is_empty() {
             break;
         }
+        if let Some((action, handle)) = line
+            .trim()
+            .split_once(' ')
+            .filter(|(action, _)| action.starts_with("stream-"))
+        {
+            let handle: u64 = handle.parse()?;
+            match action {
+                "stream-unregister" => {
+                    stream_registrations
+                        .remove(&handle)
+                        .ok_or("missing stream registration")?
+                        .unregister()
+                        .await?;
+                }
+                "stream-register" => {
+                    // Replacement tables require a fresh execution session. Keep the
+                    // original session alive for already-admitted output streams.
+                    let (owner, mut diagnostics) =
+                        Client::connect(&url, TOKEN, &caps, Default::default()).await?;
+                    let world = owner.world(handle).await?;
+                    let progress = stream_progress
+                        .get(&handle)
+                        .ok_or("invalid stream world")?
+                        .clone();
+                    stream_registrations.insert(
+                        handle,
+                        world
+                            .register(streams::WORKER, move |context, method, arguments| {
+                                streams::handle(context, method, arguments, progress.clone())
+                            })
+                            .await?,
+                    );
+                    world.ready().await?;
+                    let ready_owner = owner.clone();
+                    stream_drains.push(tokio::spawn(async move {
+                        while let Some(event) = diagnostics.recv().await {
+                            if let framework_sdk::Diagnostic::Notification(notification) = event {
+                              if notification.frame.operation == 100 {
+                                if let Ok(world) = ready_owner.world(handle).await {
+                                    if matches!(world.lifecycle(LifecycleAction::Inspect).await, Ok(status) if status.state == framework_sdk::WorldState::Running) {
+                                        let _ = world.ready().await;
+                                    }
+                                }
+                              }
+                            }
+                        }
+                    }));
+                    stream_owners.push(owner);
+                }
+                _ => return Err("invalid stream control".into()),
+            }
+            println!("{action}-{handle}");
+            std::io::stdout().flush()?;
+            continue;
+        }
         let handle: u64 = line
             .trim()
             .strip_prefix("execution ")
@@ -262,6 +338,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     client.close().await;
     plugin.close().await;
     drop(registrations);
+    drop(stream_registrations);
+    for owner in stream_owners {
+        owner.close().await;
+    }
+    for drain in stream_drains {
+        drain.abort();
+    }
     drain.abort();
     server.shutdown();
     task.abort();

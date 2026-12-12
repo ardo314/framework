@@ -23,6 +23,8 @@ import { runEventEdges } from "./events-peer.mjs";
 import { runEvents } from "./events.mjs";
 import { startEventOwner } from "./node-events.mjs";
 import { runCallValues } from "./call-values.mjs";
+import { runStreams } from "./streams.mjs";
+import { runStreamEdges } from "./streams-peer.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -31,13 +33,13 @@ assert(npmCli, "run through npm test so npm's exact CLI path is available");
 const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
 const tempRoot = path.resolve(tmpdir());
 const directory = await mkdtemp(path.join(tempRoot, "framework-typescript-"));
-let server, browser, host, browserPlugin, eventOwner;
+let server, browser, host, browserPlugin, eventOwner, hostError = "";
 try {
   // Fresh compiler output, rather than a hand-authored lookalike or embedded application schemas.
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
     "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
     "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
-    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework", "conformance/schemas/typescript/call-values.framework",
+    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework", "conformance/schemas/typescript/call-values.framework", "conformance/schemas/typescript/streams.framework",
     "crates/sdk/tests/fixtures/sdk.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
@@ -96,6 +98,8 @@ try {
     { cwd: root, encoding: "utf8", input: JSON.stringify(callValues.cases), maxBuffer: 4 * 1024 * 1024 }));
   assert.deepEqual(rustCalls, callValues.results);
   console.log(`Node transient call values: ${callValues.checks} assertions; ${rustCalls.length} Rust decode/re-encode cases`);
+  const streamEdges = await runStreamEdges(sdk, cbor, bundle);
+  console.log(`Node stream boundaries: ${streamEdges.checks} assertions`);
   const result = await run(sdk, bundle, fixtures);
   const { runGenerated } = await import("./generated.mjs");
   const generatedResult = runGenerated(sdk, generated, clone, staleBindings, fixtures);
@@ -127,6 +131,8 @@ try {
   routes.set("/events-peer.mjs", ["text/javascript", await readFile(new URL("events-peer.mjs", import.meta.url))]);
   routes.set("/events.mjs", ["text/javascript", await readFile(new URL("events.mjs", import.meta.url))]);
   routes.set("/call-values.mjs", ["text/javascript", await readFile(new URL("call-values.mjs", import.meta.url))]);
+  routes.set("/streams.mjs", ["text/javascript", await readFile(new URL("streams.mjs", import.meta.url))]);
+  routes.set("/streams-peer.mjs", ["text/javascript", await readFile(new URL("streams-peer.mjs", import.meta.url))]);
   for (const name of ["generated", "clone", "stale", "stale-online"]) {
     // A native browser resolves the package import to the identical installed ESM core.
     routes.set(`/generated/${name}.js`, ["text/javascript", (await readFile(path.join(directory, "compiled", name + ".js"), "utf8")).replaceAll('"@framework/world-sdk"', '"/sdk/index.js"')]);
@@ -143,7 +149,7 @@ try {
   execFileSync("cargo", ["build", "--quiet", "-p", "framework-sdk", "--example", "typescript_conformance"], { cwd: root, stdio: "inherit" });
   host = spawn("cargo", ["run", "--quiet", "-p", "framework-sdk", "--example", "typescript_conformance", "--", origin],
     { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
-  let hostError = "", hostOutput = "";
+  let hostOutput = "";
   host.stderr.on("data", data => { hostError = (hostError + data).slice(-65536); });
   host.stdout.on("data", data => { hostOutput = (hostOutput + data).slice(-65536); });
   const lines = createInterface({ input: host.stdout });
@@ -190,6 +196,13 @@ try {
   const applicationEvents = await runEvents(sdk, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN, 1n, eventOwner.control);
   console.log(`Node real-runtime application events: ${applicationEvents.checks} assertions`);
   await eventOwner.close(); eventOwner = undefined;
+  const streamHostControl = async (action, handle) => await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { lines.removeListener("line", next); reject(new Error("Rust stream control timed out")); }, 10000);
+    const next = line => { if (line === `${action}-${handle}`) { clearTimeout(timer); lines.removeListener("line", next); resolve(); } };
+    lines.on("line", next); host.stdin.write(`${action} ${handle}\n`);
+  });
+  const streamsResult = await runStreams(sdk, runtimeUrl, NATIVE_TOKEN, 1n, streamHostControl);
+  console.log(`Node live stream callers: ${streamsResult.checks} assertions`);
   const nativeCheck = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
   try { assert(nativeCheck.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
   finally { nativeCheck.close(); }
@@ -229,6 +242,12 @@ try {
   });
   assert.deepEqual(browserCallValues, callValues); assert.deepEqual(browserCallValues.results, rustCalls); assert.deepEqual(errors, []);
   console.log(`Browser transient call values: ${browserCallValues.checks} assertions; Rust agreement`);
+  const browserStreamEdges = await page.evaluate(async () => {
+    const { runStreamEdges } = await import("/streams-peer.mjs");
+    return await runStreamEdges(await import("/sdk/index.js"), await import("/sdk/cbor.js"), await (await fetch("/bundle.json")).json());
+  });
+  assert.deepEqual(browserStreamEdges, streamEdges); assert.deepEqual(errors, []);
+  console.log(`Browser stream boundaries: ${browserStreamEdges.checks} assertions`);
   const browserOnline = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), { runOnline, BROWSER_TOKEN, runBrowserRestrictions } = await import("/online.mjs");
     const online = await runOnline(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
@@ -266,6 +285,13 @@ try {
   assert.deepEqual(browserEvents, applicationEvents); assert.deepEqual(errors, []);
   console.log(`Browser real-runtime application events: ${browserEvents.checks} assertions`);
   await eventOwner.close(); eventOwner = undefined;
+  await page.exposeFunction("streamHostControl", streamHostControl);
+  const browserStreams = await page.evaluate(async runtimeUrl => {
+    const { runStreams } = await import("/streams.mjs");
+    return await runStreams(await import("/sdk/index.js"), runtimeUrl, "typescript-conformance-browser-credential-00001", 2n, globalThis.streamHostControl);
+  }, runtimeUrl);
+  assert.deepEqual(browserStreams, streamsResult); assert.deepEqual(errors, []);
+  console.log(`Browser live stream callers: ${browserStreams.checks} assertions`);
   browserPlugin = await startNodePlugin(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
   const browserInvocation = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), generated = await import("/generated/generated.js"), { runInvocation } = await import("/execution.mjs");
@@ -304,6 +330,9 @@ try {
   });
   assert.deepEqual(browserGenerated, generatedResult); assert.deepEqual(errors, []);
   console.log(`Browser generated bindings: ${browserGenerated.checks} assertions`);
+} catch (error) {
+  if (hostError) console.error(`Rust host stderr: ${hostError}`);
+  throw error;
 } finally {
   if (eventOwner) await eventOwner.close();
   if (browserPlugin) await browserPlugin.close();

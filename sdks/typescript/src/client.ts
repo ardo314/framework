@@ -18,6 +18,7 @@ import type { ExecutionDriver, ReplyValidator, SessionControl } from "./session-
 import { Callable } from "./invocation.js";
 import { Observations } from "./subscriptions.js";
 import type { InstanceSubscription, LifecycleObservation, QuerySubscription } from "./subscriptions.js";
+import { Streams } from "./streams.js";
 
 export const Capability = Object.freeze({ Read: 0, Write: 1, InstallSchema: 2, Execute: 3, Lifecycle: 4, Invoke: 5 } as const);
 export type Capability = typeof Capability[keyof typeof Capability];
@@ -33,7 +34,7 @@ interface Pending {
   resolve: (value: Wire) => void; reject: (error: Error) => void; cleanup: () => void; validate: ReplyValidator;
   received: boolean; abandoned: Error | undefined; deadline: number;
   abandon: (error: Error) => void;
-  control: boolean;
+  control: boolean | "stream";
 }
 const PROFILE = "framework-value-cbor-v1", KEY = Symbol("session value");
 function timeout(value: number | undefined, fallback = 10000): number {
@@ -69,18 +70,21 @@ export class Client {
   #worlds = new Map<bigint, World>();
   #execution: ExecutionDriver | undefined; #controls = 0; #session: SessionControl;
   #observations: Observations;
+  #streams: Streams; #streamRequests = 0;
   private constructor(socket: WebSocket, options: ClientOptions) {
     this.#socket = socket; this.#limits = limits(options.limits); this.#timeout = timeout(options.timeoutMs);
     this.#maxPending = options.maxPending ?? 32;
     const owner = this;
     this.#session = {
       get observations() { return owner.#observations; },
+      get streams() { return owner.#streams; },
       get closed() { return owner.#closed; }, get capabilities() { return owner.#caps; },
       close: () => this.close(), setExecution: driver => { if (this.#execution) throw new ValueError("execution driver already installed"); this.#execution = driver; },
-      request: (world, operation, body, requestOptions, validate, control, abandon) => this.#request(world, operation, body, requestOptions, validate, control, abandon),
+      request: (world, operation, body, requestOptions, validate, control, abandon, sent) => this.#request(world, operation, body, requestOptions, validate, control, abandon, sent),
       respond: (id, world, kind, body) => this.#send([1n, BigInt(kind), id, [world], 22n, encode(body, this.#limits)]),
     };
     this.#observations = new Observations(this.#session);
+    this.#streams = new Streams(this.#session);
     if (!Number.isSafeInteger(this.#maxPending) || this.#maxPending < 1 || this.#maxPending > 65535)
       throw new ValueError("invalid pending request limit");
     socket.binaryType = "arraybuffer";
@@ -159,8 +163,9 @@ export class Client {
     if (this.#closed) return; this.#closed = true;
     this.#execution?.close();
     this.#observations.close(error);
+    this.#streams.close();
     for (const pending of this.#pending.values()) { pending.cleanup(); pending.reject(error); }
-    this.#pending.clear(); this.#worlds.clear(); this.#controls = 0;
+    this.#pending.clear(); this.#worlds.clear(); this.#controls = 0; this.#streamRequests = 0;
     try { this.#socket.close(); } catch { /* A connecting/failed socket may already be closing. */ }
   }
   #send(envelope: Wire): void {
@@ -170,10 +175,12 @@ export class Client {
     this.#socket.send(new Uint8Array(frame).buffer);
   }
   async #request(world: bigint | null, operation: number, body: Wire, options: RequestOptions = {},
-    validate: ReplyValidator = body => validateReply(operation, body), control = false, onAbandon?: (id: bigint) => void): Promise<Wire> {
+    validate: ReplyValidator = body => validateReply(operation, body), control: boolean | "stream" = false,
+    onAbandon?: (id: bigint) => void, onSent?: (id: bigint) => void): Promise<Wire> {
     const duration = timeout(options.timeoutMs, this.#timeout); signal(options.signal);
     if (this.#closed || this.#socket.readyState !== WebSocket.OPEN) throw new ClosedError("connection closed");
-    if (control ? this.#controls >= 8 : this.#pending.size - this.#controls >= this.#maxPending) throw new BusyError("pending request limit");
+    if (control === "stream" ? this.#streamRequests >= 8 : control ? this.#controls >= 8 :
+      this.#pending.size - this.#controls - this.#streamRequests >= this.#maxPending) throw new BusyError("pending request limit");
     if (this.#next > MAX_ID) { this.close(); throw new ClosedError("request ID space exhausted"); }
     const id = this.#next;
     const frame = encode([1n, 0n, id, world === null ? [] : [world], BigInt(operation), encode(body, this.#limits)], this.#limits);
@@ -191,10 +198,10 @@ export class Client {
       const cleanup = (): void => { clearTimeout(timer); options.signal?.removeEventListener("abort", cancelled); };
       const pending: Pending = { world, operation, resolve, reject, cleanup, validate, received: false, abandoned: undefined,
         deadline: performance.now() + duration, control, abandon };
-      if (control) this.#controls++;
+      if (control === "stream") this.#streamRequests++; else if (control) this.#controls++;
       this.#pending.set(id, pending);
       options.signal?.addEventListener("abort", cancelled, { once: true });
-      try { this.#socket.send(new Uint8Array(frame).buffer); } catch { this.#fail(new ClosedError("send failed")); }
+      try { onSent?.(id); this.#socket.send(new Uint8Array(frame).buffer); } catch { this.#fail(new ClosedError("send failed")); }
     });
   }
   #receive(data: unknown): void {
@@ -213,6 +220,7 @@ export class Client {
       check(this.#ready && id === 0n && world !== null && this.#handles.includes(world));
       if (operation === 100) { lifecycleFields(body); this.#observations.broadcast(world, body); return; }
       if (operation >= 102 && operation <= 105) { this.#observations.notify(world, operation, body); return; }
+      if (operation >= 106 && operation <= 111) { this.#streams.notify(world, operation, body); return; }
       check(operation === 101 && this.#execution); this.#execution.cancel(world, body); return;
     }
     check(kind === 1n || kind === 2n);
@@ -222,7 +230,7 @@ export class Client {
     const finish = (error?: Error): void => {
       if (this.#pending.get(id) !== pending) return;
       this.#pending.delete(id); pending.cleanup();
-      if (pending.control) this.#controls--;
+      if (pending.control === "stream") this.#streamRequests--; else if (pending.control) this.#controls--;
       if (error) pending.reject(error); else pending.resolve(body);
     };
     // Validate errors before removing their pending entry so malformed replies also reject it.

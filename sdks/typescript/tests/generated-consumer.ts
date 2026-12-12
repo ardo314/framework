@@ -98,3 +98,13 @@ calls.encodeComponent(live.counter.TYPE_ID, counter);
 // @ts-expect-error introduced handles form a readonly declaration list
 callValue.streams.push({ id: 1n, element: { kind: "primitive", value: "u64" } });
 void handle;
+const streamingCall = world.callable("test:typescript-streams@1.0.0/worker").start("input", [1n]);
+const streamScope = await streamingCall.streams(), streamSender = await streamScope.sender(1n);
+await streamSender.send(7n); await streamSender.close();
+const streamResult: unknown = await streamingCall.result;
+const terminal: string = await streamScope.ended();
+// @ts-expect-error endpoint IDs use bigint
+await streamScope.receiver(1);
+// @ts-expect-error the dynamic stream result requires narrowing
+const assumed: bigint = await streamingCall.result;
+void [streamResult, terminal, assumed];
