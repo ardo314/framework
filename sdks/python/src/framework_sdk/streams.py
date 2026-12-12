@@ -291,7 +291,9 @@ class Streams:
                 raise ProtocolError('streaming reply has no admitted scope')
             (payload,) = cbor.array(body, 1)
             try:
-                decoded = state.scope._codec().decode(state.result, cbor.binary(payload))
+                codec = CallValueCodec(state.world.schemas, state.world._scope, self.client._call_limits,
+                                       max_streams=self.client._config.streams_per_call)
+                decoded = codec.decode(state.result, cbor.binary(payload))
                 state.scope._declare(1, decoded.streams)
                 state.value = decoded.value
             except Exception as error:

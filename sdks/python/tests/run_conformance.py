@@ -23,7 +23,8 @@ async def run(generated):
               "conformance/schemas/rust/values.framework", "conformance/schemas/python/names.framework",
               "conformance/schemas/linked/types.framework", "conformance/schemas/linked/api.framework",
               "conformance/schemas/linked/device.framework", "conformance/schemas/python/world.framework",
-              "conformance/schemas/python/execution.framework", "conformance/schemas/python/streams.framework"]
+              "conformance/schemas/python/execution.framework", "conformance/schemas/python/streams.framework",
+              "conformance/schemas/python/transfers.framework"]
     generate = await asyncio.create_subprocess_exec(
         str(compiler_path), "generate-python", *inputs, "--output", str(Path(generated) / "generated.py"), cwd=ROOT)
     if await generate.wait():
@@ -36,7 +37,8 @@ async def run(generated):
         raise RuntimeError("could not generate stale contract fixture")
     target = ROOT / "target/debug/examples" / ("python_conformance.exe" if os.name == "nt" else "python_conformance")
     host = await asyncio.create_subprocess_exec(
-        str(target), cwd=ROOT, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
+        str(target), str(Path(generated) / "blobs"), cwd=ROOT,
+        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
     try:
         url = (await asyncio.wait_for(host.stdout.readline(), 15)).decode().strip()
         if not url.startswith("ws://127.0.0.1:"):

@@ -39,13 +39,21 @@ class Config:
     streams_per_call: int = 16
     stream_window: int = 8
     stream_pending: int = 8
+    http_transfers: bool = True
+    max_bulk_bytes: int = 64 * 1024 * 1024
+    max_transfers: int = 8
+    max_blob_bytes: int = 16 * 1024 * 1024 * 1024
 
     def __post_init__(self):
         if (any(type(x) is not int or x <= 0 for x in
                 (self.max_message_bytes, self.max_pending, self.notification_capacity,
                  self.max_incoming, self.max_registrations, self.max_subscriptions, self.subscription_capacity,
                  self.max_streams, self.max_stream_scopes, self.streams_per_call, self.stream_window, self.stream_pending))
-                or self.stream_window > 256 or not 0 < self.request_timeout <= 3600):
+                or self.stream_window > 256 or not 0 < self.request_timeout <= 3600
+                or type(self.http_transfers) is not bool
+                or type(self.max_bulk_bytes) is not int or not self.max_message_bytes <= self.max_bulk_bytes <= 2 * 1024**3
+                or type(self.max_transfers) is not int or not 1 <= self.max_transfers <= 256
+                or type(self.max_blob_bytes) is not int or not 0 <= self.max_blob_bytes < 1 << 64):
             raise ValueError("invalid client bounds")
 
 
@@ -80,6 +88,10 @@ class Client:
         self._handshake_ready = asyncio.Event()
         self._scopes = {}
         self._abort_task = None
+        self._http = None
+        self._call_limits = self._limits
+        self._downloads = set()
+        self._downloading = set()
         from .execution import Execution
         self._execution = Execution(self)
         from .subscriptions import Subscriptions
@@ -100,9 +112,11 @@ class Client:
                                close_timeout=2, proxy=None)
         client = cls(socket, config)
         try:
-            reply = cbor.array(await client._request(None, 0, [token, [1], [PROFILE], caps]), 6)
+            from .http import Http, PROFILE as HTTP_PROFILE
+            profiles = [PROFILE, HTTP_PROFILE] if config.http_transfers else [PROFILE]
+            reply = cbor.array(await client._request(None, 0, [token, [1], profiles, caps]), 6)
             session, granted, worlds, max_bytes, max_pending, profile = reply
-            if len(cbor.binary(session)) != 24 or cbor.text(profile) != PROFILE:
+            if len(cbor.binary(session)) != 24 or cbor.text(profile) not in profiles:
                 raise ProtocolError("invalid Hello negotiation")
             cbor.binary(granted)
             if len(set(granted)) != len(granted) or not set(granted) <= set(caps):
@@ -114,6 +128,11 @@ class Client:
                 raise ProtocolError("invalid negotiated limits")
             client._limits = cbor.Limits(max_bytes=min(max_bytes, config.max_message_bytes))
             client._pending_limit = min(max_pending, config.max_pending)
+            if profile == HTTP_PROFILE:
+                client._http = Http(client, url, session)
+                client._call_limits = cbor.Limits(max_bytes=config.max_bulk_bytes)
+            else:
+                client._call_limits = client._limits
             client.capabilities = frozenset(Capability(c) for c in granted)
             client.worlds = tuple(worlds)
             client._handshake_ready.set()
@@ -134,6 +153,7 @@ class Client:
             raise ClosedError("connection closed; reconnect explicitly with fresh handles")
 
     def _fail(self, reason=None):
+        newly_closed = not self._closed
         if reason is not None and self.failure is None:
             # Do not expose a reader's live traceback to another task. Consumers
             # may clear exception frames (e.g. unittest on Python 3.11), which
@@ -152,6 +172,11 @@ class Client:
         self._execution.disconnected()
         self._subscriptions.disconnected()
         self._streams.disconnected()
+        if newly_closed and self._http is not None:
+            self._http.disconnected()
+        for task in self._downloads if newly_closed else ():
+            if task is not asyncio.current_task():
+                task.cancel()
         # A terminal sentinel wakes notification consumers, including after overflow.
         if self._notifications.full():
             self._notifications.get_nowait()
@@ -172,6 +197,11 @@ class Client:
                 await self._reader
             except asyncio.CancelledError:
                 pass
+        if self._http is not None:
+            await self._http.close()
+        tasks = [t for t in self._downloads if t is not asyncio.current_task()]
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def next_notification(self):
         """Read bounded lifecycle notifications; overflow terminates the connection."""
@@ -197,14 +227,22 @@ class Client:
 
     async def _admit_request(self, world, operation, body, *, control=False, on_start=None, stream=False, slot=None):
         self._check()
-        encoded_body = cbor.encode(body, self._limits)
+        if self._http is not None and operation == 20:
+            async with self._http.prepare(world, operation, 0, body) as (wire_operation, encoded_body):
+                return await self._send_request(world, operation, wire_operation, encoded_body,
+                    control=control, on_start=on_start, stream=stream, slot=slot)
+        return await self._send_request(world, operation, operation, cbor.encode(body, self._limits),
+            control=control, on_start=on_start, stream=stream, slot=slot, body=body)
+
+    async def _send_request(self, world, operation, wire_operation, encoded_body, *,
+                            control=False, on_start=None, stream=False, slot=None, body=None):
         async with self._send_lock:
             self._check()
             if not stream and len(self._pending) - len(self._stream_pending) >= self._pending_limit + int(control):
                 raise BusyError("pending request limit")
             request_id = self._next_id
             data = cbor.encode([1, 0, cbor.uint(request_id), [] if world is None else [world],
-                                operation, encoded_body], self._limits)
+                                wire_operation, encoded_body], self._limits)
             self._next_id += 1
             future = asyncio.get_running_loop().create_future()
             if on_start is not None:
@@ -249,6 +287,9 @@ class Client:
                     raise ProtocolError("invalid world option")
                 world = None if not option else cbor.uint(option[0])
                 decoded = cbor.decode(cbor.binary(body), self._limits)
+                if operation & 0x8000:
+                    self._download(world, operation & ~0x8000, kind, request_id, decoded)
+                    continue
                 if kind == 3:
                     if request_id != 0 or world not in getattr(self, "worlds", ()):
                         raise ProtocolError("invalid notification context")
@@ -276,7 +317,8 @@ class Client:
                         raise ProtocolError("unsupported server request")
                     self._execution.dispatch(request_id, world, decoded)
                     continue
-                if kind not in (1, 2) or request_id not in self._pending:
+                if (kind not in (1, 2) or request_id not in self._pending
+                        or request_id in self._downloading):
                     raise ProtocolError("unsolicited reply or unsupported server request")
                 expected_world, expected_operation, future = self._pending[request_id]
                 if (world, operation) != (expected_world, expected_operation):
@@ -308,6 +350,52 @@ class Client:
         finally:
             self._fail()
             await self._socket.close()
+
+    def _download(self, world, operation, kind, identity, descriptor):
+        if (self._http is None or world not in self.worlds or identity == 0
+                or (kind, operation) not in ((0, 22), (1, 20))
+                or len(self._downloads) >= self._config.max_transfers):
+            raise ProtocolError("invalid HTTP reference context or capacity")
+        self._http.descriptor(descriptor)
+        if kind == 0:
+            self._execution.reserve_dispatch(identity, world)
+        else:
+            if (identity not in self._pending or identity in self._downloading
+                    or self._pending[identity][:2] != (world, operation)):
+                raise ProtocolError("HTTP reply correlation mismatch")
+            self._downloading.add(identity)
+        task = asyncio.create_task(self._finish_download(world, operation, kind, identity, descriptor),
+                                   name="framework-http-download")
+        self._downloads.add(task)
+        task.add_done_callback(self._downloads.discard)
+
+    async def _finish_download(self, world, operation, kind, identity, descriptor):
+        try:
+            decoded = await self._http.download(world, operation, kind, identity, descriptor)
+            if kind == 0:
+                self._execution.dispatch(identity, world, decoded, reserved=True)
+            else:
+                _, _, future = self._pending[identity]
+                self._streams.reply(world, operation, identity, decoded, False)
+                self._pending.pop(identity)
+                if not future.done():
+                    future.set_result(decoded)
+        except asyncio.CancelledError:
+            pass  # Connection teardown ends all correlated waits.
+        except Exception as error:
+            if kind == 0:
+                self._execution.preparing.pop(identity, None)
+                try:
+                    await self._execution._response(world, identity, 2, ["transfer_failed", "HTTP dispatch download failed"])
+                except Exception:
+                    self._abort(ClosedError("dispatch download failed"))
+            else:
+                entry = self._pending.pop(identity, None)
+                self._streams.reply(world, operation, identity, [], True)
+                if entry is not None and not entry[2].done():
+                    entry[2].set_exception(error)
+        finally:
+            self._downloading.discard(identity)
 
     async def world(self, handle):
         self._check()

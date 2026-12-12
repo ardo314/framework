@@ -124,6 +124,8 @@ class World:
         self._scope = scope
         self.schemas = schemas
         self.codec = ValueCodec(schemas, scope, client._limits)
+        from .blobs import Blobs
+        self.blobs = Blobs(self)
 
     def entity(self, local_id):
         self._client._check()

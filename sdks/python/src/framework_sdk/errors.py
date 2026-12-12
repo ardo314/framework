@@ -28,6 +28,14 @@ class RemoteError(FrameworkError):
         super().__init__(f"{code}: {message}")
 
 
+class HttpError(FrameworkError):
+    """HTTP rejection or transport failure; no automatic retry is performed."""
+
+    def __init__(self, status: int, message: str):
+        self.status = status  # Zero means no authoritative HTTP response.
+        super().__init__(message)
+
+
 class SubscriptionEnded(FrameworkError):
     """Continuity was lost. State needs a fresh snapshot; events cannot be replayed."""
 

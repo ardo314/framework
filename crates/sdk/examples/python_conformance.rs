@@ -1,5 +1,5 @@
 //! Loopback-only test host used by sdks/python/tests/run_conformance.py.
-use framework_runtime_core::{Value, WorldStore};
+use framework_runtime_core::{BlobLimits, BlobStore, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use framework_sdk::{Capability, Client};
 use framework_transport::{CredentialGrant, ParticipantKind, Server, ServerConfig};
@@ -32,6 +32,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             name: "execution.framework",
             text: include_str!("../../../conformance/schemas/python/execution.framework"),
         },
+        SchemaSource {
+            name: "transfers.framework",
+            text: include_str!("../../../conformance/schemas/python/transfers.framework"),
+        },
     ])?;
     let mut store = WorldStore::new()?;
     let first = store.create_world()?;
@@ -55,8 +59,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Capability::Execute,
         Capability::Invoke,
     ];
-    let server = Server::new(
+    let blob_path = std::env::args()
+        .nth(1)
+        .ok_or("expected blob test directory")?;
+    let blobs = BlobStore::open(blob_path, BlobLimits::default())?;
+    let server = Server::with_blobs(
         store,
+        blobs,
         vec![
             CredentialGrant::new(TOKEN, ParticipantKind::Native, [first, second], caps)?,
             CredentialGrant::new(
@@ -169,6 +178,30 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await?;
     let _stream_registration = rust_world
         .register(stream_type, rust_stream_handler)
+        .await?;
+    let bulk_type = "test:python-transfers@1.0.0/rust-worker";
+    rust_world.declare_service(bulk_type).await?;
+    let _bulk_registration = rust_world
+        .register(bulk_type, |context, method, arguments| async move {
+            let Value::Tuple(mut fields) = arguments else {
+                return Err(framework_sdk::Error::Value);
+            };
+            let value = fields.pop().ok_or(framework_sdk::Error::Value)?;
+            match method.as_str() {
+                "echo" => Ok(value),
+                "relay" => Ok(context
+                    .world
+                    .callable("test:python-transfers@1.0.0/worker", None)?
+                    .call(
+                        "echo",
+                        Value::Tuple(vec![value]),
+                        std::time::Duration::from_secs(10),
+                    )
+                    .await?
+                    .value),
+                _ => Err(framework_sdk::Error::Value),
+            }
+        })
         .await?;
     rust_world
         .lifecycle(framework_sdk::LifecycleAction::Start)
