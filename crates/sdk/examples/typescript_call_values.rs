@@ -58,7 +58,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     .iter()
                     .map(|stream| json!({"id":stream.id.to_string(), "element":stream.element}))
                     .collect::<Vec<_>>();
-                output.push(json!({"hex": encoded.iter().map(|b| format!("{b:02x}")).collect::<String>(), "streams": streams}));
+                const DIGITS: &[u8; 16] = b"0123456789abcdef";
+                let mut hex = String::with_capacity(encoded.len() * 2);
+                for byte in encoded {
+                    hex.push(char::from(DIGITS[usize::from(byte >> 4)]));
+                    hex.push(char::from(DIGITS[usize::from(byte & 15)]));
+                }
+                output.push(json!({"hex": hex, "streams": streams}));
             }
             Err(_) => output.push(json!({"rejected": true})),
         }
