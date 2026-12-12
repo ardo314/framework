@@ -16,6 +16,9 @@ import { runSchemaControl } from "./schema-control.mjs";
 import { runComponentAdapters } from "./component-adapters.mjs";
 import { runNativeExecution, startNodePlugin } from "./node-execution.mjs";
 import { runInvocation } from "./execution.mjs";
+import { runSubscriptionEdges } from "./subscriptions-peer.mjs";
+import { runSubscriptions } from "./subscriptions.mjs";
+import { runNativeSubscriptions } from "./node-subscriptions.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -80,6 +83,8 @@ try {
   const staleOnline = await import(pathToFileURL(path.join(directory, "compiled/stale-online.js")).href);
   const sessionResult = await runSessionEdges(sdk, cbor, bundle, { generated, clone, stale: staleOnline, native });
   console.log(`Node session boundaries: ${sessionResult.checks} shared; ${sessionResult.nativeChecks} native assertions`);
+  const subscriptionEdges = await runSubscriptionEdges(sdk, cbor, bundle, generated);
+  console.log(`Node subscription boundaries: ${subscriptionEdges.checks} assertions`);
   const result = await run(sdk, bundle, fixtures);
   const { runGenerated } = await import("./generated.mjs");
   const generatedResult = runGenerated(sdk, generated, clone, staleBindings, fixtures);
@@ -106,6 +111,8 @@ try {
   routes.set("/component-adapters.mjs", ["text/javascript", await readFile(new URL("component-adapters.mjs", import.meta.url))]);
   routes.set("/execution.mjs", ["text/javascript", await readFile(new URL("execution.mjs", import.meta.url))]);
   routes.set("/session.mjs", ["text/javascript", await readFile(new URL("session.mjs", import.meta.url))]);
+  routes.set("/subscriptions-peer.mjs", ["text/javascript", await readFile(new URL("subscriptions-peer.mjs", import.meta.url))]);
+  routes.set("/subscriptions.mjs", ["text/javascript", await readFile(new URL("subscriptions.mjs", import.meta.url))]);
   for (const name of ["generated", "clone", "stale", "stale-online"]) {
     // A native browser resolves the package import to the identical installed ESM core.
     routes.set(`/generated/${name}.js`, ["text/javascript", (await readFile(path.join(directory, "compiled", name + ".js"), "utf8")).replaceAll('"@framework/world-sdk"', '"/sdk/index.js"')]);
@@ -153,6 +160,8 @@ try {
   console.log(`Node real-runtime schema control: ${schemaResult.checks} assertions; Rust source/fingerprint roundtrip`);
   const adapterResult = await runComponentAdapters(sdk, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN, 1n);
   console.log(`Node real-runtime generated component/projection adapters: ${adapterResult.checks} assertions`);
+  const subscriptions = await runSubscriptions(sdk, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN, 1n);
+  console.log(`Node real-runtime subscriptions: ${subscriptions.checks} assertions`);
   const enableExecution = async handle => await new Promise((resolve, reject) => {
     const timer = setTimeout(() => { lines.removeListener("line", next); reject(new Error("Rust readiness control timed out")); }, 10000);
     const next = line => { if (line === `execution-ready-${handle}`) { clearTimeout(timer); lines.removeListener("line", next); resolve(); } };
@@ -161,6 +170,8 @@ try {
   await enableExecution(1);
   const executionResult = await runNativeExecution(sdk, native, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN);
   console.log(`Node execution/invocation: ${executionResult.checks} assertions`);
+  const nativeSubscriptions = await runNativeSubscriptions(sdk, native, runtimeUrl, NATIVE_TOKEN);
+  console.log(`Node real-runtime registration/report observations: ${nativeSubscriptions.checks} assertions`);
   const nativeCheck = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
   try { assert(nativeCheck.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
   finally { nativeCheck.close(); }
@@ -178,6 +189,13 @@ try {
   });
   assert.deepEqual(browserSessions, { checks: sessionResult.checks, nativeChecks: 0 }); assert.deepEqual(errors, []);
   console.log(`Browser session boundaries: ${browserSessions.checks} assertions`);
+  const browserSubscriptionEdges = await page.evaluate(async () => {
+    const { runSubscriptionEdges } = await import("/subscriptions-peer.mjs");
+    return await runSubscriptionEdges(await import("/sdk/index.js"), await import("/sdk/cbor.js"),
+      await (await fetch("/bundle.json")).json(), await import("/generated/generated.js"));
+  });
+  assert.deepEqual(browserSubscriptionEdges, subscriptionEdges); assert.deepEqual(errors, []);
+  console.log(`Browser subscription boundaries: ${browserSubscriptionEdges.checks} assertions`);
   const browserOnline = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), { runOnline, BROWSER_TOKEN, runBrowserRestrictions } = await import("/online.mjs");
     const online = await runOnline(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
@@ -191,13 +209,18 @@ try {
     const adapters = await runComponentAdapters(sdk, await import("/generated/generated.js"), await import("/generated/clone.js"),
       await import("/generated/stale-online.js"), runtimeUrl, BROWSER_TOKEN, 2n);
     const restrictions = await runBrowserRestrictions(sdk, await import("/sdk/cbor.js"), runtimeUrl);
-    return { online, restrictions, queries, world, schemas, adapters };
+    const { runSubscriptions } = await import("/subscriptions.mjs");
+    const subscriptions = await runSubscriptions(sdk, await import("/generated/generated.js"), await import("/generated/clone.js"),
+      await import("/generated/stale-online.js"), runtimeUrl, BROWSER_TOKEN, 2n);
+    return { online, restrictions, queries, world, schemas, adapters, subscriptions };
   }, runtimeUrl);
   assert.deepEqual(browserOnline.online, onlineResult); assert.deepEqual(errors, []);
   assert.deepEqual(browserOnline.queries, queryResult);
   assert.deepEqual(browserOnline.world, worldResult);
   assert.deepEqual(browserOnline.schemas, schemaResult);
   assert.deepEqual(browserOnline.adapters, adapterResult);
+  assert.deepEqual(browserOnline.subscriptions, subscriptions);
+  console.log(`Browser real-runtime subscriptions: ${browserOnline.subscriptions.checks} assertions`);
   await enableExecution(2);
   browserPlugin = await startNodePlugin(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
   const browserInvocation = await page.evaluate(async runtimeUrl => {

@@ -2,13 +2,15 @@
 import type { Wire } from "./cbor.js";
 import type { RequestOptions, World } from "./client.js";
 import { ValueError } from "./errors.js";
-export type ReplyValidator = (body: Wire, active: () => void) => void | Promise<void>;
+import type { Observations } from "./subscriptions.js";
+export type ReplyValidator = (body: Wire, active: () => void, id: bigint) => void | Promise<void>;
 export interface ExecutionDriver {
   dispatch(id: bigint, world: bigint, body: Wire): void;
   cancel(world: bigint, body: Wire): void;
   close(): void;
 }
 export interface SessionControl {
+  readonly observations: Observations;
   readonly closed: boolean;
   readonly capabilities: readonly number[];
   setExecution(driver: ExecutionDriver): void;
