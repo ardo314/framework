@@ -22,6 +22,7 @@ import { runNativeSubscriptions } from "./node-subscriptions.mjs";
 import { runEventEdges } from "./events-peer.mjs";
 import { runEvents } from "./events.mjs";
 import { startEventOwner } from "./node-events.mjs";
+import { runCallValues } from "./call-values.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -36,7 +37,7 @@ try {
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
     "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
     "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
-    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework",
+    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework", "conformance/schemas/typescript/call-values.framework",
     "crates/sdk/tests/fixtures/sdk.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
@@ -90,6 +91,11 @@ try {
   console.log(`Node subscription boundaries: ${subscriptionEdges.checks} assertions`);
   const eventEdges = await runEventEdges(sdk, cbor, bundle, generated, clone, staleOnline, native);
   console.log(`Node event boundaries: ${eventEdges.checks} shared; ${eventEdges.nativeChecks} native assertions`);
+  const callValues = await runCallValues(sdk, cbor, bundle, fixtures);
+  const rustCalls = JSON.parse(execFileSync("cargo", ["run", "--quiet", "-p", "framework-sdk", "--example", "typescript_call_values"],
+    { cwd: root, encoding: "utf8", input: JSON.stringify(callValues.cases), maxBuffer: 4 * 1024 * 1024 }));
+  assert.deepEqual(rustCalls, callValues.results);
+  console.log(`Node transient call values: ${callValues.checks} assertions; ${rustCalls.length} Rust decode/re-encode cases`);
   const result = await run(sdk, bundle, fixtures);
   const { runGenerated } = await import("./generated.mjs");
   const generatedResult = runGenerated(sdk, generated, clone, staleBindings, fixtures);
@@ -120,6 +126,7 @@ try {
   routes.set("/subscriptions.mjs", ["text/javascript", await readFile(new URL("subscriptions.mjs", import.meta.url))]);
   routes.set("/events-peer.mjs", ["text/javascript", await readFile(new URL("events-peer.mjs", import.meta.url))]);
   routes.set("/events.mjs", ["text/javascript", await readFile(new URL("events.mjs", import.meta.url))]);
+  routes.set("/call-values.mjs", ["text/javascript", await readFile(new URL("call-values.mjs", import.meta.url))]);
   for (const name of ["generated", "clone", "stale", "stale-online"]) {
     // A native browser resolves the package import to the identical installed ESM core.
     routes.set(`/generated/${name}.js`, ["text/javascript", (await readFile(path.join(directory, "compiled", name + ".js"), "utf8")).replaceAll('"@framework/world-sdk"', '"/sdk/index.js"')]);
@@ -215,6 +222,13 @@ try {
   });
   assert.deepEqual(browserEventEdges, { checks: eventEdges.checks, nativeChecks: 0 }); assert.deepEqual(errors, []);
   console.log(`Browser event boundaries: ${browserEventEdges.checks} assertions`);
+  const browserCallValues = await page.evaluate(async () => {
+    const { runCallValues } = await import("/call-values.mjs");
+    return await runCallValues(await import("/sdk/index.js"), await import("/sdk/cbor.js"),
+      await (await fetch("/bundle.json")).json(), await (await fetch("/vectors.json")).json());
+  });
+  assert.deepEqual(browserCallValues, callValues); assert.deepEqual(browserCallValues.results, rustCalls); assert.deepEqual(errors, []);
+  console.log(`Browser transient call values: ${browserCallValues.checks} assertions; Rust agreement`);
   const browserOnline = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), { runOnline, BROWSER_TOKEN, runBrowserRestrictions } = await import("/online.mjs");
     const online = await runOnline(sdk, runtimeUrl, BROWSER_TOKEN, 2n);

@@ -1,4 +1,4 @@
-import { Some, Result, Scope, ValueCodec } from "@framework/world-sdk";
+import { Some, Result, Scope, ValueCodec, CallValueCodec } from "@framework/world-sdk";
 import type { World } from "@framework/world-sdk";
 import { SCHEMAS, test_bindings_v1_0_0 as schema, test_typescript_v1_0_0 as names,
   test_sdk_v1_0_0 as live, test_typescript_world_v1_0_0 as worldSchema, test_typescript_events_v1_0_0 as eventSchema } from "./generated.js";
@@ -88,3 +88,13 @@ if (!event.done) {
 // @ts-expect-error publication is only available from the Node entry point
 await eventSource.publish(1n);
 await eventFeed.close();
+const calls = new CallValueCodec(world.schemas, world.scope, {}, 16);
+const callValue = calls.decode({ kind: "stream", value: { kind: "primitive", value: "u64" } }, Uint8Array.of(1));
+const handle: bigint | undefined = callValue.streams[0]?.id;
+// @ts-expect-error a transient codec cannot be passed to ordinary generated component serialization
+counter.encode(calls);
+// @ts-expect-error the call codec does not provide component serialization
+calls.encodeComponent(live.counter.TYPE_ID, counter);
+// @ts-expect-error introduced handles form a readonly declaration list
+callValue.streams.push({ id: 1n, element: { kind: "primitive", value: "u64" } });
+void handle;
