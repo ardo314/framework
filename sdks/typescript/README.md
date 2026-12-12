@@ -1,0 +1,11 @@
+# Framework TypeScript value core
+
+Shared schema reflection and ordinary value encoding for Node and modern browsers.
+The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.
+See [the SDK guide](../../docs/typescript-sdk.md) for mappings and current scope.
+
+Run `npm test` for acceptance against a freshly compiled Rust schema bundle and the
+packed, installed npm distribution. Install Chromium with `npx playwright install
+chromium` first. The same suite runs in Node and a real headless browser. An
+installed browser can be selected with `FRAMEWORK_BROWSER_CHANNEL=msedge` (or
+`chrome`). Rust/Cargo is required for generating the reflection fixture.

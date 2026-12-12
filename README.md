@@ -52,6 +52,13 @@ interoperability tests cover the public state APIs. See [the Python SDK guide](d
 for installation, usage, current limits and the installed-package conformance suite,
 including independent process loss and replacement. Merge status is tracked in issue #21.
 
+## TypeScript SDK
+
+The initial [TypeScript value core](docs/typescript-sdk.md) shares exact schema
+reflection and ordinary CBOR values between Node and browsers, including bigint
+integer mappings. The packed package is tested in Node and a real browser against
+the shared fixtures. Generated bindings and online SDK operations remain in #22.
+
 ## Local world engine
 
 `framework-runtime-core` provides independent in-memory worlds, per-world schema
