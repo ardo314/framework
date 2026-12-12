@@ -8,6 +8,8 @@ import { Entity, Scope, ValueCodec } from "./values.js";
 import { array, bytes, check, MAX_ID, uint } from "./protocol.js";
 import { queryPlan, queryResult, relationshipResult } from "./queries.js";
 import type { Query, QueryResult, Relationship } from "./queries.js";
+import { instanceResult, LifecycleAction, lifecycleFields, lifecycleResult } from "./world-state.js";
+import type { Instances, LifecycleStatus } from "./world-state.js";
 
 export const Capability = Object.freeze({ Read: 0, Write: 1, InstallSchema: 2, Execute: 3, Lifecycle: 4, Invoke: 5 } as const);
 export type Capability = typeof Capability[keyof typeof Capability];
@@ -40,11 +42,11 @@ function validateReply(operation: number, body: Wire): void {
       const fields = array(row, 3); check(typeof fields[0] === "string" && typeof fields[1] === "string"); bytes(fields[2]);
     }
   } else if (operation === 4) uint(body, MAX_ID, true);
-  else if (operation === 5 || operation === 7) array(body, 0);
+  else if (operation === 5 || operation === 7 || operation === 10 || operation === 12) array(body, 0);
   else if (operation === 6) {
     const fields = array(body, 2), value = array(fields[0]); check(value.length <= 1);
     if (value.length) bytes(value[0]); check(bytes(fields[1]).length > 0);
-  } else if (operation === 8) check(typeof body === "boolean");
+  } else if (operation === 8 || operation === 11 || operation === 13) check(typeof body === "boolean");
   else check(false, "unexpected reply operation");
 }
 
@@ -170,7 +172,7 @@ export class Client {
       // Lifecycle broadcasts are valid without a subscription. Other notification
       // families require APIs/ownership which this slice never establishes.
       check(this.#ready && id === 0n && world !== null && this.#handles.includes(world) && operation === 100);
-      const state = array(body, 2); uint(state[0], 2n); uint(state[1]); return;
+      lifecycleFields(body); return;
     }
     check(kind === 1n || kind === 2n);
     const pending = this.#pending.get(id);
@@ -260,6 +262,39 @@ export class World {
   async relationships(options: RequestOptions = {}): Promise<readonly Relationship[]> {
     let result: readonly Relationship[] | undefined;
     await this.#request(18, [2n, 0n, "", 0n], options, body => { result = relationshipResult(this.codec, body); });
+    check(result); return result;
+  }
+  #declaration(typeId: string, kind: "behaviour" | "service" | "system"): string {
+    if (this.schemas.declaration(typeId).kind !== kind) throw new ValueError(`expected a ${kind} declaration`);
+    return typeId;
+  }
+  async attachBehaviour(entity: Entity, typeId: string, options: RequestOptions = {}): Promise<void> {
+    await this.#request(10, [this.#entity(entity), this.#declaration(typeId, "behaviour")], options);
+  }
+  async detachBehaviour(entity: Entity, typeId: string, options: RequestOptions = {}): Promise<boolean> {
+    const result = await this.#request(11, [this.#entity(entity), this.#declaration(typeId, "behaviour")], options);
+    check(typeof result === "boolean"); return result;
+  }
+  async #singleton(kind: "service" | "system", typeId: string, remove: boolean, options: RequestOptions): Promise<Wire> {
+    return await this.#request(remove ? 13 : 12, [kind === "service" ? 0n : 1n, this.#declaration(typeId, kind)], options);
+  }
+  async declareService(typeId: string, options: RequestOptions = {}): Promise<void> { await this.#singleton("service", typeId, false, options); }
+  async declareSystem(typeId: string, options: RequestOptions = {}): Promise<void> { await this.#singleton("system", typeId, false, options); }
+  async removeService(typeId: string, options: RequestOptions = {}): Promise<boolean> {
+    const result = await this.#singleton("service", typeId, true, options); check(typeof result === "boolean"); return result;
+  }
+  async removeSystem(typeId: string, options: RequestOptions = {}): Promise<boolean> {
+    const result = await this.#singleton("system", typeId, true, options); check(typeof result === "boolean"); return result;
+  }
+  async lifecycle(action: LifecycleAction = LifecycleAction.Inspect, options: RequestOptions = {}): Promise<LifecycleStatus> {
+    if (!Number.isInteger(action) || action < 0 || action > 3) throw new ValueError("invalid lifecycle action");
+    let result: LifecycleStatus | undefined;
+    await this.#request(16, [BigInt(action)], options, body => { result = lifecycleResult(this.scope, body); });
+    check(result); return result;
+  }
+  async instances(entity?: Entity, options: RequestOptions = {}): Promise<Instances> {
+    const selected = entity === undefined ? [] : [this.#entity(entity)]; let result: Instances | undefined;
+    await this.#request(19, [selected], options, body => { result = instanceResult(this.codec, entity, body); });
     check(result); return result;
   }
 }

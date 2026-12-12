@@ -3,6 +3,8 @@ export { Capability, Client, World, Revision } from "./client.js";
 export type { ClientOptions, RequestOptions, ComponentSnapshot } from "./client.js";
 export { Presence } from "./queries.js";
 export type { EntityFilter, RelationshipStep, RelationshipMatch, Query, ComponentColumn, QueryRow, QueryResult, Relationship } from "./queries.js";
+export { WorldState, LifecycleAction, Availability, PluginState } from "./world-state.js";
+export type { LifecycleStatus, LifecycleReport, BehaviourInstance, SingletonInstance, Instances } from "./world-state.js";
 export { DEFAULT_LIMITS } from "./cbor.js";
 export type { Limits } from "./cbor.js";
 export { Schemas } from "./schema.js";
