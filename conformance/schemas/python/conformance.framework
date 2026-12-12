@@ -1,0 +1,18 @@
+package test:python-conformance@1.0.0;
+
+component asset-state { content: blob, edition: u64 }
+component verified { edition: u64 }
+interface values {
+    record asset { entity: entity-ref, content: blob, payload: list<u8>, edition: u64 }
+    record output { asset: asset, updates: stream<u64> }
+    record notice { entity: entity-ref, content: blob, edition: u64 }
+}
+service worker {
+    use values.{asset, output, notice};
+    process: func(asset: asset) -> output;
+    committed: event<notice>;
+}
+service checker {
+    use values.{asset};
+    verify: func(asset: asset) -> asset;
+}

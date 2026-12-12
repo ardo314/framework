@@ -622,7 +622,7 @@ capability denials, server result limits and malformed operation replies.
 Execution coverage includes generated/dynamic calls, Python/Rust nested execution,
 domain results, cancellation/deadlines, capacity, malformed dispatch, registration
 cleanup, unregister/replacement, disconnect/reconnect, pause/stop and renewed readiness.
-The remaining full cross-plugin conformance is tracked in
+The Python SDK acceptance scope and merge status are tracked in
 [issue #21](https://github.com/ardo314/framework/issues/21).
 
 Subscription coverage includes snapshot/write races, optional duplicate typed projections,
@@ -643,3 +643,18 @@ capability and world/connection fencing, integrity failure and disconnect cleanu
 Adversarial peer tests exercise malformed references, length/hash/status/redirect
 failures, cancelled upload withdrawal before request ID allocation, bounded slow
 downloads with live controls, and dispatch ordering/cancellation during preparation.
+
+Combined conformance uses a separate Python plugin process and an independent Rust
+SDK implementation connected to the same loopback host. Python persists a blob root,
+Rust verifies the decoded nominal entity/blob references against world state and writes
+a verification component, and Python returns a 2 MiB nominal result containing a live
+output stream. Typed query and event feeds observe the mutations and publication while
+the call progresses. Repeated calls under a one-scope/one-stream-request configuration
+check completed scope release. A separate scenario forcibly kills the Python plugin
+process during a returned live stream, observes unavailable registration without losing
+persistent state, and rebinds a fresh owner with explicit readiness. Existing event feeds
+continue without replay; old streams and caller connection handles remain fenced.
+Mixed calls also cover pause continuation, stop termination and readiness after restart.
+Subscription cancellation releases a bounded table slot, oversized local values fail
+before handler admission, and stream-scope overflow wakes waiters and clears transient
+state. These are acceptance scenarios, not throughput or real-time guarantees.

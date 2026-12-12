@@ -36,6 +36,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             name: "transfers.framework",
             text: include_str!("../../../conformance/schemas/python/transfers.framework"),
         },
+        SchemaSource {
+            name: "conformance.framework",
+            text: include_str!("../../../conformance/schemas/python/conformance.framework"),
+        },
     ])?;
     let mut store = WorldStore::new()?;
     let first = store.create_world()?;
@@ -203,6 +207,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
         })
         .await?;
+    let checker = "test:python-conformance@1.0.0/checker";
+    rust_world.declare_service(checker).await?;
+    let _checker_registration = rust_world.register(checker, verify_asset).await?;
     rust_world
         .lifecycle(framework_sdk::LifecycleAction::Start)
         .await?;
@@ -262,6 +269,53 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     task.abort();
     println!("Rust SDK observed Python-written u64 maximum");
     Ok(())
+}
+
+async fn verify_asset(
+    context: framework_sdk::CallContext,
+    method: String,
+    arguments: Value,
+) -> framework_sdk::Result<Value> {
+    if method != "verify" {
+        return Err(framework_sdk::Error::Method(method));
+    }
+    let Value::Tuple(mut arguments) = arguments else {
+        return Err(framework_sdk::Error::Value);
+    };
+    let asset = arguments.pop().ok_or(framework_sdk::Error::Value)?;
+    let Value::Named { value, .. } = &asset else {
+        return Err(framework_sdk::Error::Value);
+    };
+    let Value::Record(fields) = value.as_ref() else {
+        return Err(framework_sdk::Error::Value);
+    };
+    let Some(Value::EntityRef(entity)) = fields.get("entity") else {
+        return Err(framework_sdk::Error::Value);
+    };
+    let content = fields.get("content").ok_or(framework_sdk::Error::Value)?;
+    let edition = fields.get("edition").ok_or(framework_sdk::Error::Value)?;
+    let saved = context
+        .world
+        .get_dynamic(*entity, "test:python-conformance@1.0.0/asset-state")
+        .await?;
+    if saved.value
+        != Some(Value::Record(BTreeMap::from([
+            ("content".into(), content.clone()),
+            ("edition".into(), edition.clone()),
+        ])))
+    {
+        return Err(framework_sdk::Error::Value);
+    }
+    context
+        .world
+        .set_dynamic(
+            *entity,
+            "test:python-conformance@1.0.0/verified",
+            &Value::Record(BTreeMap::from([("edition".into(), edition.clone())])),
+            None,
+        )
+        .await?;
+    Ok(asset)
 }
 
 fn event_source(concrete: &str, fingerprint: &str) -> framework_transport::EventSource {
