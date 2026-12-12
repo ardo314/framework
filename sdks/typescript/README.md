@@ -8,6 +8,8 @@ Bounded query/instance subscriptions and lifecycle observers support async itera
 explicit continuity loss and cancellation in both environments.
 Typed application event sources and generated inherited helpers support live Node/browser
 subscriptions; native owners publish through the Node entry point with host ownership/readiness checks.
+The explicit CallValueCodec encodes transient stream declarations and reports their
+element types; live stream routing and endpoints remain unfinished.
 Generated executable contracts and clients support ordinary calls. Native registration,
 readiness and dispatch use the same package's Node-only `@framework/world-sdk/node` entry point.
 The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.

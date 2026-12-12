@@ -1,0 +1,7 @@
+package test:typescript-call@1.0.0;
+interface values {
+    type chunks = stream<list<u8>>;
+    record envelope { data: option<chunks>, other: stream<stream<u64>>, owner: entity-ref }
+    variant choice { none, input(chunks), domain(result<stream<u64>, stream<string>>) }
+    type collection = list<option<stream<tuple<u64, entity-ref>>>>;
+}

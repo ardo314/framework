@@ -9,7 +9,8 @@ inline WebSocket sessions, component state, structural queries, relationships,
 generated/dynamic ordinary values, persistent declarations, lifecycle targets and
 instance diagnostics, lifecycle observation, query/instance subscriptions, schema control,
 ordinary invocation, typed application events and Node implementation registration/dispatch.
-Stream, HTTP transfer and blob-access APIs remain in
+An explicit transient call-value codec is available for stream declaration encoding.
+Live stream routing/endpoints, HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
 Build and pack the local distribution:
@@ -165,6 +166,50 @@ eight reserved controls, shared with execution/cancellation, even if ordinary re
 are saturated. Failed or uncertain cleanup closes the session. A sent subscription
 creation that times out or is aborted also closes the session to clean up uncertain
 ownership; an explicit host refusal or a pre-send validation/admission failure does not.
+
+## Transient call values
+
+`CallValueCodec` is a separate, explicit low-level profile for invocation values:
+
+```typescript
+import { CallValueCodec } from "@framework/world-sdk";
+const calls = new CallValueCodec(world.schemas, world.scope, {}, 16);
+const type = { kind: "stream", value: { kind: "primitive", value: "u64" } } as const;
+const bytes = calls.encode(type, 7n);
+const decoded = calls.decode(type, bytes);
+console.log(decoded.value); // 7n
+console.log(decoded.streams); // [{ id: 7n, element: { kind: "primitive", value: "u64" } }]
+```
+
+At a `stream<T>` schema node, a nonzero u64 `bigint` encodes a producer-local
+handle. Elsewhere, integer values keep their ordinary meaning. Decoding returns
+`CallValue { value, streams }`; declarations appear in schema/value traversal order
+through records, aliases, lists, tuples, options, results and variants. A nested
+`stream<stream<T>>` introduces only its outer handle; a future item introduces its
+own handle when decoded against the outer declaration's element schema.
+
+The fourth constructor argument limits declarations on both encoding and decoding
+(default 16, clamped to the item bound; zero permits only values without encountered
+streams). Invalid counts, zero/overflow/wrong-type handles, malformed CBOR and value
+or descriptor bounds fail with typed errors. Ordinary byte/depth/item/array limits
+still apply. Element descriptor copies share an additional bounded schema-work budget;
+cycles, sparse tuples, unknown named types and invalid reference kinds are rejected
+before retaining their declaration. Returned wrapper/declaration arrays and entries
+are frozen. Their element descriptors and decoded value containers are detached,
+application-owned data. Reference identity uses the supplied scope exactly as with
+`ValueCodec`.
+
+This codec enumerates occurrences, including duplicate numeric handles. It does not
+register channels or validate invocation-wide uniqueness, producer roles, retired IDs
+or session ownership. Those checks belong to stream routing. Encoded handle bits do
+not establish authority or make a channel portable. Each decode is independent.
+
+Live stream invocation, endpoint objects, receiver credit and stream notifications
+remain unfinished on #22. Current callable/registration APIs and generated stream
+bindings retain their existing rejection; generated stream fields remain `never`.
+The ordinary value/component/event codec is separate and continues rejecting live
+stream nodes. Use `ValueCodec` for generated ordinary serialization; a `CallValueCodec`
+cannot be passed as its replacement.
 
 ## Typed application events
 
@@ -839,6 +884,12 @@ in both worlds. Forged peers cover event correlation, sequence/world/family erro
 malformed payloads/acknowledgements, explicit server gaps, local overflow and cancellation.
 Installed consumers check typed subscriptions/publication, nominal payload errors and
 the browser-safe publication boundary; CLI/naming acceptance covers the Events namespace.
+
+Transient-codec acceptance runs the installed package in Node and the browser, including
+all ordinary golden vectors, nested call schemas, declaration bounds, reference scopes,
+metadata detachment and malformed/cyclic descriptors. An independent Rust call codec
+decodes the JavaScript-produced cases, enumerates exact element schemas and re-encodes
+the values; both JavaScript environments match its bytes, declarations and rejections.
 
 The runner also invokes `generate-typescript` on fresh linked/multi-version schemas,
 compiles its output and a consumer with positive/negative type checks, and executes
