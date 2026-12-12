@@ -247,6 +247,112 @@ export async function runSessionEdges(sdk, cbor, bundle) {
         : view.instances(undefined, { timeoutMs: 10 }), sdk.TimeoutError);
       raw.reply(raw.frames.at(-1), []); check(peer.closed, "late diagnostics/lifecycle replies must be validated");
     }
+    const ADDED = "test:typescript@2.0.0", reduced = rows.filter(row => row[0] !== ADDED);
+    const sourceRows = values => values.map(([id, fingerprint]) => [id, fingerprint, new TextEncoder().encode("compiler input is not parsed by TypeScript")]);
+    for (const corrupt of [
+      () => [], values => [...values, values[0]], values => [["invalid", values[0][1], values[0][2]], ...values.slice(1)],
+      values => [[values[0][0], "sha256:bad", values[0][2]], ...values.slice(1)],
+      values => [[values[0][0], "sha256:" + "0".repeat(64), values[0][2]], ...values.slice(1)],
+      values => [[values[0][0], values[0][1], new Uint8Array([255])], ...values.slice(1)],
+      values => [[values[0][0], values[0][1], "not bytes"], ...values.slice(1)],
+    ]) {
+      handler = (socket, request) => request[4] === 33n ? socket.reply(request, corrupt(sourceRows(rows))) : normal(socket, request);
+      const peer = await connect(), view = await peer.world(1n);
+      await rejects(() => view.schemaSources(), sdk.ProtocolError); check(peer.closed);
+    }
+    handler = (socket, request) => request[4] === 33n ? socket.reply(request, sourceRows(rows))
+      : request[4] === 3n ? socket.reply(request, []) : normal(socket, request);
+    const control = await connect(), controlWorld = await control.world(1n), controlRaw = latest;
+    const returnedSources = await controlWorld.schemaSources();
+    check(Object.isFrozen(returnedSources) && returnedSources[0].source === "compiler input is not parsed by TypeScript");
+    const frameCount = controlRaw.frames.length;
+    for (const input of [[], new Array(1), [1], null, "source", Array(17).fill("source"), ["\ud800"], ["x".repeat(262145)], ["😀".repeat(65537)]])
+      await rejects(() => controlWorld.installSchemas(input), sdk.ValueError);
+    check(controlRaw.frames.length === frameCount, "invalid installation input fails before send");
+    const installationSources = ["package test:snapshot@1.0.0; component counter { value: u64 }"];
+    const installation = controlWorld.installSchemas(installationSources); installationSources[0] = "mutated"; await installation;
+    check(cbor.decode(controlRaw.frames.at(-1)[5])[0][0].includes("test:snapshot"));
+    handler = (socket, request) => request[4] === 3n ? socket.reply(request, false) : normal(socket, request);
+    const invalidAck = await connect(), invalidAckWorld = await invalidAck.world(1n);
+    await rejects(() => invalidAckWorld.installSchemas(["source"]), sdk.ProtocolError); check(invalidAck.closed);
+
+    // Two replies can finish verification out of order without rolling back a newer view.
+    let reflectionHeld = false;
+    handler = (socket, request) => request[4] === 2n
+      ? (reflectionHeld ? undefined : socket.reply(request, reduced)) : normal(socket, request);
+    const refresh = await connect(), view = await refresh.world(1n), refreshRaw = latest, initialCodec = view.codec;
+    reflectionHeld = true;
+    const older = view.refreshSchemas(), firstRefresh = refreshRaw.frames.at(-1);
+    const newer = view.refreshSchemas(), secondRefresh = refreshRaw.frames.at(-1);
+    refreshRaw.reply(secondRefresh, rows); const expanded = await newer;
+    refreshRaw.reply(firstRefresh, reduced); check(await older === expanded && view.schemas === expanded);
+    check(view.codec.scope === initialCodec.scope && view.codec !== initialCodec && view === await refresh.world(1n));
+    check(expanded.component(ADDED + "/counter").length === 1);
+    const beforeFailure = view.codec;
+    const shrink = view.refreshSchemas(); refreshRaw.reply(refreshRaw.frames.at(-1), reduced);
+    await rejects(() => shrink, sdk.ValueError); check(!refresh.closed && view.codec === beforeFailure);
+    const mismatch = view.refreshSchemas();
+    refreshRaw.reply(refreshRaw.frames.at(-1), rows.map((row, i) => i ? row : [row[0], "sha256:" + "0".repeat(64), row[2]]));
+    await rejects(() => mismatch, sdk.ValueError); check(!refresh.closed && view.codec === beforeFailure);
+
+    // Requests admitted against an old schema cannot accept newly introduced concrete types.
+    const WIRING = "demo:device@1.0.0/wiring", NEW_WORKER = ADDED + "/worker";
+    const wiring = cbor.encode([[1n, NEW_WORKER], "demo:device@1.0.0/local-storage"]);
+    for (const operation of [6n, 9n, 18n, 19n]) {
+      let loaded = false;
+      handler = (socket, request) => {
+        if (request[4] === 2n) { socket.reply(request, loaded ? rows : reduced); loaded = true; }
+        else if (![6n, 9n, 18n, 19n].includes(request[4])) normal(socket, request);
+      };
+      const peer = await connect(), oldView = await peer.world(1n), raw = latest;
+      const waiting = operation === 6n ? oldView.getComponent(oldView.entity(1n), WIRING)
+        : operation === 9n ? oldView.query({ project: [WIRING] })
+        : operation === 18n ? oldView.relationships() : oldView.instances();
+      const request = raw.frames.at(-1); await oldView.refreshSchemas();
+      const body = operation === 6n ? [[wiring], new Uint8Array([1])]
+        : operation === 9n ? [[[WIRING, oldView.schemas.fingerprint(WIRING)]], [[1n, [[wiring]]]]]
+        : operation === 18n ? [[1n, ADDED + "/parent", 2n]] : [[[1n, NEW_WORKER, 1n]], [], [], []];
+      raw.reply(request, body); await rejects(() => waiting, operation === 6n ? sdk.ValueError : sdk.ProtocolError);
+    }
+
+    // Hold actual Web Crypto verification to exercise admission, independent reading,
+    // deadlines, cancellation, disconnect and duplicate replies during validation.
+    for (const mode of ["success", "timeout", "cancel", "close", "duplicate"]) {
+      let loaded = false;
+      handler = (socket, request) => {
+        if (request[4] === 2n) { if (!loaded) { loaded = true; socket.reply(request, reduced); } }
+        else normal(socket, request);
+      };
+      const peer = await connect({ maxPending: mode === "success" ? 2 : 1 }), heldView = await peer.world(1n), raw = latest;
+      const originalCodec = heldView.codec, controller = new AbortController(), subtle = crypto.subtle;
+      const descriptor = Object.getOwnPropertyDescriptor(subtle, "digest"), digest = subtle.digest;
+      let enter, release, completed, count = 0;
+      const entered = new Promise(resolve => { enter = resolve; }), gate = new Promise(resolve => { release = resolve; });
+      const verified = new Promise(resolve => { completed = resolve; });
+      Object.defineProperty(subtle, "digest", { configurable: true, value: async function (...args) {
+        enter(); await gate; const result = await Reflect.apply(digest, this, args);
+        if (++count === rows.length) completed(); return result;
+      } });
+      try {
+        const waiting = heldView.refreshSchemas({ timeoutMs: mode === "timeout" ? 10 : 10000, signal: controller.signal });
+        const expected = mode === "success" ? waiting : rejects(() => waiting,
+          mode === "timeout" ? sdk.TimeoutError : mode === "cancel" ? sdk.CancelledError : mode === "close" ? sdk.ClosedError : sdk.ProtocolError);
+        const request = raw.frames.at(-1); raw.reply(request, rows); await entered;
+        if (mode === "success") check((await heldView.createEntity()).id === 9n, "verification must not block socket reading");
+        else if (mode === "cancel") controller.abort();
+        else if (mode === "close") peer.close();
+        else if (mode === "duplicate") raw.reply(request, rows);
+        if (mode !== "success") await expected;
+        if (mode === "cancel" || mode === "timeout") await rejects(() => heldView.createEntity(), sdk.BusyError);
+        check(heldView.codec === originalCodec, "unverified data must not replace the current view");
+        release(); await verified; await new Promise(resolve => setTimeout(resolve, 0));
+        if (mode === "success") { await expected; check(heldView.codec !== originalCodec); }
+        else check(heldView.codec === originalCodec, "abandoned or closed verification must not publish");
+        if (mode === "cancel" || mode === "timeout") check((await heldView.createEntity()).id === 9n && !peer.closed);
+      } finally {
+        release(); if (descriptor) Object.defineProperty(subtle, "digest", descriptor); else delete subtle.digest;
+      }
+    }
     return { checks };
   } finally { for (const client of clients) client.close(); globalThis.WebSocket = nativeSocket; }
 }

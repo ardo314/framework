@@ -43,6 +43,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let caps = [
         Capability::Read,
         Capability::Write,
+        Capability::InstallSchema,
         Capability::Execute,
         Capability::Lifecycle,
     ];
@@ -54,7 +55,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 BROWSER,
                 ParticipantKind::Browser,
                 [first, second],
-                [Capability::Read, Capability::Write, Capability::Lifecycle],
+                [
+                    Capability::Read,
+                    Capability::Write,
+                    Capability::InstallSchema,
+                    Capability::Lifecycle,
+                ],
             )?,
             CredentialGrant::new(READ, ParticipantKind::Native, [first], [Capability::Read])?,
         ],

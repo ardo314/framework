@@ -66,3 +66,15 @@ diagnostics.reports[0]!.message = "changed";
 // @ts-expect-error lifecycle snapshots are readonly
 lifecycle.generation = 1n;
 void [generation, running];
+
+await world.installSchemas(["package test:consumer@1.0.0; component value { count: u64 }"]);
+const refreshed: Schemas = await world.refreshSchemas({ timeoutMs: 100 });
+const sources = await world.schemaSources();
+const source: string = sources[0]!.source;
+// @ts-expect-error installation accepts source strings
+await world.installSchemas([new Uint8Array()]);
+// @ts-expect-error refreshed metadata remains readonly
+world.schemas = refreshed;
+// @ts-expect-error returned compiler sources are readonly
+sources[0]!.source = "changed";
+void source;

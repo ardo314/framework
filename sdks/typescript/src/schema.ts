@@ -50,6 +50,10 @@ function packageId(value: unknown): asserts value is string {
   for (const part of match.slice(3, 6)) require(part && (part.length < 20 || (part.length === 20 && part <= "18446744073709551615")));
   require(!match[6] || match[6].split(".").every(part => !/^[0-9]+$/.test(part) || part === "0" || part[0] !== "0"));
 }
+/** Internal metadata checks shared by reflection and compiler-source responses. */
+export function packageMetadata(id: unknown, fingerprint: unknown): readonly [string, string] {
+  packageId(id); require(typeof fingerprint === "string" && HASH.test(fingerprint)); return [id, fingerprint];
+}
 
 /** Canonical serializer for compiler metadata, bounded before concatenation. */
 function canonical(value: unknown, bound: Limits): string {
@@ -120,7 +124,7 @@ export class Schemas {
       const input = rows.map(row => {
         require(Array.isArray(row) && row.length === 3);
         const [id, fingerprint, data] = row;
-        packageId(id); require(typeof fingerprint === "string" && HASH.test(fingerprint));
+        packageMetadata(id, fingerprint);
         require(data instanceof Uint8Array); total += data.length;
         require(total <= bound.maxBytes, "reflection byte limit"); return [id, fingerprint, new Uint8Array(data)] as const;
       });

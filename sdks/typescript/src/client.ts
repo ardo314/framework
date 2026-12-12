@@ -3,13 +3,14 @@ import { decode, encode, limits } from "./cbor.js";
 import type { Limits, Wire } from "./cbor.js";
 import { BusyError, CancelledError, ClosedError, ProtocolError, RemoteError, TimeoutError, ValueError } from "./errors.js";
 import { Schemas } from "./schema.js";
-import type { ReflectionRow } from "./schema.js";
 import { Entity, Scope, ValueCodec } from "./values.js";
 import { array, bytes, check, MAX_ID, uint } from "./protocol.js";
 import { queryPlan, queryResult, relationshipResult } from "./queries.js";
 import type { Query, QueryResult, Relationship } from "./queries.js";
 import { instanceResult, LifecycleAction, lifecycleFields, lifecycleResult } from "./world-state.js";
 import type { Instances, LifecycleStatus } from "./world-state.js";
+import { installBody, installedPackages, reflectionRows, requireExtension, sourceResult } from "./schema-control.js";
+import type { SchemaSource } from "./schema-control.js";
 
 export const Capability = Object.freeze({ Read: 0, Write: 1, InstallSchema: 2, Execute: 3, Lifecycle: 4, Invoke: 5 } as const);
 export type Capability = typeof Capability[keyof typeof Capability];
@@ -22,8 +23,9 @@ export interface ClientOptions extends RequestOptions {
 interface Pending {
   world: bigint | null; operation: number;
   resolve: (value: Wire) => void; reject: (error: Error) => void; cleanup: () => void; validate: ReplyValidator;
+  received: boolean; abandoned: Error | undefined; deadline: number;
 }
-type ReplyValidator = (body: Wire) => void;
+type ReplyValidator = (body: Wire, active: () => void) => void | Promise<void>;
 const PROFILE = "framework-value-cbor-v1", KEY = Symbol("session value");
 function timeout(value: number | undefined, fallback = 10000): number {
   const result = value ?? fallback;
@@ -42,7 +44,7 @@ function validateReply(operation: number, body: Wire): void {
       const fields = array(row, 3); check(typeof fields[0] === "string" && typeof fields[1] === "string"); bytes(fields[2]);
     }
   } else if (operation === 4) uint(body, MAX_ID, true);
-  else if (operation === 5 || operation === 7 || operation === 10 || operation === 12) array(body, 0);
+  else if (operation === 3 || operation === 5 || operation === 7 || operation === 10 || operation === 12) array(body, 0);
   else if (operation === 6) {
     const fields = array(body, 2), value = array(fields[0]); check(value.length <= 1);
     if (value.length) bytes(value[0]); check(bytes(fields[1]).length > 0);
@@ -120,11 +122,11 @@ export class Client {
     if (!this.#ready || !this.#handles.includes(handle)) throw new ValueError("world is not authorized by this session");
     // Cache completed views only: each caller retains its own deadline/cancellation.
     const cached = this.#worlds.get(handle); if (cached) return cached;
-    const rows = array(await this.#request(handle, 2, [], options)).map(row => {
-      const parts = array(row, 3); check(typeof parts[0] === "string" && typeof parts[1] === "string");
-      return [parts[0], parts[1], bytes(parts[2])] as ReflectionRow;
+    let schemas: Schemas | undefined;
+    await this.#request(handle, 2, [], options, async (body, active) => {
+      schemas = await Schemas.fromRows(reflectionRows(body), this.#limits); active();
     });
-    const schemas = await Schemas.fromRows(rows, this.#limits); signal(options.signal);
+    check(schemas); signal(options.signal);
     if (this.#closed) throw new ClosedError("client closed");
     // Concurrent loads must share one identity scope, even if both requested reflection.
     const existing = this.#worlds.get(handle); if (existing) return existing;
@@ -151,11 +153,13 @@ export class Client {
     return await new Promise<Wire>((resolve, reject) => {
       // Cancellation stops the caller's wait, not an already-sent mutation. Keep the
       // correlation/admission slot until the actual reply or disconnect; never replay.
-      const abandon = (error: Error): void => { cleanup(); reject(error); };
+      const abandon = (error: Error): void => { pending.abandoned = error; cleanup(); reject(error); };
       const cancelled = (): void => abandon(new CancelledError("request cancelled"));
       const timer = setTimeout(() => abandon(new TimeoutError("request timed out")), duration);
       const cleanup = (): void => { clearTimeout(timer); options.signal?.removeEventListener("abort", cancelled); };
-      this.#pending.set(id, { world, operation, resolve, reject, cleanup, validate });
+      const pending: Pending = { world, operation, resolve, reject, cleanup, validate, received: false, abandoned: undefined,
+        deadline: performance.now() + duration };
+      this.#pending.set(id, pending);
       options.signal?.addEventListener("abort", cancelled, { once: true });
       try { this.#socket.send(new Uint8Array(frame).buffer); } catch { this.#fail(new ClosedError("send failed")); }
     });
@@ -176,15 +180,36 @@ export class Client {
     }
     check(kind === 1n || kind === 2n);
     const pending = this.#pending.get(id);
-    check(pending && pending.world === world && pending.operation === operation, "reply correlation mismatch");
+    check(pending && !pending.received && pending.world === world && pending.operation === operation, "reply correlation mismatch");
+    pending.received = true;
+    const finish = (error?: Error): void => {
+      if (this.#pending.get(id) !== pending) return;
+      this.#pending.delete(id); pending.cleanup();
+      if (error) pending.reject(error); else pending.resolve(body);
+    };
     // Validate errors before removing their pending entry so malformed replies also reject it.
     let error: RemoteError | undefined;
     if (kind === 2n) {
       const fields = array(body, 2); check(typeof fields[0] === "string" && typeof fields[1] === "string");
       error = new RemoteError(fields[0], fields[1]);
-    } else pending.validate(body);
-    this.#pending.delete(id); pending.cleanup();
-    if (error) pending.reject(error); else pending.resolve(body);
+    } else {
+      const validation = pending.validate(body, () => {
+        if (this.#closed) throw new ClosedError("connection closed");
+        if (pending.abandoned) throw pending.abandoned;
+        if (performance.now() >= pending.deadline) throw new TimeoutError("request timed out");
+      });
+      if (validation !== undefined) {
+        void validation.then(() => finish(), error => {
+          if (this.#pending.get(id) !== pending) return;
+          // A complete wire response can fail asynchronous canonical verification
+          // without publishing metadata or poisoning a previously verified view.
+          if (error instanceof ValueError || error instanceof CancelledError || error instanceof TimeoutError || error instanceof ClosedError) finish(error);
+          else this.#fail(error instanceof ProtocolError ? error : new ProtocolError("invalid server message"));
+        });
+        return;
+      }
+    }
+    finish(error);
   }
 }
 
@@ -201,11 +226,14 @@ export interface ComponentSnapshot { readonly value: Record<string, unknown> | n
 type Request = (operation: number, body: Wire, options?: RequestOptions, validate?: ReplyValidator) => Promise<Wire>;
 /** A reflection snapshot and isolated reference context belonging to one live session. */
 export class World {
-  readonly codec: ValueCodec; readonly scope: Scope; readonly schemas: Schemas; #request: Request;
+  readonly scope: Scope; #codec: ValueCodec; #request: Request;
+  #refreshIssued = 0n; #refreshApplied = 0n;
   constructor(key: typeof KEY, codec: ValueCodec, request: Request) {
     if (key !== KEY) throw new ValueError("world views come from authenticated sessions");
-    this.codec = codec; this.scope = codec.scope; this.schemas = codec.schemas; this.#request = request; Object.freeze(this);
+    this.#codec = codec; this.scope = codec.scope; this.#request = request; Object.freeze(this);
   }
+  get codec(): ValueCodec { return this.#codec; }
+  get schemas(): Schemas { return this.#codec.schemas; }
   entity(id: bigint): Entity { return new Entity(this.scope, id); }
   #entity(entity: Entity): bigint {
     if (!(entity instanceof Entity) || entity.scope !== this.scope) throw new ValueError("entity belongs to a different world/session");
@@ -226,10 +254,11 @@ export class World {
     array(await this.#request(5, [this.#entity(entity)], options), 0);
   }
   async getComponent(entity: Entity, typeId: string, options: RequestOptions = {}): Promise<ComponentSnapshot> {
+    const codec = this.codec;
     const id = this.#entity(entity), fingerprint = this.#component(typeId);
     const result = array(await this.#request(6, [id, typeId, fingerprint], options), 2), value = array(result[0]);
     check(value.length <= 1); const token = bytes(result[1]); check(token.length > 0);
-    return Object.freeze({ value: value.length ? this.codec.decodeComponent(typeId, bytes(value[0])) : null,
+    return Object.freeze({ value: value.length ? codec.decodeComponent(typeId, bytes(value[0])) : null,
       revision: new Revision(KEY, this, entity, typeId, token) });
   }
   async setComponent(entity: Entity, typeId: string, value: unknown, expected?: Revision, options: RequestOptions = {}): Promise<void> {
@@ -243,8 +272,8 @@ export class World {
     check(typeof result === "boolean"); return result;
   }
   async query(query: Query = {}, options: RequestOptions = {}): Promise<QueryResult> {
-    const plan = queryPlan(this.codec, query); let result: QueryResult | undefined;
-    await this.#request(9, plan.body, options, body => { result = queryResult(this.codec, plan.columns, body); });
+    const codec = this.codec, plan = queryPlan(codec, query); let result: QueryResult | undefined;
+    await this.#request(9, plan.body, options, body => { result = queryResult(codec, plan.columns, body); });
     check(result); return result;
   }
   async #relationship(action: bigint, source: Entity, typeId: string, target: Entity, options: RequestOptions): Promise<boolean> {
@@ -260,8 +289,8 @@ export class World {
     return await this.#relationship(1n, source, typeId, target, options);
   }
   async relationships(options: RequestOptions = {}): Promise<readonly Relationship[]> {
-    let result: readonly Relationship[] | undefined;
-    await this.#request(18, [2n, 0n, "", 0n], options, body => { result = relationshipResult(this.codec, body); });
+    const codec = this.codec; let result: readonly Relationship[] | undefined;
+    await this.#request(18, [2n, 0n, "", 0n], options, body => { result = relationshipResult(codec, body); });
     check(result); return result;
   }
   #declaration(typeId: string, kind: "behaviour" | "service" | "system"): string {
@@ -293,8 +322,30 @@ export class World {
     check(result); return result;
   }
   async instances(entity?: Entity, options: RequestOptions = {}): Promise<Instances> {
-    const selected = entity === undefined ? [] : [this.#entity(entity)]; let result: Instances | undefined;
-    await this.#request(19, [selected], options, body => { result = instanceResult(this.codec, entity, body); });
+    const codec = this.codec, selected = entity === undefined ? [] : [this.#entity(entity)]; let result: Instances | undefined;
+    await this.#request(19, [selected], options, body => { result = instanceResult(codec, entity, body); });
+    check(result); return result;
+  }
+  async installSchemas(sources: readonly string[], options: RequestOptions = {}): Promise<void> {
+    await this.#request(3, installBody(sources, this.codec.limits), options);
+  }
+  async schemaSources(options: RequestOptions = {}): Promise<readonly SchemaSource[]> {
+    const codec = this.codec, known = installedPackages(codec.schemas); let result: readonly SchemaSource[] | undefined;
+    await this.#request(33, [], options, body => { result = sourceResult(body, known, codec.limits); });
+    check(result); return result;
+  }
+  async refreshSchemas(options: RequestOptions = {}): Promise<Schemas> {
+    const epoch = ++this.#refreshIssued, codec = this.codec;
+    let result: Schemas | undefined;
+    await this.#request(2, [], options, async (body, active) => {
+      const schemas = await Schemas.fromRows(reflectionRows(body), codec.limits);
+      requireExtension(codec.schemas, schemas); active();
+      if (epoch > this.#refreshApplied) {
+        requireExtension(this.schemas, schemas);
+        this.#codec = new ValueCodec(schemas, this.scope, codec.limits); this.#refreshApplied = epoch;
+      }
+      result = this.schemas;
+    });
     check(result); return result;
   }
 }
