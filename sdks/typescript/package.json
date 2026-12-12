@@ -1,7 +1,7 @@
 {
   "name": "@framework/world-sdk",
   "version": "0.1.0",
-  "description": "Shared Framework schema reflection and ordinary value codec for Node and browsers",
+  "description": "Shared Framework world client, schema reflection and ordinary values for Node and browsers",
   "type": "module",
   "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
   "files": ["dist", "README.md"],

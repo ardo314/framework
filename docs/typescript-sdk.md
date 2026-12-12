@@ -1,9 +1,10 @@
-# Shared TypeScript value core
+# TypeScript SDK
 
 `@framework/world-sdk` is an ESM package for Node 22+ and modern browsers with
 BigInt, Web Crypto, structuredClone, TextEncoder/TextDecoder and DataView support.
-It has no runtime dependencies or Node-specific imports. It implements generated and
-dynamic ordinary values and exact schema reflection. Online world,
+It has no runtime dependencies or Node-specific imports. It implements authenticated
+inline WebSocket sessions, basic world state, generated/dynamic ordinary values and
+exact schema reflection. Queries, declarations, lifecycle operations, invocation,
 execution, subscription/event, stream, HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
@@ -20,6 +21,77 @@ Install that tarball in a consumer project. Import from `@framework/world-sdk` i
 Node or a browser bundler. For native browser ESM, serve the contents of `dist`
 together and import `index.js` by URL; its relative modules must remain adjacent.
 The package has not been published to a registry by this workflow.
+
+## Authenticated world state
+
+Node and browsers use the same `Client` and `World` APIs and the platform's native
+WebSocket. A host supplies the endpoint, bearer credential and authorized world
+handles. Credentials are sent in Hello, never in the URL. The default requested
+capabilities are Read and Write; the host determines the granted intersection.
+Browser credentials and any connection carrying an Origin cannot gain Execute,
+including raw registration attempts with native credentials. Browser hosts must
+allow the application's exact Origin.
+
+```typescript
+import { Client, Capability, RemoteError } from "@framework/world-sdk";
+
+// runtimeUrl and credential come from the embedding application.
+const client = await Client.connect(runtimeUrl, credential, {
+  capabilities: [Capability.Read, Capability.Write],
+  timeoutMs: 10000, maxPending: 32,
+});
+try {
+  const world = await client.world(client.worldHandles[0]!);
+  // This example assumes the host installed test:sdk@1.0.0/counter { value: u64 }.
+  const entity = await world.createEntity();
+  const counter = "test:sdk@1.0.0/counter";
+  const before = await world.getComponent(entity, counter);
+  await world.setComponent(entity, counter, { value: 9007199254740993n }, before.revision);
+  const after = await world.getComponent(entity, counter);
+  console.log(after.value); // { value: 9007199254740993n }
+  await world.removeComponent(entity, counter, after.revision);
+  await world.deleteEntity(entity);
+} catch (error) {
+  if (error instanceof RemoteError) console.error(error.code, error.message);
+  else throw error;
+} finally { client.close(); }
+```
+
+`world(handle)` loads and verifies installed reflection. Repeated/concurrent loads
+share one identity scope; `world.schemas` is a cached reflection snapshot. Installing
+schemas and refreshing this view are not exposed yet. `world.codec` supports the
+same generated value helpers as an offline codec: pass `value.toDynamic()` to
+`setComponent`, or use a generated component's `Value.fromDynamic(read.value,
+world.codec)` after checking the value is present. Generated online adapters remain
+unfinished. A missing component returns `value: null`, with a revision even for
+absence. `removeComponent` returns whether a component was removed.
+
+All entity IDs and world handles are bigint. Create references with
+`world.entity(id)`; another world/session's reference is rejected locally even when
+its numeric ID matches. Revision tokens are opaque and bound to the exact session,
+world, entity and component. Omitting the expected revision writes unconditionally;
+passing a read's revision performs a conditional update. `RemoteError.code` can be
+`revision_conflict` for a stale revision or `revision_handle` for a host-evicted token.
+Read again to obtain a new revision. Closing/reconnecting invalidates old contexts.
+
+Each operation accepts a final `{ timeoutMs, signal }` argument. Deadlines are
+positive integer milliseconds (default 10000); a component write/removal places its
+optional expected revision before that options argument. A deadline or AbortSignal
+ends the caller's wait. An already-sent mutation can still apply. Its correlation
+and admission slot remain occupied until the actual reply or disconnect; the SDK
+never retries/replays requests or reconnects automatically. `BusyError` reports full
+admission or buffered output, `TimeoutError`/`CancelledError` report abandoned waits,
+`ClosedError` reports connection loss, and `ProtocolError` reports malformed wire
+data. Disconnect rejects pending callers. Each session has an independent bounded
+pending table; negotiated host limits can only narrow client limits.
+
+Only `framework-value-cbor-v1` is offered, so values must fit negotiated inline
+frame limits, including envelope overhead. No HTTP transfer profile is advertised.
+Codec `limits` also bound reflection, envelopes and ordinary values (default 1 MiB).
+Session secrets are not exposed. Valid unsolicited lifecycle broadcasts are accepted
+without an observer API; unexpected notification/dispatch families or mismatched
+correlations close the session. Invocation, registration and subscription APIs are
+not exposed by this slice.
 
 ## Generated values
 
@@ -193,8 +265,19 @@ It checks exact versions, nominal wrappers, nested options/results, float widths
 Unicode, reference isolation, metadata integrity/dependencies/cycles, mutable-input
 snapshots and detached byte/metadata outputs. Node adds Buffer-specific copy checks.
 Select an installed Edge/Chrome with `FRAMEWORK_BROWSER_CHANNEL=msedge` or `chrome`.
-CI runs Node 22/24 and Chromium on Windows/Linux. These offline browser checks do not
-claim browser world operations or registration-denial coverage yet.
+CI runs Node 22/24 and Chromium on Windows/Linux.
+
+A loopback Rust runtime with independent native, browser and read-only grants tests
+real authenticated sessions and entity/component writes in Node and browsers. The
+Rust SDK independently verifies both clients' u64 maximum writes. Acceptance covers
+concurrent reflection scope identity, absent/present revision conflicts, read-only
+denial, local cross-world/session/revision rejection and disconnect/reconnect contexts.
+Raw registration/unregistration/lifecycle-report/event-publication attempts verify
+browser credentials cannot execute even without Origin, and browser Origins restrict
+native credentials too. A deterministic faulty peer tests malformed handshakes and
+envelopes, out-of-order replies, wrong correlation, negotiated admission, buffered
+output, late timeout/cancellation replies, disconnect cleanup and lifecycle broadcasts
+in both JavaScript environments. No registration or invocation SDK API is claimed.
 
 The runner also invokes `generate-typescript` on fresh linked/multi-version schemas,
 compiles its output and a consumer with positive/negative type checks, and executes

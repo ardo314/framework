@@ -54,11 +54,12 @@ including independent process loss and replacement. Merge status is tracked in i
 
 ## TypeScript SDK
 
-The [TypeScript SDK value layer](docs/typescript-sdk.md) shares exact schema
-reflection, generated nominal values and ordinary CBOR between Node and browsers,
-including bigint mappings. Generate bindings with `framework-schema generate-typescript`.
-The packed package and generated modules are tested in Node and a real browser
-against shared fixtures. Online SDK operations remain in #22.
+The [TypeScript SDK](docs/typescript-sdk.md) shares authenticated inline world
+connections, entity/component/revision operations, exact reflection, generated values
+and ordinary CBOR between Node and browsers, including bigint mappings. Generate
+bindings with `framework-schema generate-typescript`. The installed package is tested
+in Node and a real browser against shared fixtures and the Rust runtime, including
+server-enforced browser execution denial. The remaining SDK surfaces stay in #22.
 
 ## Local world engine
 

@@ -1,5 +1,5 @@
 // Compiled against the installed package's exports and declaration files.
-import { Named, Schemas, Scope, Some, ValueCodec } from "@framework/world-sdk";
+import { Client, Capability, Named, Schemas, Scope, Some, ValueCodec } from "@framework/world-sdk";
 import type { Declaration, Limits, ValueType } from "@framework/world-sdk";
 
 declare const bundle: unknown;
@@ -19,3 +19,15 @@ const invalid: ValueType = { kind: "primitive", value: "u128" };
 // @ts-expect-error world handles are lossless bigint values
 new Scope(1);
 void invalid;
+
+declare const runtimeUrl: string, credential: string;
+const client = await Client.connect(runtimeUrl, credential, { capabilities: [Capability.Read, Capability.Write], maxPending: 4 });
+const world = await client.world(1n), entity = await world.createEntity();
+const snapshot = await world.getComponent(entity, "test:sdk@1.0.0/counter");
+await world.setComponent(entity, "test:sdk@1.0.0/counter", { value: 1n }, snapshot.revision);
+await world.removeComponent(entity, "test:sdk@1.0.0/counter", snapshot.revision, { signal: new AbortController().signal });
+// @ts-expect-error authorized world handles are bigint
+await client.world(1);
+// @ts-expect-error component revisions must come from a read
+await world.setComponent(entity, "test:sdk@1.0.0/counter", { value: 1n }, new Uint8Array());
+client.close();
