@@ -6,7 +6,9 @@ import { Schemas } from "./schema.js";
 import { Entity, Scope, ValueCodec } from "./values.js";
 import { array, bytes, check, MAX_ID, uint } from "./protocol.js";
 import { queryPlan, queryResult, relationshipResult } from "./queries.js";
-import type { Query, QueryResult, Relationship } from "./queries.js";
+import type { Projection, Query, QueryResult, Relationship } from "./queries.js";
+import { componentType } from "./bindings.js";
+import type { ComponentBinding, ComponentType } from "./bindings.js";
 import { instanceResult, LifecycleAction, lifecycleFields, lifecycleResult } from "./world-state.js";
 import type { Instances, LifecycleStatus } from "./world-state.js";
 import { installBody, installedPackages, reflectionRows, requireExtension, sourceResult } from "./schema-control.js";
@@ -222,7 +224,7 @@ export class Revision {
     revisions.set(this, { world, entity, typeId, token: new Uint8Array(token) }); Object.freeze(this);
   }
 }
-export interface ComponentSnapshot { readonly value: Record<string, unknown> | null; readonly revision: Revision; }
+export interface ComponentSnapshot<T = Record<string, unknown>> { readonly value: T | null; readonly revision: Revision; }
 type Request = (operation: number, body: Wire, options?: RequestOptions, validate?: ReplyValidator) => Promise<Wire>;
 /** A reflection snapshot and isolated reference context belonging to one live session. */
 export class World {
@@ -253,27 +255,36 @@ export class World {
   async deleteEntity(entity: Entity, options: RequestOptions = {}): Promise<void> {
     array(await this.#request(5, [this.#entity(entity)], options), 0);
   }
-  async getComponent(entity: Entity, typeId: string, options: RequestOptions = {}): Promise<ComponentSnapshot> {
-    const codec = this.codec;
+  getComponent<T extends ComponentBinding>(entity: Entity, type: ComponentType<T>, options?: RequestOptions): Promise<ComponentSnapshot<T>>;
+  getComponent(entity: Entity, typeId: string, options?: RequestOptions): Promise<ComponentSnapshot>;
+  async getComponent(entity: Entity, type: string | ComponentType, options: RequestOptions = {}): Promise<ComponentSnapshot<unknown>> {
+    const codec = this.codec, binding = typeof type === "string" ? undefined : componentType(type, codec);
+    const typeId = binding ? binding.TYPE_ID : type as string;
     const id = this.#entity(entity), fingerprint = this.#component(typeId);
     const result = array(await this.#request(6, [id, typeId, fingerprint], options), 2), value = array(result[0]);
     check(value.length <= 1); const token = bytes(result[1]); check(token.length > 0);
-    return Object.freeze({ value: value.length ? codec.decodeComponent(typeId, bytes(value[0])) : null,
+    return Object.freeze({ value: value.length ? (binding ? binding._bindings.decode(binding, codec, bytes(value[0]))
+      : codec.decodeComponent(typeId, bytes(value[0]))) : null,
       revision: new Revision(KEY, this, entity, typeId, token) });
   }
-  async setComponent(entity: Entity, typeId: string, value: unknown, expected?: Revision, options: RequestOptions = {}): Promise<void> {
+  setComponent<T extends ComponentBinding>(entity: Entity, type: ComponentType<T>, value: NoInfer<T>, expected?: Revision, options?: RequestOptions): Promise<void>;
+  setComponent(entity: Entity, typeId: string, value: unknown, expected?: Revision, options?: RequestOptions): Promise<void>;
+  async setComponent(entity: Entity, type: string | ComponentType, value: unknown, expected?: Revision, options: RequestOptions = {}): Promise<void> {
+    const codec = this.codec, binding = typeof type === "string" ? undefined : componentType(type, codec);
+    const typeId = binding ? binding.TYPE_ID : type as string;
     const id = this.#entity(entity), fingerprint = this.#component(typeId), revision = this.#expected(entity, typeId, expected);
-    const data = this.codec.encodeComponent(typeId, value);
+    const data = binding ? binding._bindings.encodeComponent(binding, value as ComponentBinding, codec) : codec.encodeComponent(typeId, value);
     array(await this.#request(7, [id, typeId, fingerprint, data, revision], options), 0);
   }
-  async removeComponent(entity: Entity, typeId: string, expected?: Revision, options: RequestOptions = {}): Promise<boolean> {
+  async removeComponent(entity: Entity, type: string | ComponentType, expected?: Revision, options: RequestOptions = {}): Promise<boolean> {
+    const binding = typeof type === "string" ? undefined : componentType(type, this.codec), typeId = binding ? binding.TYPE_ID : type as string;
     const id = this.#entity(entity), fingerprint = this.#component(typeId), revision = this.#expected(entity, typeId, expected);
     const result = await this.#request(8, [id, typeId, fingerprint, revision], options);
     check(typeof result === "boolean"); return result;
   }
-  async query(query: Query = {}, options: RequestOptions = {}): Promise<QueryResult> {
-    const codec = this.codec, plan = queryPlan(codec, query); let result: QueryResult | undefined;
-    await this.#request(9, plan.body, options, body => { result = queryResult(codec, plan.columns, body); });
+  async query<const P extends readonly Projection[] = readonly []>(query: Query<P> = {}, options: RequestOptions = {}): Promise<QueryResult<P>> {
+    const codec = this.codec, plan = queryPlan(codec, query); let result: QueryResult<P> | undefined;
+    await this.#request(9, plan.body, options, body => { result = queryResult<P>(codec, plan, body); });
     check(result); return result;
   }
   async #relationship(action: bigint, source: Entity, typeId: string, target: Entity, options: RequestOptions): Promise<boolean> {

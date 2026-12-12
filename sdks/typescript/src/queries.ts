@@ -4,6 +4,8 @@ import { ValueError } from "./errors.js";
 import { array, bytes, check, uint } from "./protocol.js";
 import { Entity, ValueCodec } from "./values.js";
 import type { Declaration } from "./schema.js";
+import { componentType } from "./bindings.js";
+import type { ComponentType } from "./bindings.js";
 
 export interface Presence { readonly kind: "component" | "behaviour" | "interface"; readonly typeId: string; }
 export const Presence = Object.freeze({
@@ -20,14 +22,17 @@ export interface EntityFilter {
 }
 export interface RelationshipStep { readonly typeId: string; readonly incoming?: boolean; }
 export interface RelationshipMatch { readonly path: readonly RelationshipStep[]; readonly target?: EntityFilter; }
-export interface Query {
+export type Projection = string | ComponentType;
+export type ProjectionValue<P extends Projection> = P extends ComponentType<infer T> ? T : Record<string, unknown>;
+export type ProjectedValues<P extends readonly Projection[]> = { readonly [K in keyof P]: ProjectionValue<P[K]> | null };
+export interface Query<P extends readonly Projection[] = readonly Projection[]> {
   readonly filter?: EntityFilter;
-  readonly project?: readonly string[];
+  readonly project?: P;
   readonly related?: readonly RelationshipMatch[];
 }
 export interface ComponentColumn { readonly typeId: string; readonly fingerprint: string; }
-export interface QueryRow { readonly entity: Entity; readonly components: readonly (Record<string, unknown> | null)[]; }
-export interface QueryResult { readonly columns: readonly ComponentColumn[]; readonly rows: readonly QueryRow[]; }
+export interface QueryRow<P extends readonly Projection[] = readonly string[]> { readonly entity: Entity; readonly components: ProjectedValues<P>; }
+export interface QueryResult<P extends readonly Projection[] = readonly string[]> { readonly columns: readonly ComponentColumn[]; readonly rows: readonly QueryRow<P>[]; }
 export interface Relationship { readonly source: Entity; readonly typeId: string; readonly target: Entity; }
 
 function require(condition: unknown, message = "invalid query plan"): asserts condition {
@@ -38,7 +43,8 @@ function object(value: unknown, keys: readonly string[]): void {
   require(Object.keys(value).every(key => keys.includes(key)), "unknown query field");
 }
 /** Snapshot all caller-owned plan objects before asynchronous I/O. */
-export function queryPlan(codec: ValueCodec, query: Query): { body: Wire; columns: readonly ComponentColumn[] } {
+export interface QueryPlan { body: Wire; columns: readonly ComponentColumn[]; bindings: readonly (ComponentType | undefined)[]; }
+export function queryPlan(codec: ValueCodec, query: Query): QueryPlan {
   let work = codec.limits.maxItems;
   const take = (count = 1): void => { work -= count; require(work >= 0, "query plan work limit"); };
   const list = <T>(value: readonly T[]): readonly T[] => {
@@ -68,7 +74,12 @@ export function queryPlan(codec: ValueCodec, query: Query): { body: Wire; column
   };
   object(query, ["filter", "project", "related"]);
   const root = filter(query.filter === undefined ? {} : query.filter);
-  const columns = list(query.project === undefined ? [] : query.project).map(typeId => {
+  const bindings: (ComponentType | undefined)[] = [];
+  const verified = new Map<Projection, ComponentType>();
+  const columns = list(query.project === undefined ? [] : query.project).map(projection => {
+    const binding = typeof projection === "string" ? undefined : verified.get(projection) ?? componentType(projection, codec);
+    if (binding) verified.set(projection, binding);
+    bindings.push(binding); const typeId = binding ? binding.TYPE_ID : projection as string;
     declaration(typeId, "component"); return Object.freeze({ typeId, fingerprint: codec.schemas.fingerprint(typeId) });
   });
   const paths = list(query.related === undefined ? [] : query.related).map(match => {
@@ -80,11 +91,12 @@ export function queryPlan(codec: ValueCodec, query: Query): { body: Wire; column
     });
     return [steps, filter(match.target === undefined ? {} : match.target)];
   });
-  return { body: [root, columns.map(column => [column.typeId, column.fingerprint]), paths], columns: Object.freeze(columns) };
+  return { body: [root, columns.map(column => [column.typeId, column.fingerprint]), paths], columns: Object.freeze(columns), bindings: Object.freeze(bindings) };
 }
 
 /** Validate exact echoed columns and ordered unique roots before exposing any row. */
-export function queryResult(codec: ValueCodec, columns: readonly ComponentColumn[], body: Wire): QueryResult {
+export function queryResult<P extends readonly Projection[]>(codec: ValueCodec, plan: QueryPlan, body: Wire): QueryResult<P> {
+  const { columns, bindings } = plan;
   const fields = array(body, 2), echoed = array(fields[0], columns.length);
   echoed.forEach((value, index) => {
     const column = array(value, 2), expected = columns[index]!;
@@ -95,11 +107,13 @@ export function queryResult(codec: ValueCodec, columns: readonly ComponentColumn
     const row = array(value, 2), id = uint(row[0]); check(id > previous, "query roots must be unique and ascending"); previous = id;
     const cells = array(row[1], columns.length).map((cell, index) => {
       const optional = array(cell); check(optional.length <= 1);
-      return optional.length ? codec.decodeComponent(columns[index]!.typeId, bytes(optional[0])) : null;
+      if (!optional.length) return null;
+      const binding = bindings[index];
+      return binding ? binding._bindings.decode(binding, codec, bytes(optional[0])) : codec.decodeComponent(columns[index]!.typeId, bytes(optional[0]));
     });
     return Object.freeze({ entity: new Entity(codec.scope, id), components: Object.freeze(cells) });
   });
-  return Object.freeze({ columns, rows: Object.freeze(rows) });
+  return Object.freeze({ columns, rows: Object.freeze(rows) }) as unknown as QueryResult<P>;
 }
 
 export function relationshipResult(codec: ValueCodec, body: Wire): readonly Relationship[] {

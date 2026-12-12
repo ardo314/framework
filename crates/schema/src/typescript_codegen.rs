@@ -116,13 +116,14 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
                         }
                     })
                     .collect();
-                let (properties, mapping) = record_properties(&fields, &paths);
+                let (properties, mapping) = record_properties(&fields, &paths, true);
                 emit_class(
                     &mut output,
                     "Value",
                     &declaration.id,
                     package.fingerprint(),
                     &properties,
+                    true,
                 );
                 registrations.push((format!("{path}.Value"), mapping));
             }
@@ -138,6 +139,7 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
                             .map(|f| (f.name.as_str(), &f.value))
                             .collect::<Vec<_>>(),
                         &paths,
+                        false,
                     ),
                     MemberKind::Alias { value } => (
                         vec![("value".into(), annotation(value, &paths))],
@@ -174,6 +176,7 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
                     &format!("{}/{}", declaration.id, member.name),
                     package.fingerprint(),
                     &properties,
+                    false,
                 );
                 registrations.push((format!("{path}.{name}"), mapping));
             }
@@ -209,14 +212,20 @@ fn identifier(name: &str) -> String {
 fn record_properties(
     fields: &[(&str, &ValueType)],
     paths: &BTreeMap<String, String>,
+    component: bool,
 ) -> (Vec<(String, String)>, String) {
+    let reserved: &[&str] = if component {
+        &["constructor", "toDynamic", "encode", "set"]
+    } else {
+        &["constructor", "toDynamic", "encode"]
+    };
     let names = rust_names::allocate(
         fields.iter().map(|(name, _)| {
             let pascal = rust_names::camel(name);
             let camel = format!("{}{}", pascal[..1].to_ascii_lowercase(), &pascal[1..]);
             ((*name).into(), camel)
         }),
-        &["constructor", "toDynamic", "encode"],
+        reserved,
         true,
     );
     let properties = fields
@@ -240,8 +249,14 @@ fn emit_class(
     id: &str,
     fingerprint: &str,
     properties: &[(String, String)],
+    component: bool,
 ) {
-    writeln!(output, "    export class {name} extends _fw.ValueBinding {{\n      static readonly TYPE_ID = {};\n      static readonly PACKAGE_FINGERPRINT = {};\n      static readonly _bindings = _BINDINGS;\n      declare private readonly __nominal: void;", literal(id), literal(fingerprint)).unwrap();
+    let base = if component {
+        "ComponentBinding"
+    } else {
+        "ValueBinding"
+    };
+    writeln!(output, "    export class {name} extends _fw.{base} {{\n      static readonly TYPE_ID = {};\n      static readonly PACKAGE_FINGERPRINT = {};\n      static readonly _bindings = _BINDINGS;\n      declare private readonly __nominal: void;", literal(id), literal(fingerprint)).unwrap();
     for (property, ty) in properties {
         writeln!(output, "      declare readonly {property}: {ty};").unwrap();
     }

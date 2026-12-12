@@ -2,7 +2,7 @@ export { FrameworkError, ProtocolError, ValueError, ClosedError, BusyError, Time
 export { Capability, Client, World, Revision } from "./client.js";
 export type { ClientOptions, RequestOptions, ComponentSnapshot } from "./client.js";
 export { Presence } from "./queries.js";
-export type { EntityFilter, RelationshipStep, RelationshipMatch, Query, ComponentColumn, QueryRow, QueryResult, Relationship } from "./queries.js";
+export type { EntityFilter, RelationshipStep, RelationshipMatch, Query, ComponentColumn, QueryRow, QueryResult, Relationship, Projection, ProjectionValue, ProjectedValues } from "./queries.js";
 export { WorldState, LifecycleAction, Availability, PluginState } from "./world-state.js";
 export type { LifecycleStatus, LifecycleReport, BehaviourInstance, SingletonInstance, Instances } from "./world-state.js";
 export type { SchemaSource } from "./schema-control.js";
@@ -11,5 +11,5 @@ export type { Limits } from "./cbor.js";
 export { Schemas } from "./schema.js";
 export type { CanonicalSchema, Declaration, Definition, Field, Member, Primitive, ReflectionRow, ValueType } from "./schema.js";
 export { Behaviour, Blob, Entity, Named, Result, Scope, Service, Some, ValueCodec, Variant } from "./values.js";
-export { Bindings, ValueBinding, initializeValue } from "./bindings.js";
-export type { BindingType, Bytes, ConstructorFields, EmptyFields, Flags, List } from "./bindings.js";
+export { Bindings, ValueBinding, ComponentBinding, initializeValue } from "./bindings.js";
+export type { BindingType, ComponentType, Bytes, ConstructorFields, EmptyFields, Flags, List } from "./bindings.js";
