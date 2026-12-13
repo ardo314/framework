@@ -90,6 +90,20 @@
 #event-status[data-kind=error] {
   color:#a12727;
 }
+#stream-status, #stream-channels p {
+  overflow-wrap:anywhere;
+}
+#stream-channels fieldset {
+  min-width:0;
+  margin:16px 0;
+  border:1px solid var(--line);
+}
+#stream-channels textarea {
+  height:100px;
+}
+#stream-channels button {
+  margin:8px 8px 8px 0;
+}
 #invoke-status[data-kind=framework], #invoke-status[data-kind=client], #invoke-status[data-kind=input], #invoke-status[data-kind=display] {
   color:#a12727;
 }

@@ -1,8 +1,9 @@
-/** Finite reflection UI. Execution and contract validation remain public SDK operations. */
-import { CancelledError, Named, RemoteError, Result, TimeoutError, ValueError } from "@framework/world-sdk";
-import type { Definition, Member, ValueType, World } from "@framework/world-sdk";
-import { formatValue, parseValue, TEXT_LIMIT } from "./values.js";
+/** Reflected calls. Execution and contract validation remain public SDK operations. */
+import { CancelledError, Named, RemoteError, Result, StreamError, TimeoutError, ValueError } from "@framework/world-sdk";
+import type { Definition, Member, StreamValue, ValueType, World } from "@framework/world-sdk";
+import { formatCallValue, formatValue, parseCallValue, parseValue, TEXT_LIMIT } from "./values.js";
 import { EntityDraft } from "./entity-draft.js";
+import { StreamPanel } from "./stream-ui.js";
 type Method = Extract<Member, { kind: "function" }>;
 interface ReflectedMethod { readonly member: Method; readonly origin: string; readonly finite: boolean; }
 function node<T extends HTMLElement>(id: string): T {
@@ -62,7 +63,8 @@ export class InvocationPanel {
     node("invoke-cancel").onclick = () => this.#pending?.abort();
   }
   #say(text: string, kind = "info"): void { node("invoke-status").textContent = text; node("invoke-status").dataset.kind = kind; }
-  #abandon(): void { this.#selection++; this.#pending?.abort(); this.#pending = undefined; node("invoke-result").textContent = ""; this.#say(""); }
+  #abandon(): void { this.#selection++; this.#pending?.abort(); this.#pending = undefined; node("invoke-result").textContent = ""; this.#clearStreams(); this.#say(""); }
+  #clearStreams(): void { node("invoke-streams").hidden = true; for (const id of ["stream-channels", "stream-log", "stream-count", "stream-status"]) node(id).replaceChildren(); }
   bind(world: World | undefined, invoke: boolean): void {
     this.#epoch++; this.#abandon(); this.#world = world; this.#invoke = invoke; this.#entityDraft.reset();
     this.#target.replaceChildren(); node("invoke-entities").replaceChildren();
@@ -97,7 +99,7 @@ export class InvocationPanel {
     this.#abandon(); this.#arguments.value = "[]"; const description = this.#methods.get(this.#method.value);
     node("invoke-origin").textContent = description ? `Declared on ${description.origin} · concrete fingerprint ${this.#world!.schemas.fingerprint(this.#target.value)}` : "No callable methods on this target.";
     node("invoke-signature").textContent = description ? JSON.stringify(description.member, null, 2) : "";
-    if (description && !description.finite) this.#say("Stream-bearing method discovered. Stream invocation controls remain unfinished; this view invokes finite methods only.");
+    if (description && !description.finite) this.#say('Stream-bearing method. Use {"stream":"1"} for new input handles. Send or read items explicitly after invocation.');
     this.#controls();
   }
   #entityId(): bigint {
@@ -109,23 +111,40 @@ export class InvocationPanel {
     let entity = true; if (behaviour) { try { this.#entityId(); } catch { entity = false; } }
     const deadline = this.#deadline.valueAsNumber, validDeadline = Number.isSafeInteger(deadline) && deadline >= 1 && deadline <= 60000;
     this.#target.disabled = !connected || !this.#target.options.length; this.#method.disabled = !connected || !this.#method.options.length;
-    this.#entity.disabled = !behaviour; this.#arguments.disabled = !connected || !this.#invoke || pending || !description?.finite;
+    this.#entity.disabled = !behaviour; this.#arguments.disabled = !connected || !this.#invoke || pending || !description;
     this.#deadline.disabled = !connected || !this.#invoke || pending;
-    node<HTMLButtonElement>("invoke-call").disabled = !connected || !this.#invoke || pending || !description?.finite || !entity || !validDeadline;
+    node<HTMLButtonElement>("invoke-call").disabled = !connected || !this.#invoke || pending || !description || !entity || !validDeadline;
     node<HTMLButtonElement>("invoke-cancel").disabled = !pending;
   }
   async #call(): Promise<void> {
     const world = this.#world, epoch = this.#epoch, selected = this.#selection, description = this.#methods.get(this.#method.value);
-    if (!world || !this.#invoke || this.#pending || !description?.finite) return;
+    if (!world || !this.#invoke || this.#pending || !description) return;
     const member = description.member, target = this.#target.value, parameters: ValueType = { kind: "tuple", value: member.parameters.map(p => p.value) };
-    let args: unknown, entity: bigint | undefined; const deadline = this.#deadline.valueAsNumber;
+    let args: unknown, streams: readonly StreamValue[] = [], entity: bigint | undefined; const deadline = this.#deadline.valueAsNumber;
     try {
       if (!Number.isSafeInteger(deadline) || deadline < 1 || deadline > 60000) throw new ValueError("Deadline must be 1..60000 milliseconds.");
-      if (world.schemas.declaration(target).kind === "behaviour") entity = this.#entityId(); args = parseValue(world, parameters, this.#arguments.value);
+      if (world.schemas.declaration(target).kind === "behaviour") entity = this.#entityId();
+      if (description.finite) args = parseValue(world, parameters, this.#arguments.value);
+      else { const value = parseCallValue(world, parameters, this.#arguments.value); args = value.value; streams = value.streams; }
     } catch (error) { this.#say(`Input error: ${error instanceof Error ? error.message : String(error)}`, "input"); return; }
-    const pending = new AbortController(); this.#pending = pending; this.#controls(); node("invoke-result").textContent = ""; this.#say("Calling native implementation…");
+    const pending = new AbortController(); this.#pending = pending; this.#controls(); this.#clearStreams(); node("invoke-result").textContent = ""; this.#say("Calling native implementation…");
     const valid = (): boolean => epoch === this.#epoch && selected === this.#selection && this.#pending === pending;
     try {
+      if (!description.finite) {
+        const call = world.callable(target, entity === undefined ? undefined : world.entity(entity)).start(member.name, args as readonly unknown[], { signal: pending.signal, deadlineMs: deadline, timeoutMs: deadline + 2000 });
+        const panel = new StreamPanel(world, call, valid), scope = await panel.open(streams), result = await call.result;
+        if (!valid()) return;
+        let displayFailed = false, arm: boolean | undefined;
+        try {
+          const value = formatCallValue(world, member.result ?? { kind: "tuple", value: [] }, result); panel.add(false, value.streams); node("invoke-result").textContent = value.text;
+          arm = domainArm(world, member.result, result);
+          this.#say(arm === false ? "Application result: error arm (method returned; stream scope may remain active)." : arm === true ? "Application result: ok arm (method returned; stream scope may remain active)." : "Method returned; stream scope may remain active.", arm === false ? "domain" : "success");
+        } catch (error) { displayFailed = true; this.#say(`Method returned; result display failed. Canceling stream scope: ${error instanceof Error ? error.message : String(error)}`, "display"); void call.cancel(); }
+        const reason = await scope.ended();
+        if (valid() && reason === "completed" && !displayFailed) this.#say(arm === false ? "Application result: error arm (the stream invocation completed)." : arm === true ? "Application result: ok arm (the stream invocation completed)." : "Completed · stream invocation.", arm === false ? "domain" : "success");
+        if (valid() && reason !== "completed" && !displayFailed) this.#say(`Stream invocation ended: ${reason}. No replay or resume.`, "canceled");
+        return;
+      }
       const result = await world.callable(target, entity === undefined ? undefined : world.entity(entity)).call(member.name, args as readonly unknown[], { signal: pending.signal, deadlineMs: deadline, timeoutMs: deadline + 2000 });
       if (!valid()) return;
       try {
@@ -138,6 +157,7 @@ export class InvocationPanel {
       if (error instanceof RemoteError) this.#say(`Framework failure (${error.code}): ${error.message}`, "framework");
       else if (error instanceof CancelledError) this.#say("Call canceled. Cancellation is cooperative; effects may already have occurred.", "canceled");
       else if (error instanceof TimeoutError) this.#say("Transport timeout. Outcome is uncertain; inspect state before retrying.", "transport");
+      else if (error instanceof StreamError) this.#say(`Stream invocation ended: ${error.reason}. No replay or resume.`, "canceled");
       else this.#say(`Client failure: ${error instanceof Error ? error.message : String(error)}`, "client");
     } finally { if (valid()) { this.#pending = undefined; this.#controls(); } }
   }

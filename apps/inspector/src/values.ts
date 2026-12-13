@@ -1,6 +1,6 @@
 /** Lossless editor notation. Schema meaning and validation remain in the public SDK. */
-import { Behaviour, Blob, Entity, Named, Result, Service, Some, ValueError, Variant } from "@framework/world-sdk";
-import type { Definition, Field, ValueType, World } from "@framework/world-sdk";
+import { Behaviour, Blob, CallValueCodec, Entity, Named, Result, Service, Some, ValueError, Variant } from "@framework/world-sdk";
+import type { CallValue, Definition, Field, StreamValue, ValueType, World } from "@framework/world-sdk";
 export const TEXT_LIMIT = 2 * 1024 * 1024;
 function require(condition: unknown, message = "Value does not match the editor notation."): asserts condition { if (!condition) throw new ValueError(message); }
 function object(value: unknown, names: readonly string[]): Record<string, unknown> {
@@ -13,7 +13,7 @@ function bytes(value: unknown): Uint8Array {
   return Uint8Array.from(value.match(/../g) ?? [], v => parseInt(v, 16));
 }
 function hex(value: Uint8Array): string { require(value.length <= TEXT_LIMIT / 2, "Bytes exceed the editor text limit."); return Array.from(value, b => b.toString(16).padStart(2, "0")).join(""); }
-function convert(world: World, reading: boolean, shape: ValueType | readonly Field[], input: unknown): unknown {
+function convert(world: World, reading: boolean, shape: ValueType | readonly Field[], input: unknown, streams?: StreamValue[]): unknown {
   let work = 32768, textBudget = TEXT_LIMIT;
   const text = (size: number): void => { textBudget -= size; require(textBudget >= 0, "Value exceeds the editor text limit."); };
   const fields = (shape: readonly Field[], value: unknown, depth: number): unknown => {
@@ -76,7 +76,13 @@ function convert(world: World, reading: boolean, shape: ValueType | readonly Fie
         const arm = ok ? type.value.ok : type.value.error; const mapped = arm ? walk(arm, payload, depth + 1) : (require(payload === null), null);
         return reading ? { [ok ? "ok" : "error"]: mapped } : new Result(ok, mapped);
       }
-      case "stream": throw new ValueError("Stream values require the streaming invocation UI.");
+      case "stream": {
+        require(streams, "Stream values require the streaming invocation UI.");
+        const id = reading ? value : integer(object(value, ["stream"]).stream);
+        require(typeof id === "bigint" && id > 0n && id < 1n << 64n, "Stream handles must be positive 64-bit decimal IDs.");
+        require(streams.length < 16, "Stream declaration display limit exceeded."); streams.push({ id, element: type.value });
+        return reading ? { stream: id.toString() } : id;
+      }
     }
   };
   return "kind" in shape ? walk(shape, input, 0) : fields(shape, input, 0);
@@ -96,4 +102,14 @@ export function parseValue(world: World, type: ValueType, text: string): unknown
 }
 export function formatValue(world: World, type: ValueType, value: unknown): string {
   const text = JSON.stringify(convert(world, true, type, value), null, 2); require(text.length <= TEXT_LIMIT, "Value exceeds the editor text limit."); return text;
+}
+export function parseCallValue(world: World, type: ValueType, text: string): CallValue {
+  require(text.length <= TEXT_LIMIT, "Value exceeds the editor text limit.");
+  let value: unknown; try { value = JSON.parse(text); } catch { throw new ValueError("Enter valid JSON using the reflected value notation."); }
+  const mapped = convert(world, false, type, value, []), codec = new CallValueCodec(world.schemas, world.scope, { ...world.codec.limits, maxBytes: TEXT_LIMIT * 2 });
+  return codec.decode(type, codec.encode(type, mapped));
+}
+export function formatCallValue(world: World, type: ValueType, value: unknown): { text: string; streams: readonly StreamValue[] } {
+  const streams: StreamValue[] = [], text = JSON.stringify(convert(world, true, type, value, streams), null, 2);
+  require(text.length <= TEXT_LIMIT, "Value exceeds the editor text limit."); return { text, streams };
 }

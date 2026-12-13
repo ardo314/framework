@@ -86,7 +86,7 @@ export async function runInvocation({ page, world, other, url, connect, waitText
     await select("device", "identity"); await page.locator("#invoke-entity").fill("1"); await outcome("Completed · finite result"); assert.equal(await page.locator("#invoke-result").textContent(), '"1"');
     await page.locator("#invoke-entity").fill("18446744073709551615"); await outcome("Framework failure");
     await select("absent", "identity"); await outcome("Framework failure");
-    await select("streaming-worker", "input"); await waitText("#invoke-status", "Stream-bearing method discovered"); assert.equal(await page.locator("#invoke-call").isEnabled(), false);
+    await select("streaming-worker", "input"); await waitText("#invoke-status", "Stream-bearing method."); assert.equal(await page.locator("#invoke-call").isEnabled(), true);
     await select("worker", "wait"); let waiting = calls.filter(c => c.method === "wait").length;
     await page.locator("#invoke-call").click(); await waitUntil(() => calls.filter(c => c.method === "wait").length > waiting); await page.locator("#invoke-cancel").click(); await waitText("#invoke-status", "Call canceled"); await waitUntil(() => canceled.length > 0);
     await page.locator("#invoke-deadline").fill("100"); await outcome("Framework failure (deadline_exceeded)"); await page.locator("#invoke-deadline").fill("30000");
