@@ -105,7 +105,21 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
                 for edition in (1, 2):
                     scoped = self.types.values.Asset(entity=scoped.entity, content=scoped.content,
                                                     payload=scoped.payload, edition=edition)
-                    async with await target.start_call("process", (scoped,)) as call:
+                    try:
+                        call = await target.start_call("process", (scoped,))
+                    except BusyError:
+                        # Bounded operation metadata only: never arguments, payloads or credentials.
+                        pending = [(identity, operation,
+                                    "control" if identity in caller._control_pending else
+                                    "stream" if identity in caller._stream_pending else "ordinary")
+                                   for identity, (_, operation, _) in list(caller._pending.items())[:16]]
+                        self.fail(f"Mixed call admission failed: edition={edition}, pending={pending}, "
+                                  f"scopes={len(caller._streams.scopes)}, "
+                                  f"queued stream controls={len(caller._streams.controls)}, "
+                                  f"queued execution controls={caller._execution.controls.qsize()}, "
+                                  f"HTTP operations={sum(caller._http.active.values())}, "
+                                  f"downloads={len(caller._downloads)}")
+                    async with call:
                         scope = await call.streams()
                         output = await call.wait()  # Large metadata and a live stream share one result.
                         self.assertEqual(output.asset, scoped)

@@ -78,6 +78,7 @@ class Client:
         self._limits = cbor.Limits(max_bytes=config.max_message_bytes)
         self._pending_limit = config.max_pending
         self._pending = {}
+        self._control_pending = set()
         self._stream_pending = set()
         self._stream_slots = asyncio.Semaphore(config.stream_pending)
         self._send_lock = asyncio.Lock()
@@ -166,6 +167,7 @@ class Client:
                          else ClosedError("connection ended; operation outcome may be unknown"))
                 future.set_exception(error)
         self._pending.clear()
+        self._control_pending.clear()
         for _ in self._stream_pending:
             self._stream_slots.release()
         self._stream_pending.clear()
@@ -238,8 +240,12 @@ class Client:
                             control=False, on_start=None, stream=False, slot=None, body=None):
         async with self._send_lock:
             self._check()
-            if not stream and len(self._pending) - len(self._stream_pending) >= self._pending_limit + int(control):
-                raise BusyError("pending request limit")
+            if not stream:
+                # The serialized control worker owns one reserved slot. A delayed
+                # control reply must not consume an otherwise free ordinary slot.
+                ordinary = len(self._pending) - len(self._stream_pending) - len(self._control_pending)
+                if (control and self._control_pending) or (not control and ordinary >= self._pending_limit):
+                    raise BusyError("pending request limit")
             request_id = self._next_id
             data = cbor.encode([1, 0, cbor.uint(request_id), [] if world is None else [world],
                                 wire_operation, encoded_body], self._limits)
@@ -248,6 +254,8 @@ class Client:
             if on_start is not None:
                 on_start(request_id)
             self._pending[request_id] = (world, operation, future)
+            if control:
+                self._control_pending.add(request_id)
             if stream:
                 self._stream_pending.add(request_id)
                 slot[0] = True
@@ -260,6 +268,14 @@ class Client:
                 await self.close()
                 raise
         return request_id, future
+
+    def _release_request(self, request_id):
+        entry = self._pending.pop(request_id, None)
+        self._control_pending.discard(request_id)
+        if request_id in self._stream_pending:
+            self._stream_pending.remove(request_id)
+            self._stream_slots.release()
+        return entry
 
     async def _request(self, world, operation, body, *, control=False, stream=False):
         _, future = await self._start_request(world, operation, body, control=control, stream=stream)
@@ -328,10 +344,7 @@ class Client:
                     error = RemoteError(cbor.text(code), cbor.text(message))
                 self._subscriptions.reply(world, operation, request_id, decoded, kind == 2)
                 self._streams.reply(world, operation, request_id, decoded, kind == 2)
-                self._pending.pop(request_id)
-                if request_id in self._stream_pending:
-                    self._stream_pending.remove(request_id)
-                    self._stream_slots.release()
+                self._release_request(request_id)
                 if not future.done():
                     if kind == 2:
                         future.set_exception(error)
@@ -377,7 +390,7 @@ class Client:
             else:
                 _, _, future = self._pending[identity]
                 self._streams.reply(world, operation, identity, decoded, False)
-                self._pending.pop(identity)
+                self._release_request(identity)
                 if not future.done():
                     future.set_result(decoded)
         except asyncio.CancelledError:
@@ -390,7 +403,7 @@ class Client:
                 except Exception:
                     self._abort(ClosedError("dispatch download failed"))
             else:
-                entry = self._pending.pop(identity, None)
+                entry = self._release_request(identity)
                 self._streams.reply(world, operation, identity, [], True)
                 if entry is not None and not entry[2].done():
                     entry[2].set_exception(error)

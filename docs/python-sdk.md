@@ -191,6 +191,10 @@ or dropping an unfinished call while the loop runs queues CancelCall. Call cance
 does not undo mutations or side effects. Remote late results cannot revive a retired
 wait. Request slots remain occupied until reply/teardown; a separate bounded control
 queue and one reserved request slot allow cancellation at full ordinary capacity.
+That reserved slot is counted independently: a delayed credit/finish/cancel reply
+does not occupy an ordinary slot, including after a stream's terminal notification.
+Both classes remain admitted until their reply or connection teardown, even if a
+local waiter is canceled; a control reply cannot admit work beyond the ordinary limit.
 
 `Config.max_incoming` and `max_registrations` default to 64 each. A full incoming
 dispatch table, invalid dispatch correlation or failed control/completion transport
