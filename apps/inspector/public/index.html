@@ -140,6 +140,13 @@
 <label class="editor-label">Arguments JSON (positional array)<textarea id="invoke-arguments" spellcheck="false" disabled>[]</textarea></label>
 <div class="actions"><label>Deadline in milliseconds (1–60000)<input id="invoke-deadline" type="number" min="1" max="60000" value="30000" disabled></label><button id="invoke-call" disabled>Invoke method</button><button id="invoke-cancel" disabled>Cancel call</button></div>
 <p id="invoke-status" role="status" aria-live="polite"></p><pre id="invoke-result"></pre>
+<section id="invoke-streams" hidden>
+<h3>Invocation streams</h3>
+<p class="hint">Handles use {"stream":"1"} in JSON and belong only to this call and producer. IDs cannot be reused after retirement. Send typed input items, close/fail inputs, or read outputs one item at a time. Nested handles create new controls. An unfinished stream keeps the invocation and its deadline active after the method returns.</p>
+<p id="stream-status" role="status" aria-live="polite"></p><div id="stream-channels"></div>
+<p class="hint">Displayed output keeps at most 100 items and 256 KiB UTF-8 payload text. Older entries are removed by display limits. An undisplayable item cancels the invocation. Cancellation, deadline, world stop or disconnect ends streams; there is no replay or resume.</p>
+<p id="stream-count" class="hint"></p><div id="stream-log"></div>
+</section>
 </section>
 <section id="events" hidden>
 <div class="heading"><h2>Application events</h2><span class="tag">LIVE ONLY</span></div>

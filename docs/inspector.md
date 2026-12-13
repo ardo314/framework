@@ -66,7 +66,7 @@ stable code. If a live feed loses continuity or the connection closes, the inspe
 invalidates retained state and disables editing. Reconnect for a fresh snapshot;
 pending writes are never replayed.
 
-## Reflected finite invocation
+## Reflected invocation
 
 Invoke discovers concrete service and behaviour targets and their inherited methods
 from public schema reflection. Systems and interfaces are not concrete call targets.
@@ -107,9 +107,40 @@ argument draft while canceling old work. World/connection changes discard drafts
 Late replies cannot replace another target or world's result. Requests are never
 replayed after reconnect; inspect state before retrying an uncertain outcome.
 
-Stream-bearing methods, including streams nested behind aliases/containers, are
-discovered and labeled but disabled in this finite invocation slice. Stream controls
-and final inspector acceptance remain tracked in #23.
+### Stream-bearing methods
+
+Stream-bearing methods, including streams nested behind aliases/containers, use the
+public SDK's transient call-value boundary. Represent a new input handle as
+`{"stream":"1"}` inside its reflected value shape. The ID is a positive quoted
+64-bit decimal, unique for that producer throughout one invocation, including retired
+handles. Output IDs use an independent producer namespace. Numeric IDs have no
+authority outside their original call/world/session and cannot restore old endpoints.
+The ordinary component/event value notation continues to reject streams.
+
+Invoke admits a stream scope, then shows input controls as handles open. Send item
+accepts one schema-directed JSON value; Close input sends EOF; Fail input sends an
+explicit reason of at most 256 UTF-8 bytes. Input errors preserve the draft. A send
+may wait for receiver credit; its controls stay disabled while pending. Cancel call
+remains available to end a blocked operation. Each output has a Read next button:
+one click consumes one item or EOF, preserving bounded SDK receiver credit. The UI
+does not automatically drain outputs. Payloads retain the lossless notation above;
+stream producer failures are shown separately from item parsing errors and framework
+invocation errors. Nested handles in arguments, results and stream items create
+additional input/output controls. A parent EOF does not finish its child streams.
+
+The method result can arrive while streams remain live. Its application ok/error arm
+is independent of the scope terminal reason. Cancel and the original deadline remain
+active until scope termination; pause permits admitted streams to continue, while
+stop/cancel/deadline/disconnect end them. Context changes fence/cancel old work and
+clear controls/results; nothing is replayed or resumed after reconnect.
+
+At most 16 total handles are shown per invocation, matching the public SDK bound.
+Output display retains at most 100 items and 256 KiB UTF-8 payload text, reporting
+removal of older entries separately from delivery. Existing value traversal/text
+bounds apply. If a received item or method result cannot be displayed, the UI reports
+the display failure and cancels the invocation so hidden handles cannot remain live.
+These are replaceable browser display limits; transport delivery/lifetime policy is
+unchanged. Acceptance and review status are tracked in #23.
 
 ## Live application events
 
@@ -272,8 +303,9 @@ Install Playwright Chromium first (`npx --prefix apps/inspector playwright insta
 chromium`), or set `FRAMEWORK_BROWSER_CHANNEL=msedge` to use installed Edge. The
 suite starts a Rust static host and a separate real runtime with two worlds, then
 checks browser edits, conflicting writes, live discovery, schema refresh, read-only
-access, connection loss, lossless notation and desktop/mobile layout. No external
+access, connection loss, lossless notation, reflected finite/streamed calls, typed
+events and desktop/mobile layout. No external
 runtime or credential is needed. Screenshots are written to ignored
 `apps/inspector/artifacts/`.
 
-The remaining inspector scope is tracked in [issue #23](https://github.com/ardo314/framework/issues/23).
+Acceptance and continuation are tracked in [issue #23](https://github.com/ardo314/framework/issues/23).
