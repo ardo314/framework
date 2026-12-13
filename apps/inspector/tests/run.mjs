@@ -10,6 +10,7 @@ import { formatComponent, parseComponent } from "../dist/values.js";
 import { runSchemaWorkflows } from "./schema-workflows.mjs";
 import { runEntityActions } from "./entity-actions.mjs";
 import { runRelationships } from "./relationships.mjs";
+import { runRuntimeControls } from "./runtime-controls.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const executable = name => path.join(root, "target/debug", name + (process.platform === "win32" ? ".exe" : ""));
@@ -30,7 +31,7 @@ try {
   const url = await start(executable("examples/fixture"), [origin]);
   for (const route of ["/sdk/node.js", "/Cargo.toml", "/app/main.ts", "/sdk/client.js/extra", "/missing"]) assert.equal((await fetch(origin + route)).status, 404);
   const pageResponse = await fetch(origin); assert.equal(pageResponse.headers.get("cache-control"), "no-store");
-  client = await Client.connect(url, "inspector-native-test-credential-00000001", { capabilities: [0, 1, 2, 3] });
+  client = await Client.connect(url, "inspector-native-test-credential-00000001", { capabilities: [0, 1, 2, 3, 4] });
   const world = await client.world(1n), other = await client.world(2n), counter = "test:inspector@1.0.0/counter", algebra = "test:inspector@1.0.0/algebra";
   const notation = { alias: "18446744073709551615", record: { x: "Infinity" }, mode: "active", access: ["write", "read"], choice: { case: "count", value: "1" }, optional: { some: null }, result: { ok: "99" }, bytes: "00ff", items: ["-9223372036854775808"], pair: [123, "text"], owner: "1", content: "00".repeat(32), worker: { entity: "1", typeId: "test:inspector@1.0.0/worker" }, service: { typeId: "test:inspector@1.0.0/helper" }, number: "NaN" };
   const parsed = parseComponent(world, algebra, JSON.stringify(notation));
@@ -56,9 +57,9 @@ try {
     try { await page.waitForFunction(text => document.querySelector("#editor").value.includes(text), text); }
     catch (error) { console.error("Editor UI:", await page.locator("#message").textContent(), await page.locator("#edit-status").textContent(), await page.locator("#status").textContent(), "Page errors:", errors); throw error; }
   };
-  const connect = async (token, readOnly = false, install = false) => {
+  const connect = async (token, readOnly = false, install = false, lifecycle = false) => {
     await page.locator("#endpoint").fill(url); await page.locator("#credential").fill(token); await page.locator("#readonly").setChecked(readOnly);
-    if (!readOnly) await page.locator("#allow-install").setChecked(install);
+    if (!readOnly) { await page.locator("#allow-install").setChecked(install); await page.locator("#allow-lifecycle").setChecked(lifecycle); }
     await page.locator("#connect").click();
     try { await waitText("#message", "Connected. Choose"); } catch (error) { console.error("Connection UI:", await page.locator("#message").textContent(), "Page errors:", errors); throw error; }
     assert.equal(await page.locator("#credential").inputValue(), "");
@@ -100,6 +101,7 @@ try {
   await runSchemaWorkflows({ page, world, other, url, connect, waitText });
   await runEntityActions({ page, world, other, connect, waitText });
   await runRelationships({ page, world, other, connect, waitText });
+  await runRuntimeControls({ page, world, other, url, connect, waitText });
   // An abrupt runtime loss must invalidate retained state and disable all editing.
   children[1].kill(); await waitText("#status", "Continuity lost"); assert.equal(await page.locator("#workspace").isVisible(), false); assert.equal(await page.locator("#save").isEnabled(), false);
   assert.deepEqual(errors, []); console.log("Inspector: lossless values, browser editing/conflicts, live discovery, world isolation, reflection refresh, read-only access, disconnect and responsive layout passed.");

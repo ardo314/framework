@@ -1,17 +1,20 @@
 import { Client, Capability, LifecycleAction, RemoteError } from "@framework/world-sdk";
-import type { World, ComponentSnapshot } from "@framework/world-sdk";
+import type { World, ComponentSnapshot, LifecycleStatus } from "@framework/world-sdk";
 import { formatComponent, parseComponent, TEXT_LIMIT } from "./values.js";
 import { SchemaPanel } from "./schema-ui.js";
 import { RelationshipPanel } from "./relationship-ui.js";
+import { RuntimePanel } from "./runtime-ui.js";
 
 function el<T extends HTMLElement>(id: string): T { const node = document.getElementById(id); if (!node) throw new Error(`Missing UI element: ${id}`); return node as T; }
 const endpoint = el<HTMLInputElement>("endpoint"), credential = el<HTMLInputElement>("credential"), readOnly = el<HTMLInputElement>("readonly");
 const worlds = el<HTMLSelectElement>("world"), component = el<HTMLSelectElement>("component"), editor = el<HTMLTextAreaElement>("editor");
 const save = el<HTMLButtonElement>("save"), reload = el<HTMLButtonElement>("reload"), filter = el<HTMLInputElement>("filter");
 const allowInstall = el<HTMLInputElement>("allow-install");
+const allowLifecycle = el<HTMLInputElement>("allow-lifecycle");
 const createEntity = el<HTMLButtonElement>("entity-create"), deleteEntity = el<HTMLButtonElement>("entity-delete"), removeComponent = el<HTMLButtonElement>("component-remove");
-const schemaPanel = new SchemaPanel(current => { if (current === world) renderSchemas(current); });
+const schemaPanel = new SchemaPanel(current => { if (current === world) { const generation = epoch; renderSchemas(current); void observeInstances(current, generation).catch(error => { if (generation === epoch && current === world) fail(error); }); } });
 const relationshipPanel = new RelationshipPanel(subscribe, error => { clearWorld(); el("status").textContent = "Continuity lost"; fail(error); });
+const runtimePanel = new RuntimePanel();
 editor.maxLength = TEXT_LIMIT;
 let client: Client | undefined, world: World | undefined, epoch = 0, selection = 0, entityId: bigint | undefined;
 let snapshot: ComponentSnapshot | undefined, canWrite = false, busy = false, baseText = "", entityIds: bigint[] = [];
@@ -19,6 +22,7 @@ let creating = false;
 let worldRequest: AbortController | undefined, componentRequest: AbortController | undefined;
 type Feed = { close(): Promise<boolean> };
 let feeds: Feed[] = [], selectedFeed: Feed | undefined;
+let instanceFeed: Feed | undefined, instanceGeneration = 0;
 let subscriptions: Promise<void> = Promise.resolve();
 // Abandoning a subscription handshake closes the SDK session: its server-side ID
 // must be received before it can be safely unsubscribed. Drain stale handshakes,
@@ -44,8 +48,8 @@ function controls(): void {
 }
 function closeFeed(feed: Feed | undefined): void { if (feed) void feed.close().catch(() => {}); }
 function clearSelection(): void { selection++; componentRequest?.abort(); componentRequest = undefined; closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; entityId = undefined; busy = false; editor.value = ""; component.disabled = true; el("entity-title").textContent = "Select an entity"; el("edit-status").textContent = ""; el("fields").textContent = ""; el("presence").textContent = "Choose an entity and component to inspect its fields."; controls(); }
-function clearWorld(): void { epoch++; worldRequest?.abort(); worldRequest = undefined; creating = false; world = undefined; clearSelection(); entityIds = []; renderEntities(); feeds.forEach(closeFeed); feeds = []; schemaPanel.bind(undefined, false); relationshipPanel.bind(undefined, false); el("workspace").hidden = true; }
-function connectionOptions(locked: boolean): void { readOnly.disabled = locked; allowInstall.disabled = locked || readOnly.checked; }
+function clearWorld(): void { epoch++; instanceGeneration++; closeFeed(instanceFeed); instanceFeed = undefined; worldRequest?.abort(); worldRequest = undefined; creating = false; world = undefined; clearSelection(); entityIds = []; renderEntities(); feeds.forEach(closeFeed); feeds = []; schemaPanel.bind(undefined, false); relationshipPanel.bind(undefined, false); runtimePanel.bind(undefined, false, false); el("workspace").hidden = true; }
+function connectionOptions(locked: boolean): void { readOnly.disabled = locked; allowInstall.disabled = allowLifecycle.disabled = locked || readOnly.checked; }
 function disconnect(): void { clearWorld(); client?.close(); client = undefined; connectionOptions(false); el("status").textContent = "Disconnected"; el<HTMLButtonElement>("disconnect").disabled = true; el<HTMLButtonElement>("connect").disabled = false; message("Disconnected. Connect again to obtain fresh state."); }
 async function consume<T>(feed: AsyncIterable<T> & Feed, valid: () => boolean, update: (value: T) => void): Promise<void> {
   try { for await (const value of feed) { if (!valid()) break; update(value); } if (valid()) throw new Error("Live observation ended. Reconnect for fresh state."); }
@@ -62,6 +66,7 @@ function renderEntities(): void {
 }
 function renderSchemas(current: World): void {
   relationshipPanel.schemas();
+  runtimePanel.schemas();
   const declarations = current.schemas.packages.flatMap(p => p.declarations);
   const previous = component.value; component.replaceChildren();
   for (const d of declarations.filter(d => d.kind === "component")) { const option = document.createElement("option"); option.value = d.id; option.textContent = d.id; component.append(option); }
@@ -102,19 +107,28 @@ async function chooseWorld(): Promise<void> {
   const request = new AbortController(); worldRequest = request;
   try {
     const current = await session.world(BigInt(worlds.value), { signal: request.signal }); if (generation !== epoch || session !== client) return;
-    world = current; el("workspace").hidden = false; renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema)); relationshipPanel.bind(current, canWrite); controls();
+    world = current; el("workspace").hidden = false; renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema)); relationshipPanel.bind(current, canWrite); runtimePanel.bind(current, canWrite, session.capabilities.includes(Capability.Lifecycle)); controls();
     const valid = (): boolean => generation === epoch && current === world;
     const entities = await subscribe(valid, () => current.subscribeQuery()); if (!valid() || !entities) { closeFeed(entities); return; } feeds.push(entities);
-    const updateEntities = (): void => { entityIds = entities.current?.rows.map(r => r.entity.id) ?? []; if (entityId !== undefined && !entityIds.includes(entityId)) clearSelection(); renderEntities(); relationshipPanel.entities(entityIds); };
+    const updateEntities = (): void => { entityIds = entities.current?.rows.map(r => r.entity.id) ?? []; if (entityId !== undefined && !entityIds.includes(entityId)) clearSelection(); renderEntities(); relationshipPanel.entities(entityIds); runtimePanel.entities(entityIds); };
     updateEntities(); void consume(entities, valid, updateEntities);
     const lifecycle = current.observeLifecycle(); feeds.push(lifecycle);
-    const showLifecycle = (status: { state: number; generation: bigint }): void => { el("lifecycle").textContent = `${["Inactive", "Running", "Paused"][status.state] ?? "Unknown"} · generation ${status.generation}`; };
+    const showLifecycle = (status: LifecycleStatus): void => runtimePanel.status(status);
     void consume(lifecycle, valid, showLifecycle);
     const status = await current.lifecycle(LifecycleAction.Inspect, { signal: request.signal }); if (!valid()) return; showLifecycle(lifecycle.current ?? status);
-    const instances = await subscribe(valid, () => current.subscribeInstances()); if (!valid() || !instances) { closeFeed(instances); return; } feeds.push(instances);
-    const showInstances = (): void => { el("instances").textContent = JSON.stringify(instances.current, (key, value: unknown) => key === "scope" ? undefined : key === "availability" ? (value === 2 ? "Available" : "Unavailable") : key === "status" ? ["Pending", "Ready", "Failed"][Number(value)] : typeof value === "bigint" ? value.toString() : value, 2); };
-    showInstances(); void consume(instances, valid, showInstances); message("Connected. Choose an entity, browse schemas or inspect runtime availability.");
+    await observeInstances(current, generation); if (valid()) message("Connected. Choose an entity, browse schemas or inspect runtime availability.");
   } catch (error) { if (generation === epoch) { clearWorld(); fail(error); } }
+}
+async function observeInstances(current: World, generation: number): Promise<void> {
+  const serial = ++instanceGeneration, previous = instanceFeed; instanceFeed = undefined;
+  const valid = (): boolean => generation === epoch && current === world && serial === instanceGeneration;
+  try {
+    // A feed's reflection snapshot is immutable. Fence it before observing new types.
+    if (previous) await previous.close(); if (!valid()) return;
+    const instances = await subscribe(valid, () => current.subscribeInstances()); if (!valid() || !instances) { closeFeed(instances); return; } instanceFeed = instances;
+    const show = (): void => { runtimePanel.instances(instances.current); el("instances").textContent = JSON.stringify(instances.current, (key, value: unknown) => key === "scope" ? undefined : key === "availability" ? (value === 2 ? "Available" : "Unavailable") : key === "status" ? ["Pending", "Ready", "Failed"][Number(value)] : typeof value === "bigint" ? value.toString() : value, 2); };
+    show(); void consume(instances, valid, show);
+  } catch (error) { if (valid()) { clearWorld(); el("status").textContent = "Continuity lost"; fail(error); } throw error; }
 }
 el<HTMLFormElement>("connect-form").onsubmit = async event => {
   event.preventDefault(); disconnect(); const token = credential.value; credential.value = ""; const generation = epoch;
@@ -122,6 +136,7 @@ el<HTMLFormElement>("connect-form").onsubmit = async event => {
   try {
     const capabilities: Capability[] = readOnly.checked ? [Capability.Read] : [Capability.Read, Capability.Write];
     if (!readOnly.checked && allowInstall.checked) capabilities.push(Capability.InstallSchema);
+    if (!readOnly.checked && allowLifecycle.checked) capabilities.push(Capability.Lifecycle);
     const session = await Client.connect(endpoint.value, token, { capabilities });
     if (generation !== epoch) { session.close(); return; } client = session; canWrite = session.capabilities.includes(Capability.Write);
     worlds.replaceChildren(); for (const handle of session.worldHandles) { const option = document.createElement("option"); option.value = handle.toString(); option.textContent = `World ${handle}`; worlds.append(option); }
@@ -129,7 +144,7 @@ el<HTMLFormElement>("connect-form").onsubmit = async event => {
     await chooseWorld();
   } catch (error) { if (generation === epoch) { el<HTMLButtonElement>("connect").disabled = false; connectionOptions(false); fail(error); } }
 };
-readOnly.onchange = () => { if (readOnly.checked) allowInstall.checked = false; allowInstall.disabled = readOnly.checked; };
+readOnly.onchange = () => { if (readOnly.checked) allowInstall.checked = allowLifecycle.checked = false; allowInstall.disabled = allowLifecycle.disabled = readOnly.checked; };
 worlds.onchange = () => { void chooseWorld(); }; el("disconnect").onclick = disconnect; component.onchange = () => { void loadComponent(); }; filter.oninput = renderEntities;
 reload.onclick = () => { void loadComponent(); };
 createEntity.onclick = async () => {
@@ -182,7 +197,7 @@ save.onclick = async () => {
   finally { if (epoch === generation && selection === selected) { busy = false; controls(); } }
 };
 el("refresh").onclick = async () => { const current = world, generation = epoch; if (!current) return;
-  try { await current.refreshSchemas(); if (generation !== epoch) return; renderSchemas(current); message("Schema snapshot refreshed. Component drafts are preserved."); }
+  try { await current.refreshSchemas(); if (generation !== epoch) return; renderSchemas(current); await observeInstances(current, generation); if (generation === epoch) message("Schema snapshot refreshed. Component drafts are preserved."); }
   catch (error) { if (generation === epoch) fail(error); }
 };
 for (const tab of document.querySelectorAll<HTMLButtonElement>("[data-view]")) tab.onclick = () => {

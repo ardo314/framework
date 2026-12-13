@@ -71,6 +71,12 @@
 #relationship-status.error {
   color:#a12727;
 }
+#runtime-status, #runtime-reports p {
+  overflow-wrap:anywhere;
+}
+#runtime-status.error {
+  color:#a12727;
+}
 nav {
   flex-wrap:wrap;
 }

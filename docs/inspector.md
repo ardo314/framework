@@ -22,7 +22,9 @@ Configure the runtime's `ServerConfig.allowed_origins` with the page's **exact
 origin**, including scheme and port. Supply a Browser credential scoped to the
 worlds you want to inspect. The inspector requests Read and Write, or just Read
 when “Read only” is checked. “Allow schema installation” additionally requests
-InstallSchema at connection time; the credential must grant it. It never requests Execute, registers implementations,
+InstallSchema at connection time; “Allow lifecycle changes” requests Lifecycle.
+The credential must grant each requested capability. Read only clears both options.
+Connection options stay fixed until disconnect. The inspector never requests Execute, registers implementations,
 or uses the Node SDK entry point. The credential field clears when connecting;
 credentials are not written to browser storage or URLs. Use `wss://` for remote
 connections, and serve the page over HTTPS when required by browser mixed-content
@@ -62,6 +64,37 @@ and cooperative reports through live observations. Framework errors include thei
 stable code. If a live feed loses continuity or the connection closes, the inspector
 invalidates retained state and disables editing. Reconnect for a fresh snapshot;
 pending writes are never replayed.
+
+## Runtime declarations and lifecycle
+
+Runtime lists behaviour attachments, service/system declarations, registration
+availability and cooperative plugin reports. Availability describes registration;
+it does not imply the world is Running or its owner is Ready. Report messages are
+rendered as text and remain assertions made by plugins, not proof of device state.
+
+With Write permission, select a kind and reflected concrete type to attach a
+behaviour to an entity or declare a service/system singleton. IDs use positive
+64-bit decimal text. Creation is idempotent and does not register code. Declaring a
+system does not schedule or execute it. Removing a
+row requires confirmation of its type, entity (if applicable) and world. A current
+implementation registration can reject removal; input and instance data are retained.
+Declarations remain editable in every lifecycle state. Reflection refresh restarts
+the instance observation with the updated schema snapshot, so new executable types
+can be declared without reconnecting or rebuilding. Component drafts are preserved.
+
+Start/resume, Pause and Stop require the explicit Lifecycle connection option and
+a credential granting that capability. Start is immediate; plugins acknowledge
+independently, without a global readiness barrier. Pause blocks new admissions and
+permits admitted work to drain. Stop confirms cooperative cancellation of existing
+work and preserves world data, declarations and registrations. Pausing an inactive
+world is disabled; the runtime still validates races with peer transitions. Controls
+and reports follow live status; older reply generations cannot replace newer state.
+Read-only sessions retain inspection and cannot declare, remove or change state.
+
+Already-sent declarations, removals and lifecycle requests retain their captured
+world and are never retargeted or replayed on reconnect. Late replies cannot repaint
+a new world. Framework errors preserve input; inspect state before retrying an
+unknown outcome. Loss of instance/lifecycle continuity invalidates the inspector.
 
 ## Relationships
 

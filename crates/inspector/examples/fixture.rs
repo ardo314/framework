@@ -36,6 +36,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         store,
         vec![
             CredentialGrant::new(
+                "inspector-browser-lifecycle-credential-01",
+                ParticipantKind::Browser,
+                [first, second],
+                [Capability::Read, Capability::Write, Capability::Lifecycle],
+            )?,
+            CredentialGrant::new(
                 "inspector-browser-schema-credential-00001",
                 ParticipantKind::Browser,
                 [first, second],
@@ -66,6 +72,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Capability::Write,
                     Capability::InstallSchema,
                     Capability::Execute,
+                    Capability::Lifecycle,
                 ],
             )?,
         ],
