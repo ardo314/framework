@@ -150,6 +150,7 @@ dependencies = [
  "framework-schema",
  "framework-transport",
  "serde_json",
+ "sha2",
  "thiserror",
  "tokio",
 ]

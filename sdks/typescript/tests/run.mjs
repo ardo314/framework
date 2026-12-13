@@ -27,6 +27,8 @@ import { runStreams } from "./streams.mjs";
 import { runStreamEdges } from "./streams-peer.mjs";
 import { startStreamOwner, runNodeStreamExtra } from "./node-streams.mjs";
 import { runGeneratedStreams } from "./generated-streams.mjs";
+import { runBlobEdges } from "./blobs-peer.mjs";
+import { runBlobs } from "./blobs.mjs";
 import { runTransferEdges } from "./transfers-peer.mjs";
 import { runTransfers, startTransferOwner } from "./transfers.mjs";
 import { runCalleeEdges } from "./stream-callee-peer.mjs";
@@ -105,6 +107,9 @@ try {
   console.log(`Node transient call values: ${callValues.checks} assertions; ${rustCalls.length} Rust decode/re-encode cases`);
   const streamEdges = await runStreamEdges(sdk, cbor, bundle);
   console.log(`Node stream boundaries: ${streamEdges.checks} assertions`);
+  const { Sha256 } = await import(pathToFileURL(path.join(directory, "node_modules/@framework/world-sdk/dist/sha256.js")).href);
+  const blobEdges = await runBlobEdges(sdk, cbor, bundle, Sha256);
+  console.log(`Node blob boundaries: ${blobEdges.checks} assertions`);
   const transferEdges = await runTransferEdges(sdk, cbor, bundle, native);
   console.log(`Node HTTP boundaries: ${transferEdges.checks} shared; ${transferEdges.nativeChecks} native assertions`);
   const calleeEdges = await runCalleeEdges(sdk, native, cbor, bundle);
@@ -142,6 +147,8 @@ try {
   routes.set("/call-values.mjs", ["text/javascript", await readFile(new URL("call-values.mjs", import.meta.url))]);
   routes.set("/generated-streams.mjs", ["text/javascript", await readFile(new URL("generated-streams.mjs", import.meta.url))]);
   routes.set("/transfers-peer.mjs", ["text/javascript", await readFile(new URL("transfers-peer.mjs", import.meta.url))]);
+  routes.set("/blobs-peer.mjs", ["text/javascript", await readFile(new URL("blobs-peer.mjs", import.meta.url))]);
+  routes.set("/blobs.mjs", ["text/javascript", await readFile(new URL("blobs.mjs", import.meta.url))]);
   routes.set("/transfers.mjs", ["text/javascript", await readFile(new URL("transfers.mjs", import.meta.url))]);
   routes.set("/streams.mjs", ["text/javascript", await readFile(new URL("streams.mjs", import.meta.url))]);
   routes.set("/streams-peer.mjs", ["text/javascript", await readFile(new URL("streams-peer.mjs", import.meta.url))]);
@@ -159,7 +166,7 @@ try {
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
   execFileSync("cargo", ["build", "--quiet", "-p", "framework-sdk", "--example", "typescript_conformance"], { cwd: root, stdio: "inherit" });
-  host = spawn("cargo", ["run", "--quiet", "-p", "framework-sdk", "--example", "typescript_conformance", "--", origin],
+  host = spawn("cargo", ["run", "--quiet", "-p", "framework-sdk", "--example", "typescript_conformance", "--", origin, path.join(directory, "blob-content")],
     { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
   let hostOutput = "";
   host.stderr.on("data", data => { hostError = (hostError + data).slice(-65536); });
@@ -172,6 +179,8 @@ try {
     host.once("exit", code => { clearTimeout(timer); reject(new Error(`Rust host exited ${code}: ${hostError}`)); });
   });
   assert.match(runtimeUrl, /^ws:\/\/127\.0\.0\.1:\d+\/v1\/ws$/);
+  const blobResult = await runBlobs(sdk, generated, runtimeUrl, NATIVE_TOKEN, 1n);
+  console.log(`Node durable blobs: ${blobResult.checks} assertions; independent Rust content verified`);
   const onlineResult = await runOnline(sdk, runtimeUrl, NATIVE_TOKEN, 1n);
   console.log(`Node real-runtime sessions/state: ${onlineResult.checks} assertions`);
   const queryResult = await runQueries(sdk, runtimeUrl, NATIVE_TOKEN, 1n);
@@ -284,6 +293,18 @@ try {
   });
   assert.deepEqual(browserStreamEdges, streamEdges); assert.deepEqual(errors, []);
   console.log(`Browser stream boundaries: ${browserStreamEdges.checks} assertions`);
+  const browserBlobEdges = await page.evaluate(async () => {
+    const { runBlobEdges } = await import("/blobs-peer.mjs"), { Sha256 } = await import("/sdk/sha256.js");
+    return await runBlobEdges(await import("/sdk/index.js"), await import("/sdk/cbor.js"), await (await fetch("/bundle.json")).json(), Sha256);
+  });
+  assert.deepEqual(browserBlobEdges, blobEdges); assert.deepEqual(errors, []); console.log(`Browser blob boundaries: ${browserBlobEdges.checks} assertions`);
+  const browserBlobs = await page.evaluate(async runtimeUrl => {
+    const { runBlobs } = await import("/blobs.mjs");
+    return await runBlobs(await import("/sdk/index.js"), await import("/generated/generated.js"), runtimeUrl,
+      "typescript-conformance-browser-credential-00001", 2n);
+  }, runtimeUrl);
+  assert.deepEqual(browserBlobs, blobResult); assert.deepEqual(errors, []);
+  console.log(`Browser durable blobs: ${browserBlobs.checks} assertions; independent Rust content verified`);
   const browserOnline = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), { runOnline, BROWSER_TOKEN, runBrowserRestrictions } = await import("/online.mjs");
     const online = await runOnline(sdk, runtimeUrl, BROWSER_TOKEN, 2n);

@@ -156,6 +156,18 @@ impl Server {
                     .options(|| async { StatusCode::NO_CONTENT }),
             )
             .route(
+                "/v1/blobs/{world}/{digest}/uploads/{token}",
+                axum::routing::post(crate::blobs::begin)
+                    .put(crate::blobs::append)
+                    .delete(crate::blobs::cancel)
+                    .options(|| async { StatusCode::NO_CONTENT }),
+            )
+            .route(
+                "/v1/blobs/{world}/{digest}/uploads/{token}/finish",
+                axum::routing::post(crate::blobs::finish)
+                    .options(|| async { StatusCode::NO_CONTENT }),
+            )
+            .route(
                 "/v1/transfers/{token}",
                 get(crate::bulk::download)
                     .put(crate::bulk::upload)

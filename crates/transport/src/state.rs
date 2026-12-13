@@ -236,6 +236,7 @@ impl State {
 
 pub(crate) struct Host {
     pub persistence_active: AtomicBool,
+    pub blob_uploads: crate::blobs::Uploads,
     pub blobs: Option<Arc<Mutex<framework_runtime_core::BlobStore>>>,
     pub transfers: Arc<crate::bulk::Transfers>,
     pub state: Mutex<State>,
@@ -282,6 +283,7 @@ impl Host {
         let (shutdown, _) = watch::channel(false);
         Ok(Self {
             persistence_active: AtomicBool::new(false),
+            blob_uploads: Default::default(),
             blobs: None,
             transfers: transfers.clone(),
             state: Mutex::new(State {

@@ -88,3 +88,17 @@ await Client.connect(runtimeUrl, credential, { httpTransfers: "yes" });
 // @ts-expect-error HTTP transfer status is readonly
 httpFailure.status = 200;
 void status;
+
+async function* blobChunks(): AsyncGenerator<Uint8Array> { yield new Uint8Array(32); }
+const content = await world.blobs.upload(blobChunks(), { length: 32n, sha256: new Uint8Array(32) });
+const range = await world.blobs.readRange(content, 0n, 32);
+const blobTotal: bigint = range.total;
+const blobData: Uint8Array = range.data;
+for await (const chunk of world.blobs.read(content)) { const data: Uint8Array = chunk; void data; }
+// @ts-expect-error blob lengths preserve u64 integer precision
+await world.blobs.upload(blobChunks(), { length: 32, sha256: new Uint8Array(32) });
+// @ts-expect-error blob range offsets use bigint
+await world.blobs.readRange(content, 0);
+// @ts-expect-error blob limits preserve u64 precision
+await Client.connect(runtimeUrl, credential, { maxBlobBytes: 123 });
+void [blobTotal, blobData];

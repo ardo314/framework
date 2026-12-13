@@ -1,11 +1,11 @@
-/** Session-owned finite invocation bodies; no retries, redirects or durable authority. */
+/** Bounded session-authenticated HTTP and finite invocation bodies; no retries or redirects. */
 import type { Limits, Wire } from "./cbor.js";
 import { decode, encode } from "./cbor.js";
 import type { RequestOptions } from "./client.js";
-import { BusyError, CancelledError, ClosedError, HttpError, ProtocolError, TimeoutError } from "./errors.js";
+import { BusyError, CancelledError, ClosedError, HttpError, ProtocolError, TimeoutError, ValueError } from "./errors.js";
 import { array, bytes, check, uint } from "./protocol.js";
 export const HTTP_PROFILE = "framework-value-cbor-v1+http-v1", BULK = 0x8000;
-const hex = (value: Uint8Array): string => Array.from(value, b => b.toString(16).padStart(2, "0")).join("");
+export const hex = (value: Uint8Array): string => Array.from(value, b => b.toString(16).padStart(2, "0")).join("");
 async function digest(value: Uint8Array): Promise<string> { return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(value).buffer))); }
 export interface Prepared { readonly operation: number; readonly body: Uint8Array; readonly token: Uint8Array; }
 export class Transfers {
@@ -20,7 +20,9 @@ export class Transfers {
     const fields = array(value, 2), token = bytes(fields[0]); check(token.length === 24, "invalid HTTP transfer token");
     return { token, size: Number(uint(fields[1], BigInt(this.#max), true)) };
   }
-  async #run<T>(options: RequestOptions, work: (controller: AbortController) => Promise<T>): Promise<T> {
+  async run<T>(options: RequestOptions, work: (controller: AbortController) => Promise<T>): Promise<T> {
+    if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) throw new ValueError("invalid abort signal");
+    if (!Number.isSafeInteger(options.timeoutMs ?? this.#timeout) || (options.timeoutMs ?? this.#timeout) < 1 || (options.timeoutMs ?? this.#timeout) > 0x7fffffff) throw new ValueError("invalid request timeout");
     if (this.#closed) throw new ClosedError("client closed");
     if (options.signal?.aborted) throw new CancelledError("HTTP transfer cancelled");
     if (this.#active.size >= this.#capacity) throw new BusyError("HTTP transfer capacity exceeded");
@@ -31,14 +33,14 @@ export class Transfers {
     try { return await work(controller); }
     catch (error) {
       if (controller.signal.aborted) throw controller.signal.reason;
-      if (error instanceof HttpError || error instanceof ProtocolError || error instanceof BusyError) throw error;
+      if (error instanceof HttpError || error instanceof ProtocolError || error instanceof BusyError || error instanceof ValueError) throw error;
       throw new HttpError(0, "HTTP transfer failed; outcome may be unknown");
     } finally { clearTimeout(timer); options.signal?.removeEventListener("abort", abort); this.#active.delete(controller); }
   }
   #check(controller: AbortController): void { if (controller.signal.aborted) throw controller.signal.reason; }
-  async #fetch(method: string, token: Uint8Array, headers: Record<string, string>, controller: AbortController, data?: Uint8Array): Promise<Response> {
+  async request(method: string, path: string, headers: Record<string, string>, controller: AbortController, data?: Uint8Array): Promise<Response> {
     this.#check(controller);
-    const response = await fetch(this.#base + "/v1/transfers/" + hex(token), {
+    const response = await fetch(this.#base + path, {
       method, headers: { ...headers, "x-framework-session": this.#session },
       ...(data === undefined ? {} : { body: new Uint8Array(data).buffer }),
       signal: controller.signal, redirect: "error", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
@@ -48,11 +50,11 @@ export class Transfers {
   async prepare(world: bigint, operation: number, kind: number, data: Uint8Array, options: RequestOptions): Promise<Prepared> {
     const token = crypto.getRandomValues(new Uint8Array(24)); let staged = false;
     try {
-      return await this.#run(options, async controller => {
+      return await this.run(options, async controller => {
         check(data.length > 0 && data.length <= this.#max, "HTTP body exceeds local limit");
         const hash = await digest(data); this.#check(controller);
         staged = true; // An interrupted PUT may already have reached the server.
-        const response = await this.#fetch("PUT", token, { "content-type": "application/octet-stream",
+        const response = await this.request("PUT", "/v1/transfers/" + hex(token), { "content-type": "application/octet-stream",
           "x-framework-sha256": hash, "x-framework-world": String(world), "x-framework-operation": String(operation), "x-framework-kind": String(kind) }, controller, data);
         try { if (response.status !== 201) throw new HttpError(response.status, "HTTP upload rejected"); }
         finally { await response.body?.cancel(); }
@@ -62,14 +64,14 @@ export class Transfers {
   }
   withdraw(token: Uint8Array): void {
     // Cleanup has its own bounded lifetime; expiry handles unavailable capacity/transport.
-    void this.#run({}, async controller => {
-      const response = await this.#fetch("DELETE", token, {}, controller); await response.body?.cancel();
+    void this.run({}, async controller => {
+      const response = await this.request("DELETE", "/v1/transfers/" + hex(token), {}, controller); await response.body?.cancel();
     }).catch(() => {});
   }
   async download(world: bigint, operation: number, kind: number, id: bigint, value: Wire, limits: Limits, options: RequestOptions): Promise<Wire> {
     const { token, size } = this.descriptor(value);
-    return await this.#run(options, async controller => {
-      const response = await this.#fetch("GET", token, { "x-framework-world": String(world), "x-framework-operation": String(operation),
+    return await this.run(options, async controller => {
+      const response = await this.request("GET", "/v1/transfers/" + hex(token), { "x-framework-world": String(world), "x-framework-operation": String(operation),
         "x-framework-kind": String(kind), "x-framework-id": String(id) }, controller);
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       const cancel = (): void => { void reader?.cancel().catch(() => {}); };

@@ -18,6 +18,7 @@ import type { ExecutionDriver, ReplyValidator, SessionControl } from "./session-
 import { Callable } from "./invocation.js";
 import { Observations } from "./subscriptions.js";
 import type { InstanceSubscription, LifecycleObservation, QuerySubscription } from "./subscriptions.js";
+import { Blobs } from "./blobs.js";
 import { Streams } from "./streams.js";
 import { BULK, HTTP_PROFILE, Transfers } from "./transfers.js";
 
@@ -31,6 +32,7 @@ export interface ClientOptions extends RequestOptions {
   readonly httpTransfers?: boolean;
   readonly maxBulkBytes?: number;
   readonly maxTransfers?: number;
+  readonly maxBlobBytes?: bigint;
   readonly limits?: Partial<Limits>;
 }
 interface Pending {
@@ -51,7 +53,8 @@ function signal(value: AbortSignal | undefined): void {
   if (value?.aborted) throw new CancelledError("request cancelled");
 }
 function transferOptions(options: ClientOptions): void {
-  if ((options.httpTransfers !== undefined && typeof options.httpTransfers !== "boolean")
+  if ((options.maxBlobBytes !== undefined && (typeof options.maxBlobBytes !== "bigint" || options.maxBlobBytes < 0n || options.maxBlobBytes > MAX_ID))
+    || (options.httpTransfers !== undefined && typeof options.httpTransfers !== "boolean")
     || !Number.isSafeInteger(options.maxBulkBytes ?? 64 * 1024 * 1024) || (options.maxBulkBytes ?? 64 * 1024 * 1024) < (options.limits?.maxBytes ?? 1024 * 1024)
     || (options.maxBulkBytes ?? 64 * 1024 * 1024) > 2 ** 31
     || !Number.isSafeInteger(options.maxTransfers ?? 8) || (options.maxTransfers ?? 8) < 1 || (options.maxTransfers ?? 8) > 256)
@@ -89,6 +92,8 @@ export class Client {
     this.#session = {
       get observations() { return owner.#observations; },
       get streams() { return owner.#streams; },
+      maxBlobBytes: options.maxBlobBytes ?? 16n * 1024n ** 3n,
+      blobHttp: () => { if (this.#closed) throw new ClosedError("client closed"); if (!this.#http) throw new ValueError("blob access requires negotiated HTTP support"); return this.#http; },
       callCodec: codec => new ValueCodec(codec.schemas, codec.scope, this.#callLimits),
       get closed() { return owner.#closed; }, get capabilities() { return owner.#caps; },
       close: () => this.close(), setExecution: driver => { if (this.#execution) throw new ValueError("execution driver already installed"); this.#execution = driver; },
@@ -351,11 +356,12 @@ export interface ComponentSnapshot<T = Record<string, unknown>> { readonly value
 type Request = (operation: number, body: Wire, options?: RequestOptions, validate?: ReplyValidator) => Promise<Wire>;
 /** A reflection snapshot and isolated reference context belonging to one live session. */
 export class World {
+  readonly blobs: Blobs;
   readonly scope: Scope; #codec: ValueCodec; #request: Request;
   #refreshIssued = 0n; #refreshApplied = 0n;
   constructor(key: typeof KEY, codec: ValueCodec, request: Request) {
     if (key !== KEY) throw new ValueError("world views come from authenticated sessions");
-    this.#codec = codec; this.scope = codec.scope; this.#request = request; Object.freeze(this);
+    this.#codec = codec; this.scope = codec.scope; this.#request = request; this.blobs = new Blobs(this); Object.freeze(this);
   }
   get codec(): ValueCodec { return this.#codec; }
   get schemas(): Schemas { return this.#codec.schemas; }

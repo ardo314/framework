@@ -4,6 +4,7 @@ import type { RequestOptions, World } from "./client.js";
 import { ValueError } from "./errors.js";
 import type { Observations } from "./subscriptions.js";
 import type { ValueCodec } from "./values.js";
+import type { Transfers } from "./transfers.js";
 import type { Streams } from "./streams.js";
 export type ReplyValidator = (body: Wire, active: () => void, id: bigint) => void | Promise<void>;
 export interface ExecutionDriver {
@@ -18,6 +19,8 @@ export interface SessionControl {
   readonly streams: Streams;
   readonly closed: boolean;
   readonly capabilities: readonly number[];
+  readonly maxBlobBytes: bigint;
+  blobHttp(): Transfers;
   callCodec(codec: ValueCodec): ValueCodec;
   setExecution(driver: ExecutionDriver): void;
   close(): void;
