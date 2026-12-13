@@ -8,3 +8,7 @@ __pycache__/
 /sdks/python/dist/
 /sdks/typescript/node_modules/
 /sdks/typescript/dist/
+
+/apps/inspector/node_modules/
+/apps/inspector/dist/
+/apps/inspector/artifacts/

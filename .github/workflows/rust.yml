@@ -75,3 +75,24 @@ jobs:
       - if: runner.os == 'Windows'
         run: npx playwright install chromium
       - run: npm test
+
+  inspector:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ['22', '24']
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm ci --prefix sdks/typescript
+      - run: npm run build --prefix sdks/typescript
+      - run: npm ci --prefix apps/inspector
+      - if: runner.os == 'Linux'
+        run: npx --prefix apps/inspector playwright install --with-deps chromium
+      - if: runner.os == 'Windows'
+        run: npx --prefix apps/inspector playwright install chromium
+      - run: npm test --prefix apps/inspector

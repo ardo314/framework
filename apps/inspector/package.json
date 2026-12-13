@@ -1,0 +1,9 @@
+{
+  "name": "@framework/inspector",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": { "build": "tsc -p tsconfig.json", "test": "npm run build && node tests/run.mjs" },
+  "dependencies": { "@framework/world-sdk": "file:../../sdks/typescript" },
+  "devDependencies": { "typescript": "7.0.2", "playwright": "1.66.0" }
+}
