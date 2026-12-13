@@ -18,7 +18,8 @@ readiness and dispatch use the same package's Node-only `@framework/world-sdk/no
 Finite invocation arguments/results transparently use bounded, session-authenticated HTTP
 transfers when negotiated; world state, events and stream items retain their current limits.
 World-scoped durable blobs support incremental uploads, bounded ranges and verified
-chunk iteration in Node and browsers. Full SDK conformance/workload coverage remains unfinished. The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.
+chunk iteration in Node and browsers. The ESM package has no runtime dependencies.
+Build with `npm ci` and `npm run build`.
 See [the SDK guide](../../docs/typescript-sdk.md) for mappings and current scope.
 
 Generate typed values from the repository root with `cargo run -p framework-schema
@@ -34,3 +35,13 @@ runtime host. Tests cover real Node/browser reads and writes, revision conflicts
 structural/graph queries, ordered optional projections, cross-session/world isolation,
 persistent declarations/lifecycle/diagnostics, schema control with Rust source roundtrips,
 raw browser execution denial and malformed peer frames.
+
+The combined acceptance suite uses the same conformance schema as Python, a fresh
+installed-SDK Node plugin process and an independent Rust checker. Node and browser
+callers combine 2 MiB nominal HTTP values, live streams, blob references, generated
+state and event/query feeds. The runner forcibly terminates the child during a live
+stream, verifies persistent state and continued feed sequencing, and requires explicit
+readiness on its replacement. Successive complete calls/feed subscriptions exercise
+capacity reuse; reconnect and local-limit checks fence old handles and non-admitted work.
+Broader scene/renderer, persistence/clone and 1 GB workload measurements belong to
+[the prototype conformance issue](https://github.com/ardo314/framework/issues/26).

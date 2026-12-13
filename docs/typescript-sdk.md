@@ -13,8 +13,9 @@ An explicit transient call-value codec and live dynamic stream callers are avail
 in Node and browsers, with dynamic and generated stream implementation authoring in Node.
 Finite invocation bodies transfer over HTTP when negotiated. World-scoped durable
 blob uploads, bounded range reads and verified chunk iteration use the same session
-HTTP authority. Full SDK conformance/workload coverage remains on
-[issue #22](https://github.com/ardo314/framework/issues/22).
+HTTP authority. The installed-package suite covers combined SDK interoperability and
+actual Node process loss/rebinding; broader prototype/workload measurements belong to
+[issue #26](https://github.com/ardo314/framework/issues/26).
 
 Build and pack the local distribution:
 
@@ -1234,3 +1235,20 @@ headers, truncated/oversized bodies, changing totals, early iterator return, slo
 stalled producers, empty-chunk starvation, response-body aborts and timeouts. Rust host
 tests cover staged offsets, atomic commit, session-bound tokens, quota admission, expiry,
 withdrawal during a stalled chunk and disconnect cleanup alongside the original PUT route.
+
+Combined SDK acceptance reuses `conformance/schemas/python/conformance.framework`
+in fresh TypeScript bindings and the independent Rust host. It launches
+`plugin-process.mjs` from the temporary installed npm package, sharing only schema
+contracts. Node/browser callers send 2 MiB nominal assets whose entity/blob references
+are checked against persisted state by Rust. The Node owner reads the complete blob,
+publishes a typed event and returns the large nominal value plus a live stream. Typed
+query/event feeds remain active across a forced process kill and fresh registration;
+the replacement must explicitly report readiness, and old endpoints remain fenced.
+Pause permits admitted output to finish; stop terminates it and restart requires fresh
+readiness. Repeated completed scopes and subscription closures exceed the SDK's live
+table limits without exhausting capacity. Small caller/HTTP bounds and oversized-value
+checks verify admission, while explicit caller reconnect creates new references/feeds
+without replay. Child stderr and producer failures fail acceptance. Run the existing
+`npm test` command to reproduce these scenarios with the earlier individual API suites.
+Whole-prototype scene/renderer/persistence/clone scenarios and 1 GB workload measurements
+remain the later #26 scope, dependent on the inspector, standard schemas and runtime app.

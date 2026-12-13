@@ -1,4 +1,4 @@
-import { Some, Result, Scope, Stream, ValueCodec, CallValueCodec } from "@framework/world-sdk";
+import { Some, Result, Scope, Stream, Blob, ValueCodec, CallValueCodec } from "@framework/world-sdk";
 import type { World } from "@framework/world-sdk";
 import { SCHEMAS, test_bindings_v1_0_0 as schema, test_typescript_v1_0_0 as names,
   test_sdk_v1_0_0 as live, test_typescript_world_v1_0_0 as worldSchema, test_typescript_events_v1_0_0 as eventSchema } from "./generated.js";
@@ -121,3 +121,15 @@ const generatedResult: bigint = await generatedCall.result;
 // @ts-expect-error generated stream calls expose a separate method result
 const wrongResult: bigint = await generatedCall;
 void [wrongHandle, generatedResult, wrongResult];
+
+import { test_python_conformance_v1_0_0 as shared } from "./generated.js";
+const combinedAsset = new shared.values.Asset({ entity: world.entity(1n), content: new Blob(world.scope, new Uint8Array(32)), payload: new Uint8Array(), edition: 1n });
+const combinedCall = new shared.worker.Client(world).process(combinedAsset);
+const combinedOutput: shared.values.Output = await combinedCall.result;
+const combinedScope = await combinedCall.streams();
+const combinedReceiver = await combinedScope.receiver(combinedOutput.updates);
+const combinedItem = await combinedReceiver.next();
+if (!combinedItem.done) { const edition: bigint = combinedItem.value; void edition; }
+// @ts-expect-error a stream-bearing nominal result is not an ordinary method promise
+const wrongCombined: shared.values.Output = await combinedCall;
+void wrongCombined;

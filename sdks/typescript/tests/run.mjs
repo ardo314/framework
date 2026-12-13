@@ -7,6 +7,8 @@ import { tmpdir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { chromium } from "playwright";
+import { runConformance } from "./conformance.mjs";
+import { processOwner } from "./process-owner.mjs";
 import { run } from "./shared.mjs";
 import { runOnline, runBrowserRestrictions, NATIVE_TOKEN, BROWSER_TOKEN } from "./online.mjs";
 import { runSessionEdges } from "./session.mjs";
@@ -40,14 +42,14 @@ assert(npmCli, "run through npm test so npm's exact CLI path is available");
 const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
 const tempRoot = path.resolve(tmpdir());
 const directory = await mkdtemp(path.join(tempRoot, "framework-typescript-"));
-let server, browser, host, browserPlugin, eventOwner, streamOwner, transferOwner, hostError = "";
+let server, browser, host, browserPlugin, eventOwner, streamOwner, transferOwner, acceptanceOwner, hostError = "";
 try {
   // Fresh compiler output, rather than a hand-authored lookalike or embedded application schemas.
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
     "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
     "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
     "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework", "conformance/schemas/typescript/call-values.framework", "conformance/schemas/typescript/streams.framework", "conformance/schemas/typescript/stream-values.framework", "conformance/schemas/typescript/transfers.framework",
-    "crates/sdk/tests/fixtures/sdk.framework"];
+    "crates/sdk/tests/fixtures/sdk.framework", "conformance/schemas/python/conformance.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
     "package foo:bar-baz@1.0.0; interface values { type count = u32; }",
@@ -85,6 +87,7 @@ try {
   }, files: ["consumer.ts", "generated-consumer.ts", "native-consumer.ts", "generated.ts", "clone.ts", "stale.ts", "stale-online.ts", "metadata.ts"] }));
   execFileSync(process.execPath, [path.join(sdkRoot, "node_modules/typescript/bin/tsc"), "-p", path.join(directory, "tsconfig.json")],
     { cwd: directory, stdio: "inherit" });
+  await writeFile(path.join(directory, "plugin-process.mjs"), await readFile(new URL("plugin-process.mjs", import.meta.url)));
   await writeFile(path.join(directory, "entry.mjs"), 'export * from "@framework/world-sdk";\n');
   const sdk = await import(pathToFileURL(path.join(directory, "entry.mjs")).href);
   await writeFile(path.join(directory, "native.mjs"), 'export * from "@framework/world-sdk/node";\n');
@@ -148,6 +151,7 @@ try {
   routes.set("/generated-streams.mjs", ["text/javascript", await readFile(new URL("generated-streams.mjs", import.meta.url))]);
   routes.set("/transfers-peer.mjs", ["text/javascript", await readFile(new URL("transfers-peer.mjs", import.meta.url))]);
   routes.set("/blobs-peer.mjs", ["text/javascript", await readFile(new URL("blobs-peer.mjs", import.meta.url))]);
+  routes.set("/conformance.mjs", ["text/javascript", await readFile(new URL("conformance.mjs", import.meta.url))]);
   routes.set("/blobs.mjs", ["text/javascript", await readFile(new URL("blobs.mjs", import.meta.url))]);
   routes.set("/transfers.mjs", ["text/javascript", await readFile(new URL("transfers.mjs", import.meta.url))]);
   routes.set("/streams.mjs", ["text/javascript", await readFile(new URL("streams.mjs", import.meta.url))]);
@@ -209,6 +213,10 @@ try {
     lines.on("line", next); host.stdin.write(`execution ${handle}\n`);
   });
   await enableExecution(1);
+  acceptanceOwner = processOwner(directory, runtimeUrl, NATIVE_TOKEN, 1n);
+  const acceptance = await runConformance(sdk, generated, runtimeUrl, NATIVE_TOKEN, 1n, acceptanceOwner.control);
+  await acceptanceOwner.close(); acceptanceOwner = undefined;
+  console.log(`Node combined SDK/process conformance: ${acceptance.checks} assertions`);
   const verifyTransfers = async handle => await new Promise((resolve, reject) => {
     const timer = setTimeout(() => { lines.removeListener("line", next); reject(new Error("Rust transfer verification timed out")); }, 30000);
     const next = line => { if (line === `transfers-verified-${handle}`) { clearTimeout(timer); lines.removeListener("line", next); resolve(); } };
@@ -331,6 +339,16 @@ try {
   assert.deepEqual(browserOnline.subscriptions, subscriptions);
   console.log(`Browser real-runtime subscriptions: ${browserOnline.subscriptions.checks} assertions`);
   await enableExecution(2);
+  acceptanceOwner = processOwner(directory, runtimeUrl, NATIVE_TOKEN, 2n);
+  await page.exposeFunction("acceptanceControl", action => acceptanceOwner.control(action));
+  const browserAcceptance = await page.evaluate(async runtimeUrl => {
+    const { runConformance } = await import("/conformance.mjs");
+    return await runConformance(await import("/sdk/index.js"), await import("/generated/generated.js"), runtimeUrl,
+      "typescript-conformance-browser-credential-00001", 2n, globalThis.acceptanceControl);
+  }, runtimeUrl);
+  assert.deepEqual(browserAcceptance, acceptance); assert.deepEqual(errors, []);
+  await acceptanceOwner.close(); acceptanceOwner = undefined;
+  console.log(`Browser combined SDK/process conformance: ${browserAcceptance.checks} assertions`);
   transferOwner = await startTransferOwner(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
   const browserTransfers = await page.evaluate(async runtimeUrl => {
     const { runTransfers } = await import("/transfers.mjs");
@@ -426,6 +444,7 @@ try {
   if (hostError) console.error(`Rust host stderr: ${hostError}`);
   throw error;
 } finally {
+  if (acceptanceOwner) await acceptanceOwner.close();
   if (transferOwner) await transferOwner.close();
   if (streamOwner) await streamOwner.close();
   if (eventOwner) await eventOwner.close();
