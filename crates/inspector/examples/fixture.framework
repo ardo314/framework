@@ -1,0 +1,24 @@
+package test:inspector@1.0.0;
+
+component counter {
+    value: u64,
+    label: string,
+}
+
+behaviour worker {}
+
+interface shapes {
+    type count = u64;
+    record point { x: f64, }
+    enum mode { idle, active }
+    flags access { read, write }
+    variant choice { empty, count(count) }
+}
+component algebra {
+    use test:inspector/shapes@1.0.0.{count, point, mode, access, choice};
+    alias: count, record: point, mode: mode, access: access, choice: choice,
+    optional: option<option<u64>>, result: result<u64, string>, bytes: list<u8>,
+    items: list<s64>, pair: tuple<u32, string>, owner: entity-ref, content: blob,
+    worker: behaviour-ref<worker>, service: service-ref<helper>, number: f64,
+}
+service helper;

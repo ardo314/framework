@@ -1,0 +1,97 @@
+import assert from "node:assert/strict";
+import { spawn, execFileSync } from "node:child_process";
+import { createInterface } from "node:readline";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import { mkdir } from "node:fs/promises";
+import { chromium } from "playwright";
+import { Client } from "@framework/world-sdk";
+import { formatComponent, parseComponent } from "../dist/values.js";
+
+const root = fileURLToPath(new URL("../../../", import.meta.url));
+const executable = name => path.join(root, "target/debug", name + (process.platform === "win32" ? ".exe" : ""));
+execFileSync("cargo", ["build", "--locked", "-p", "framework-inspector", "--bin", "framework-inspector", "--example", "fixture"], { cwd: root, stdio: "inherit" });
+const children = [];
+async function start(file, args) {
+  const child = spawn(file, args, { cwd: root, stdio: ["pipe", "pipe", "inherit"] }); children.push(child);
+  return await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Host startup timeout")), 20000);
+    child.once("error", error => { clearTimeout(timer); reject(error); });
+    child.once("exit", code => { clearTimeout(timer); reject(new Error(`Host exited: ${code}`)); });
+    createInterface({ input: child.stdout }).once("line", line => { clearTimeout(timer); resolve(line.trim()); });
+  });
+}
+let browser, client;
+try {
+  const origin = await start(executable("framework-inspector"), []);
+  const url = await start(executable("examples/fixture"), [origin]);
+  for (const route of ["/sdk/node.js", "/Cargo.toml", "/app/main.ts", "/sdk/client.js/extra", "/missing"]) assert.equal((await fetch(origin + route)).status, 404);
+  const pageResponse = await fetch(origin); assert.equal(pageResponse.headers.get("cache-control"), "no-store");
+  client = await Client.connect(url, "inspector-native-test-credential-00000001", { capabilities: [0, 1, 2] });
+  const world = await client.world(1n), other = await client.world(2n), counter = "test:inspector@1.0.0/counter", algebra = "test:inspector@1.0.0/algebra";
+  const notation = { alias: "18446744073709551615", record: { x: "Infinity" }, mode: "active", access: ["write", "read"], choice: { case: "count", value: "1" }, optional: { some: null }, result: { ok: "99" }, bytes: "00ff", items: ["-9223372036854775808"], pair: [123, "text"], owner: "1", content: "00".repeat(32), worker: { entity: "1", typeId: "test:inspector@1.0.0/worker" }, service: { typeId: "test:inspector@1.0.0/helper" }, number: "NaN" };
+  const parsed = parseComponent(world, algebra, JSON.stringify(notation));
+  const roundtrip = JSON.parse(formatComponent(world, algebra, world.codec.decodeComponent(algebra, world.codec.encodeComponent(algebra, parsed))));
+  assert.deepEqual(roundtrip, { ...notation, access: ["read", "write"] });
+  const alternatives = { ...notation, optional: { some: { some: "0" } }, result: { error: "failure" }, choice: { case: "empty", value: null }, number: "-0", record: { x: "-Infinity" } };
+  assert.deepEqual(JSON.parse(formatComponent(world, algebra, parseComponent(world, algebra, JSON.stringify(alternatives)))), { ...alternatives, access: ["read", "write"] });
+  assert.equal(Object.is(parseComponent(world, algebra, JSON.stringify(alternatives)).number, -0), true);
+  for (const bad of [{ ...notation, alias: 18446744073709551615 }, { ...notation, bytes: "FF" }, { ...notation, unexpected: 1 }, { ...notation, optional: { some: 1 } }, { ...notation, pair: [] }]) assert.throws(() => parseComponent(world, algebra, JSON.stringify(bad)));
+  browser = await chromium.launch({ headless: true, ...(process.env.FRAMEWORK_BROWSER_CHANNEL ? { channel: process.env.FRAMEWORK_BROWSER_CHANNEL } : {}) });
+  const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } }); const errors = []; page.on("pageerror", e => errors.push(e.message));
+  // Hold real outbound traffic to switch selection while a subscription is in flight.
+  await page.addInitScript(() => {
+    const send = WebSocket.prototype.send; let hold = false, pending = [];
+    globalThis.holdInspectorRequests = () => { hold = true; };
+    globalThis.pendingInspectorRequests = () => pending.length;
+    globalThis.releaseInspectorRequests = () => { hold = false; const queued = pending; pending = []; for (const [socket, data] of queued) if (socket.readyState === WebSocket.OPEN) send.call(socket, data); };
+    WebSocket.prototype.send = function(data) { if (hold) pending.push([this, data]); else send.call(this, data); };
+  });
+  await page.goto(origin);
+  const waitText = (selector, text) => page.waitForFunction(([selector, text]) => document.querySelector(selector)?.textContent.includes(text), [selector, text]);
+  const waitValue = async text => {
+    try { await page.waitForFunction(text => document.querySelector("#editor").value.includes(text), text); }
+    catch (error) { console.error("Editor UI:", await page.locator("#message").textContent(), await page.locator("#edit-status").textContent(), await page.locator("#status").textContent(), "Page errors:", errors); throw error; }
+  };
+  const connect = async (token, readOnly = false) => {
+    await page.locator("#endpoint").fill(url); await page.locator("#credential").fill(token); await page.locator("#readonly").setChecked(readOnly); await page.locator("#connect").click();
+    try { await waitText("#message", "Connected. Choose"); } catch (error) { console.error("Connection UI:", await page.locator("#message").textContent(), "Page errors:", errors); throw error; }
+    assert.equal(await page.locator("#credential").inputValue(), "");
+  };
+  await connect("inspector-browser-write-credential-000001");
+  assert.equal(await page.locator("#world option").count(), 2);
+  await page.evaluate(() => holdInspectorRequests());
+  await page.getByRole("button", { name: "Entity 1", exact: true }).click();
+  await page.waitForFunction(() => pendingInspectorRequests() > 0);
+  await page.locator("#component").selectOption(counter);
+  await page.evaluate(() => releaseInspectorRequests());
+  await waitValue("18446744073709551615");
+  assert.equal(await page.locator("img").count(), 0);
+  await page.locator("#editor").fill(JSON.stringify({ value: "12345678901234567890", label: "saved" })); await page.locator("#save").click(); await waitText("#message", "Component saved."); await waitValue("12345678901234567890");
+  assert.equal((await world.getComponent(world.entity(1n), counter)).value.value, 12345678901234567890n);
+  await page.locator("#editor").fill(JSON.stringify({ value: "12", label: "draft" }));
+  await world.setComponent(world.entity(1n), counter, { value: 55n, label: "peer" }); await waitText("#edit-status", "Remote value changed");
+  assert.match(await page.locator("#editor").inputValue(), /draft/);
+  await page.locator("#save").click(); await waitText("#message", "revision_conflict"); assert.match(await page.locator("#editor").inputValue(), /draft/);
+  assert.equal((await world.getComponent(world.entity(1n), counter)).value.value, 55n);
+  await page.locator("#reload").click(); await waitValue('"55"');
+  await page.locator("#world").selectOption("2"); await waitText("#message", "Connected. Choose"); await page.getByRole("button", { name: "Entity 1", exact: true }).click(); await waitValue('"7"');
+  await page.locator("#editor").fill(JSON.stringify({ value: "8", label: "world two" })); await page.locator("#save").click(); await waitText("#message", "Component saved.");
+  assert.equal((await other.getComponent(other.entity(1n), counter)).value.value, 8n); assert.equal((await world.getComponent(world.entity(1n), counter)).value.value, 55n);
+  const fresh = await other.createEntity(); await waitText("#entity-list", `Entity ${fresh.id}`);
+  await other.installSchemas(["package test:inspector-new@1.0.0; component fresh { value: string }"]); await page.locator("#refresh").click(); await waitText("#message", "Schema snapshot refreshed");
+  await page.locator("#component").selectOption("test:inspector-new@1.0.0/fresh"); await waitText("#presence", "Component absent");
+  await page.locator("#editor").fill('{"value":"new schema"}'); await page.locator("#save").click(); await waitText("#message", "Component saved.");
+  await other.refreshSchemas(); assert.equal((await other.getComponent(other.entity(1n), "test:inspector-new@1.0.0/fresh")).value.value, "new schema");
+  await page.locator('[data-view="runtime"]').click(); await waitText("#instances", "Unavailable"); await waitText("#lifecycle", "Inactive");
+  await page.locator('[data-view="schemas"]').click(); await waitText("#schema-list", "inspector-new");
+  assert.deepEqual(await page.evaluate(() => [localStorage.length, sessionStorage.length]), [0, 0]); assert.equal(page.url(), origin + "/");
+  await page.locator('[data-view="entities"]').click();
+  await mkdir(path.join(root, "apps/inspector/artifacts"), { recursive: true }); await page.screenshot({ path: path.join(root, "apps/inspector/artifacts/desktop.png"), fullPage: true });
+  await page.setViewportSize({ width: 360, height: 800 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); await page.screenshot({ path: path.join(root, "apps/inspector/artifacts/mobile.png"), fullPage: true });
+  await page.locator("#disconnect").click(); assert.equal(await page.locator("#workspace").isVisible(), false); assert.equal(await page.locator("#save").isEnabled(), false);
+  await connect("inspector-browser-read-credential-0000001", true); await page.getByRole("button", { name: "Entity 1", exact: true }).click(); await page.locator("#component").selectOption(counter); await waitValue('"55"'); assert.equal(await page.locator("#save").isEnabled(), false); assert.equal(await page.locator("#editor").isEnabled(), false);
+  // An abrupt runtime loss must invalidate retained state and disable all editing.
+  children[1].kill(); await waitText("#status", "Continuity lost"); assert.equal(await page.locator("#workspace").isVisible(), false); assert.equal(await page.locator("#save").isEnabled(), false);
+  assert.deepEqual(errors, []); console.log("Inspector: lossless values, browser editing/conflicts, live discovery, world isolation, reflection refresh, read-only access, disconnect and responsive layout passed.");
+} finally { client?.close(); await browser?.close(); for (const child of children) child.kill(); }

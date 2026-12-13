@@ -63,7 +63,19 @@ generated callable contracts support Node implementations and Node/browser invoc
 including bigint mappings. Generate
 bindings with `framework-schema generate-typescript`. The installed package is tested
 in Node and a real browser against shared fixtures and the Rust runtime, including
-server-enforced browser execution denial. The remaining SDK surfaces stay in #22.
+server-enforced browser execution denial.
+
+The [browser inspector](docs/inspector.md) connects through that public SDK to browse
+authorized worlds, live entities, schemas and runtime availability, and edit components
+with revision checks. Build its assets and start its independent Rust static host:
+
+```sh
+npm ci --prefix sdks/typescript
+npm run build --prefix sdks/typescript
+npm ci --prefix apps/inspector
+npm run build --prefix apps/inspector
+cargo run -p framework-inspector
+```
 
 ## Local world engine
 
@@ -123,5 +135,4 @@ deep-input bounds, package conflicts/cycles, exact version resolution, transitiv
 fingerprints, pinned golden vectors and the CLI. Generated Rust is compiled with
 warnings denied, exercised in fixture tests and checked against invalid conversions.
 The runtime core, embeddable network adapter and native Rust SDK are included.
-Standalone runtime operations and Python/TypeScript SDKs remain tracked in the
-milestone issues.
+Unfinished milestone work and inspector follow-ups remain tracked in GitHub issues.

@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Framework Inspector</title>
+<link rel="stylesheet" href="/styles.css">
+<script type="importmap">{"imports":{"@framework/world-sdk":"/sdk/index.js"}}</script>
+<script type="module" src="/app/main.js">
+</script>
+</head>
+<body>
+<header>
+<span class="brand">F /</span>
+<div>
+<h1>Framework Inspector</h1>
+<p>Worlds, schemas and live state</p>
+</div>
+<span id="status" role="status">Disconnected</span>
+</header>
+<main>
+<section class="connection">
+<form id="connect-form">
+<label>Runtime WebSocket URL<input id="endpoint" type="url" placeholder="ws://127.0.0.1:9000/v1/ws" required>
+</label>
+<label>Credential<input id="credential" type="password" autocomplete="off" required>
+</label>
+<label class="check">
+<input id="readonly" type="checkbox">Read only</label>
+<button id="connect">Connect</button>
+<button id="disconnect" type="button" disabled>Disconnect</button>
+</form>
+<p class="hint">Credentials stay in this session. The runtime must allow this page’s exact origin. No execution registration is requested.</p>
+</section>
+<p id="message" role="status" aria-live="polite">Connect to inspect an authorized world.</p>
+<section id="workspace" hidden>
+<div class="toolbar">
+<label>World<select id="world">
+</select>
+</label>
+<button id="refresh">Refresh schemas</button>
+<span id="lifecycle">Loading lifecycle…</span>
+</div>
+<nav aria-label="Inspector views">
+<button data-view="entities" aria-pressed="true">Entities</button>
+<button data-view="schemas" aria-pressed="false">Schemas</button>
+<button data-view="runtime" aria-pressed="false">Runtime</button>
+</nav>
+<section id="entities" class="split">
+<aside>
+<label>Filter entity IDs<input id="filter" type="search" placeholder="Find an entity…">
+</label>
+<p id="entity-count" class="hint">
+</p>
+<div id="entity-list" class="list">
+</div>
+</aside>
+<article>
+<div class="heading">
+<h2 id="entity-title">Select an entity</h2>
+<span class="tag">COMPONENTS</span>
+</div>
+<label>Component type<select id="component" disabled>
+</select>
+</label>
+<p id="presence" class="hint">Choose an entity and component to inspect its fields.</p>
+<details>
+<summary>Field schema & editor notation</summary>
+<p>64-bit integers and entity IDs: quoted decimal strings. Bytes and blob keys: lowercase hex. Options: null or {"some": value}. Results: {"ok": value} or {"error": value}. Variants: {"case": name, "value": payload}. Named values use their underlying shape.</p>
+<pre id="fields">
+</pre>
+</details>
+<label class="editor-label">Component JSON<textarea id="editor" spellcheck="false" disabled placeholder="Select a component">
+</textarea>
+</label>
+<div class="actions">
+<button id="save" disabled>Save component</button>
+<button id="reload" disabled>Reload value</button>
+<span id="edit-status" role="status">
+</span>
+</div>
+</article>
+</section>
+<section id="schemas" hidden>
+<div class="heading">
+<h2>Installed schemas</h2>
+<span class="tag">REFLECTION</span>
+</div>
+<p class="hint">Current verified schema snapshot. Refresh after another client installs schemas.</p>
+<div id="schema-list">
+</div>
+</section>
+<section id="runtime" hidden>
+<div class="heading">
+<h2>Runtime availability</h2>
+<span class="tag">LIVE</span>
+</div>
+<p class="hint">Persistent instance presence and transient implementation availability are separate.</p>
+<pre id="instances">Loading…</pre>
+</section>
+</section>
+</main>
+<footer>Framework / Inspector · Public browser SDK</footer>
+</body>
+</html>
