@@ -77,6 +77,34 @@
 #runtime-status.error {
   color:#a12727;
 }
+#invocation {
+  min-width:0;
+  padding:24px;
+}
+#invoke-origin, #invoke-status {
+  overflow-wrap:anywhere;
+}
+#invoke-status[data-kind=framework], #invoke-status[data-kind=client], #invoke-status[data-kind=input], #invoke-status[data-kind=display] {
+  color:#a12727;
+}
+#invoke-status[data-kind=domain] {
+  color:#805800;
+}
+.connection-options {
+  flex:1 0 100%;
+  display:flex;
+  flex-wrap:wrap;
+  gap:12px 18px;
+  align-items:center;
+}
+.connection-options .check {
+  padding:0;
+}
+.connection-buttons {
+  display:flex;
+  gap:12px;
+  margin-left:auto;
+}
 nav {
   flex-wrap:wrap;
 }
@@ -138,11 +166,11 @@ form {
   gap:12px;
   flex-wrap:wrap;
 }
-form label:first-child {
+form > label:first-child {
   flex:2;
   min-width:220px;
 }
-form label:nth-child(2) {
+form > label:nth-child(2) {
   flex:1;
   min-width:180px;
 }
@@ -362,7 +390,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   form {
     align-items:stretch;
   }
-  form label:first-child,form label:nth-child(2) {
+  form > label:first-child,form > label:nth-child(2) {
     min-width:100%;
   }
   .split {

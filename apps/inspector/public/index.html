@@ -25,12 +25,17 @@
 </label>
 <label>Credential<input id="credential" type="password" autocomplete="off" required>
 </label>
+<div class="connection-options">
 <label class="check">
 <input id="readonly" type="checkbox">Read only</label>
 <label class="check"><input id="allow-install" type="checkbox">Allow schema installation</label>
 <label class="check"><input id="allow-lifecycle" type="checkbox">Allow lifecycle changes</label>
+<label class="check"><input id="allow-invoke" type="checkbox">Allow invocation</label>
+<div class="connection-buttons">
 <button id="connect">Connect</button>
 <button id="disconnect" type="button" disabled>Disconnect</button>
+</div>
+</div>
 </form>
 <p class="hint">Credentials stay in this session. The runtime must allow this page’s exact origin. No execution registration is requested.</p>
 </section>
@@ -48,6 +53,7 @@
 <button data-view="relationships" aria-pressed="false">Relationships</button>
 <button data-view="schemas" aria-pressed="false">Schemas</button>
 <button data-view="runtime" aria-pressed="false">Runtime</button>
+<button data-view="invocation" aria-pressed="false">Invoke</button>
 </nav>
 <section id="entities" class="split">
 <aside>
@@ -122,6 +128,17 @@
 <p id="relationship-status" role="status" aria-live="polite"></p>
 <p id="relationship-count" class="hint"></p>
 <div id="relationship-list" class="relationship-list"></div>
+</section>
+<section id="invocation" hidden>
+<div class="heading"><h2>Invoke a reflected method</h2><span class="tag">PUBLIC BROWSER SDK</span></div>
+<p class="hint">Calls may change application state. Invoke permission is separate from execution registration. Requests are never replayed after reconnect; cancellation is cooperative and cannot undo effects.</p>
+<p id="invoke-permission" class="hint"></p>
+<div class="relationship-form"><label>Concrete target<select id="invoke-target" disabled></select></label><label>Behaviour entity ID<input id="invoke-entity" inputmode="numeric" maxlength="20" list="invoke-entities" disabled></label><label>Method<select id="invoke-method" disabled></select></label></div>
+<datalist id="invoke-entities"></datalist>
+<p id="invoke-origin" class="hint"></p><details open><summary>Reflected signature</summary><pre id="invoke-signature"></pre></details>
+<label class="editor-label">Arguments JSON (positional array)<textarea id="invoke-arguments" spellcheck="false" disabled>[]</textarea></label>
+<div class="actions"><label>Deadline in milliseconds (1–60000)<input id="invoke-deadline" type="number" min="1" max="60000" value="30000" disabled></label><button id="invoke-call" disabled>Invoke method</button><button id="invoke-cancel" disabled>Cancel call</button></div>
+<p id="invoke-status" role="status" aria-live="polite"></p><pre id="invoke-result"></pre>
 </section>
 <section id="runtime" hidden>
 <div class="heading">
