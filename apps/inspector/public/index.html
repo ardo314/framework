@@ -27,6 +27,7 @@
 </label>
 <label class="check">
 <input id="readonly" type="checkbox">Read only</label>
+<label class="check"><input id="allow-install" type="checkbox">Allow schema installation</label>
 <button id="connect">Connect</button>
 <button id="disconnect" type="button" disabled>Disconnect</button>
 </form>
@@ -88,6 +89,19 @@
 </div>
 <p class="hint">Current verified schema snapshot. Refresh after another client installs schemas.</p>
 <div id="schema-list">
+</div>
+<div class="schema-workflow">
+<h3>Canonical source</h3>
+<div class="actions"><label>Installed package<select id="source-package" disabled></select></label><button id="source-refresh" disabled>Reload sources</button><button id="source-copy" disabled>Copy source</button><button id="source-draft" disabled>Edit as new draft</button></div>
+<p id="source-fingerprint" class="hint"></p>
+<label class="editor-label">Installed schema source<textarea id="source-text" readonly spellcheck="false"></textarea></label>
+<h3>Install schema packages</h3>
+<p class="hint">One source per draft, up to 16 packages in one atomic installation. Existing exact versions are immutable: change the package version when editing. Drafts are discarded when changing world or connection.</p>
+<p class="hint">Include all dependency sources, even installed packages, and update self-import versions when creating a new version.</p>
+<p id="schema-permission" class="hint"></p>
+<div id="schema-drafts"></div>
+<div class="actions"><button id="schema-add" disabled>Add package draft</button><button id="schema-install" disabled>Install into selected world</button></div>
+<p id="schema-status" role="status" aria-live="polite"></p>
 </div>
 </section>
 <section id="runtime" hidden>

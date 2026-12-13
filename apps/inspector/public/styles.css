@@ -5,6 +5,35 @@
   --line:#dce2e9;
   --accent:#245bd7;
 }
+.schema-workflow {
+  margin-top:28px;
+  border-top:1px solid var(--line);
+  padding-top:12px;
+}
+.schema-workflow .actions label {
+  min-width:0;
+  flex:1 1 260px;
+}
+#source-fingerprint {
+  overflow-wrap:anywhere;
+}
+#schema-drafts fieldset {
+  margin:16px 0;
+  border:1px solid var(--line);
+  border-radius:6px;
+  min-width:0;
+}
+.schema-draft {
+  height:180px;
+  margin-bottom:12px;
+}
+#schema-status {
+  font-size:13px;
+  overflow-wrap:anywhere;
+}
+#schema-status.error {
+  color:#a12727;
+}
 * {
   box-sizing:border-box;
 }

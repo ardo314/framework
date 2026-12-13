@@ -21,7 +21,8 @@ Files are snapshotted at startup; rebuild and restart to apply changes.
 Configure the runtime's `ServerConfig.allowed_origins` with the page's **exact
 origin**, including scheme and port. Supply a Browser credential scoped to the
 worlds you want to inspect. The inspector requests Read and Write, or just Read
-when “Read only” is checked. It never requests Execute, registers implementations,
+when “Read only” is checked. “Allow schema installation” additionally requests
+InstallSchema at connection time; the credential must grant it. It never requests Execute, registers implementations,
 or uses the Node SDK entry point. The credential field clears when connecting;
 credentials are not written to browser storage or URLs. Use `wss://` for remote
 connections, and serve the page over HTTPS when required by browser mixed-content
@@ -41,6 +42,35 @@ and cooperative reports through live observations. Framework errors include thei
 stable code. If a live feed loses continuity or the connection closes, the inspector
 invalidates retained state and disables editing. Reconnect for a fresh snapshot;
 pending writes are never replayed.
+
+## Schema sources and installation
+
+In Schemas, select an installed package to view its canonical source and fingerprint.
+Reload sources fetches current source metadata without changing either editor draft.
+Copy source uses the browser clipboard when available; if access is denied, the
+text is selected for manual copy. Source is rendered as text and is never executed.
+
+To install, connect with “Allow schema installation” and a Browser credential
+granting InstallSchema. “Edit as new draft” copies the selected package source;
+change its package version before changing an installed definition. Existing exact
+versions are immutable. Reinstalling an identical package is idempotent. Add or remove
+drafts to submit up to 16 package sources in one atomic request, including packages
+that depend on each other. Include dependency package sources in that request,
+even when those dependencies are already installed; identical installed packages
+are accepted idempotently. Update self-import versions when copying a package to
+a new version. The runtime compiles and validates the complete supplied set.
+Invalid syntax, missing dependencies and version conflicts appear with framework
+error codes and preserve every draft. Each draft is limited to 256 KiB characters;
+the SDK additionally enforces UTF-8 byte and total-request limits.
+
+After a successful install, the inspector refreshes verified reflection and canonical
+sources. New component types become editable without rebuilding, and existing
+component drafts and revision handles are preserved. Schema drafts remain visible
+after installation. World or connection changes discard schema drafts and ignore
+late replies from the previous view. Already-sent installs still apply to their
+original world; switching worlds does not cancel them, retarget them or replay them.
+An interrupted request can have an unknown outcome: inspect installed sources before
+retrying. A failure to refresh after a successful install is reported separately.
 
 ## Lossless component JSON
 

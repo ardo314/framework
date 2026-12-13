@@ -7,6 +7,7 @@ import { mkdir } from "node:fs/promises";
 import { chromium } from "playwright";
 import { Client } from "@framework/world-sdk";
 import { formatComponent, parseComponent } from "../dist/values.js";
+import { runSchemaWorkflows } from "./schema-workflows.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const executable = name => path.join(root, "target/debug", name + (process.platform === "win32" ? ".exe" : ""));
@@ -53,8 +54,10 @@ try {
     try { await page.waitForFunction(text => document.querySelector("#editor").value.includes(text), text); }
     catch (error) { console.error("Editor UI:", await page.locator("#message").textContent(), await page.locator("#edit-status").textContent(), await page.locator("#status").textContent(), "Page errors:", errors); throw error; }
   };
-  const connect = async (token, readOnly = false) => {
-    await page.locator("#endpoint").fill(url); await page.locator("#credential").fill(token); await page.locator("#readonly").setChecked(readOnly); await page.locator("#connect").click();
+  const connect = async (token, readOnly = false, install = false) => {
+    await page.locator("#endpoint").fill(url); await page.locator("#credential").fill(token); await page.locator("#readonly").setChecked(readOnly);
+    if (!readOnly) await page.locator("#allow-install").setChecked(install);
+    await page.locator("#connect").click();
     try { await waitText("#message", "Connected. Choose"); } catch (error) { console.error("Connection UI:", await page.locator("#message").textContent(), "Page errors:", errors); throw error; }
     assert.equal(await page.locator("#credential").inputValue(), "");
   };
@@ -91,6 +94,7 @@ try {
   await page.setViewportSize({ width: 360, height: 800 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); await page.screenshot({ path: path.join(root, "apps/inspector/artifacts/mobile.png"), fullPage: true });
   await page.locator("#disconnect").click(); assert.equal(await page.locator("#workspace").isVisible(), false); assert.equal(await page.locator("#save").isEnabled(), false);
   await connect("inspector-browser-read-credential-0000001", true); await page.getByRole("button", { name: "Entity 1", exact: true }).click(); await page.locator("#component").selectOption(counter); await waitValue('"55"'); assert.equal(await page.locator("#save").isEnabled(), false); assert.equal(await page.locator("#editor").isEnabled(), false);
+  await runSchemaWorkflows({ page, world, other, url, connect, waitText });
   // An abrupt runtime loss must invalidate retained state and disable all editing.
   children[1].kill(); await waitText("#status", "Continuity lost"); assert.equal(await page.locator("#workspace").isVisible(), false); assert.equal(await page.locator("#save").isEnabled(), false);
   assert.deepEqual(errors, []); console.log("Inspector: lossless values, browser editing/conflicts, live discovery, world isolation, reflection refresh, read-only access, disconnect and responsive layout passed.");

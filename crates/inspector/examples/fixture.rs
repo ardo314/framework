@@ -36,6 +36,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         store,
         vec![
             CredentialGrant::new(
+                "inspector-browser-schema-credential-00001",
+                ParticipantKind::Browser,
+                [first, second],
+                [
+                    Capability::Read,
+                    Capability::Write,
+                    Capability::InstallSchema,
+                ],
+            )?,
+            CredentialGrant::new(
                 "inspector-browser-write-credential-000001",
                 ParticipantKind::Browser,
                 [first, second],
