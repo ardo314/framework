@@ -1,4 +1,4 @@
-/** Caller-owned live channels. Reading the socket never awaits application work. */
+/** Invocation-owned live channels. Reading the socket never awaits application work. */
 import { textBytes } from "./cbor.js";
 import type { Wire } from "./cbor.js";
 import type { InvokeOptions, World } from "./client.js";
@@ -6,7 +6,7 @@ import { BusyError, CancelledError, ClosedError, FrameworkError, RemoteError, Ti
 import { array, bytes, check, MAX_ID, uint } from "./protocol.js";
 import type { ValueType } from "./schema.js";
 import type { SessionControl } from "./session-control.js";
-import { CallValueCodec } from "./values.js";
+import { CallValueCodec, ValueCodec } from "./values.js";
 import type { Entity, StreamValue } from "./values.js";
 
 const KEY = Symbol("stream endpoint"), MAX_CALLS = 32, MAX_CHANNELS = 256, PER_CALL = 16, WINDOW = 8;
@@ -38,7 +38,9 @@ class Invocation {
   readonly codec: CallValueCodec; readonly publicScope: StreamScope;
   timer: ReturnType<typeof setTimeout> | undefined; grace: ReturnType<typeof setTimeout> | undefined;
   cancelPromise: Promise<void> | undefined; abort: (() => void) | undefined;
-  constructor(readonly hub: Streams, readonly world: World, readonly resultType: ValueType, readonly options: InvokeOptions) {
+  attached = false; cancelKeys: Wire[][] = [];
+  onEnd: ((reason: string, authoritative: boolean) => void) | undefined;
+  constructor(readonly hub: Streams, readonly world: World, readonly resultType: ValueType, readonly options: InvokeOptions, readonly role: 0 | 1 = 0) {
     this.codec = new CallValueCodec(world.schemas, world.scope, world.codec.limits, PER_CALL); this.publicScope = new StreamScope(KEY, this);
   }
   check(): void { if (this.reason !== undefined) throw new StreamError(this.reason); }
@@ -60,8 +62,11 @@ class Invocation {
       if (this.abort) this.options.signal?.removeEventListener("abort", this.abort);
       this.hub.retire(this);
     }
-    if (this.reason !== undefined) return;
-    this.reason = reason; this.ended.resolve(reason);
+    const first = this.reason === undefined;
+    if (first) this.reason = reason;
+    this.onEnd?.(this.reason!, authoritative);
+    if (!first) return;
+    this.ended.resolve(reason);
     if (!this.replied) this.result.reject(new StreamError(reason));
     if (!this.dispatch) this.admitted.reject(new StreamError(reason));
     for (const endpoint of this.endpoints.values()) { endpoint.packets = []; endpoint.changed.wake(); }
@@ -76,11 +81,13 @@ class Invocation {
   cancel(reason = "local_cancelled"): Promise<void> {
     if (this.cancelPromise) return this.cancelPromise;
     if (this.authoritative || this.reason !== undefined) return Promise.resolve();
-    if (!this.request) { this.end(reason, true); return Promise.resolve(); }
-    const endpoint = [...this.endpoints.values()].find(endpoint => !endpoint.done);
+    if (!this.request && this.role === 0) { this.end(reason, true); return Promise.resolve(); }
+    this.cancelKeys = [...this.endpoints.values()].filter(endpoint => !endpoint.done).map(endpoint => endpoint.key);
+    if (this.role === 1 && !this.cancelKeys.length) return Promise.reject(new ValueError("callee cancellation requires an open channel; reject the handler to fail before opening"));
+    const key = this.cancelKeys[0];
     this.end(reason);
     this.grace = setTimeout(() => this.hub.closeSession(), 5000);
-    this.cancelPromise = this.hub.control(this, endpoint ? 32 : 21, endpoint ? [endpoint.key] : [this.request]);
+    this.cancelPromise = this.hub.control(this, key ? 32 : 21, key ? [key] : [this.request]);
     void this.cancelPromise.catch(() => {}); return this.cancelPromise;
   }
   async claim(id: bigint, producer: number): Promise<Endpoint> {
@@ -124,8 +131,8 @@ export class StreamScope {
   get reason(): string | undefined { return this.#call.reason; }
   ended(): Promise<string> { return this.#call.ended.promise; }
   cancel(): Promise<void> { return this.#call.cancel(); }
-  async sender(id: bigint): Promise<StreamSender> { return new StreamSender(KEY, await this.#call.claim(id, 0)); }
-  async receiver(id: bigint): Promise<StreamReceiver> { return new StreamReceiver(KEY, await this.#call.claim(id, 1)); }
+  async sender(id: bigint): Promise<StreamSender> { return new StreamSender(KEY, await this.#call.claim(id, this.#call.role)); }
+  async receiver(id: bigint): Promise<StreamReceiver> { return new StreamReceiver(KEY, await this.#call.claim(id, 1 - this.#call.role)); }
 }
 export class StreamSender {
   #endpoint: Endpoint;
@@ -139,7 +146,7 @@ export class StreamSender {
     endpoint.busy = true;
     try {
       while (endpoint.credit === 0n) { await endpoint.changed.wait(); call.check(); }
-      call.check(); call.declare(0, declarations);
+      call.check(); call.declare(call.role, declarations);
       const sequence = uint(endpoint.sequence + 1n, undefined, true); endpoint.credit--;
       try { await call.operation(29, [endpoint.key, sequence, data]); endpoint.sequence = sequence; }
       catch (error) { void call.cancel("stream_send_failed"); throw error; }
@@ -180,7 +187,7 @@ export class StreamReceiver implements AsyncIterableIterator<unknown> {
         return { done: true, value: undefined };
       }
       try {
-        const decoded = call.itemCodec(endpoint).decode(call.element(endpoint), packet.data); call.declare(1, decoded.streams);
+        const decoded = call.itemCodec(endpoint).decode(call.element(endpoint), packet.data); call.declare(1 - call.role, decoded.streams);
         if (!endpoint.eof) call.hub.grant(endpoint, 1);
         return { done: false, value: decoded.value };
       } catch (error) { void call.cancel("invalid_stream_item"); throw error; }
@@ -191,14 +198,42 @@ export class StreamReceiver implements AsyncIterableIterator<unknown> {
 }
 
 interface Control { call: Invocation; operation: number; body: Wire; endpoint: Endpoint | undefined; count: number; done: Deferred<void>; }
-/** Internal caller driver. Node implementation dispatch remains on its separate ordinary path. */
+/** Internal native bridge; not re-exported from the package. */
+export interface CalleeStreams {
+  readonly scope: StreamScope; readonly codec: ValueCodec; readonly arguments: readonly unknown[];
+  encode(type: ValueType, value: unknown): Uint8Array;
+  replied(): void;
+}
+/** Shared routing with independent caller/callee namespaces, including self-calls. */
 export class Streams {
-  readonly session: SessionControl; #calls = new Set<Invocation>(); #pending = new Map<bigint, Invocation>(); #scopes = new Map<bigint, Invocation>();
-  #controls = new Map<string, Control>(); #working = false; #lastDispatch = 0n;
+  readonly session: SessionControl; #calls = new Set<Invocation>(); #pending = new Map<bigint, Invocation>(); #scopes = new Map<string, Invocation>();
+  #controls = new Map<string, Control>(); #working = false; #lastDispatch = [0n, 0n]; #calleeWorlds = new Map<bigint, World>();
   constructor(session: SessionControl) { this.session = session; }
   closeSession(): void { this.session.close(); }
   install(call: Invocation): void { this.#pending.set(call.request, call); }
-  retire(call: Invocation): void { this.#calls.delete(call); if (call.dispatch) this.#scopes.delete(call.dispatch); }
+  retire(call: Invocation): void { this.#calls.delete(call); if (call.dispatch) this.#scopes.delete(`${call.dispatch}/${call.role}`); }
+  enableCallee(world: World): void {
+    if (!this.#calleeWorlds.has(world.scope.world) && this.#calleeWorlds.size >= 64) throw new BusyError("stream implementation world limit");
+    this.#calleeWorlds.set(world.scope.world, world);
+  }
+  disableCallee(world: World): void { this.#calleeWorlds.delete(world.scope.world); }
+  hasCallee(world: bigint, dispatch: bigint): boolean {
+    const call = this.#scopes.get(`${dispatch}/1`); return !!call && call.world.scope.world === world;
+  }
+  attachCallee(world: bigint, dispatch: bigint, parameters: ValueType, payload: Uint8Array,
+    ended: (reason: string, authoritative: boolean) => void): CalleeStreams {
+    const call = this.#scopes.get(`${dispatch}/1`);
+    check(call && call.world.scope.world === world && !call.attached, "missing or duplicate callee stream admission");
+    call.attached = true; clearTimeout(call.timer); call.onEnd = ended;
+    if (call.reason !== undefined) ended(call.reason, call.authoritative);
+    const decoded = call.codec.decode(parameters, payload); if (call.reason === undefined) call.declare(0, decoded.streams);
+    return { scope: call.publicScope, codec: new ValueCodec(call.codec.schemas, call.codec.scope, call.codec.limits), arguments: decoded.value as unknown[],
+      encode: (type, value) => {
+        call.check(); const data = call.codec.encode(type, value), decoded = call.codec.decode(type, data);
+        call.declare(1, decoded.streams); return data;
+      }, replied: () => { call.replied = true; },
+    };
+  }
   start(world: World, concrete: string, entity: Entity | undefined, method: string, parameters: ValueType, result: ValueType,
     arguments_: readonly unknown[], options: InvokeOptions): StreamCall {
     if (this.session.closed) throw new ClosedError("client closed");
@@ -235,7 +270,7 @@ export class Streams {
   }
   control(call: Invocation, operation: number, body: Wire, endpoint?: Endpoint, count = 0): Promise<void> {
     if (this.session.closed) return Promise.reject(new ClosedError("client closed"));
-    const token = `${call.request}/${operation}/${endpoint?.token ?? JSON.stringify(body, (_, value) => typeof value === "bigint" ? value.toString() : value)}`;
+    const token = `${call.role}/${call.dispatch || `pending-${call.request}`}/${operation}/${endpoint?.token ?? JSON.stringify(body, (_, value) => typeof value === "bigint" ? value.toString() : value)}`;
     const existing = this.#controls.get(token);
     if (existing) { existing.count += count; return existing.done.promise; }
     if (this.#controls.size >= MAX_CHANNELS * 3) { this.closeSession(); return Promise.reject(new BusyError("stream control queue limit")); }
@@ -263,8 +298,13 @@ export class Streams {
             // while sibling channels still belong to this invocation.
             if (operation === 32 && !call.authoritative) {
               try {
-                await this.session.request(call.world.scope.world, 21, [call.request], {}, body => check(typeof body === "boolean"), true,
-                  () => this.closeSession());
+                if (call.role === 0) {
+                  await this.session.request(call.world.scope.world, 21, [call.request], {}, body => check(typeof body === "boolean"), true, () => this.closeSession());
+                } else for (const key of call.cancelKeys.slice(1)) {
+                  if (call.authoritative) break;
+                  try { await this.session.request(call.world.scope.world, 32, [key], {}, body => { array(body, 0); }, true, () => this.closeSession()); break; }
+                  catch (error) { if (!(error instanceof RemoteError && error.code === "stream_ended")) throw error; }
+                }
               } catch (failure) {
                 control.done.reject(failure instanceof Error ? failure : new StreamError("control_failed")); this.closeSession(); return;
               }
@@ -277,41 +317,51 @@ export class Streams {
   }
   notify(world: bigint, operation: number, body: Wire): void {
     if (operation === 106) {
-      const fields = array(body, 3), request = uint(fields[0], undefined, true), dispatch = uint(fields[1], undefined, true);
-      check(fields[2] === 0n && dispatch > this.#lastDispatch, "invalid/reused caller stream scope");
-      const call = this.#pending.get(request);
-      check(call && call.world.scope.world === world && call.dispatch === 0n && !call.authoritative, "stream scope correlation mismatch");
-      this.#lastDispatch = dispatch; call.dispatch = dispatch; this.#scopes.set(dispatch, call); call.admitted.resolve(call.publicScope); return;
+      const fields = array(body, 3), request = uint(fields[0]), dispatch = uint(fields[1], undefined, true), role = Number(uint(fields[2], 1n)) as 0 | 1;
+      check(dispatch > this.#lastDispatch[role]!, "invalid/reused stream scope");
+      let call: Invocation;
+      if (role === 0) {
+        const pending = this.#pending.get(request);
+        check(request > 0n && pending && pending.world.scope.world === world && pending.dispatch === 0n && !pending.authoritative, "stream scope correlation mismatch"); call = pending;
+      } else {
+        const view = this.#calleeWorlds.get(world);
+        check(request === 0n && view && this.session.capabilities.includes(3) && this.#calls.size < MAX_CALLS, "unowned callee stream admission");
+        call = new Invocation(this, view, { kind: "tuple", value: [] }, {}, 1); this.#calls.add(call);
+        call.timer = setTimeout(() => this.closeSession(), 5000);
+      }
+      this.#lastDispatch[role] = dispatch; call.dispatch = dispatch; this.#scopes.set(`${dispatch}/${role}`, call); call.admitted.resolve(call.publicScope); return;
     }
     if (operation === 111) {
-      const fields = array(body, 3), dispatch = uint(fields[0], undefined, true), call = this.#scopes.get(dispatch);
-      check(fields[1] === 0n && typeof fields[2] === "string" && textBytes(fields[2]).length <= 256 && call && call.world.scope.world === world, "invalid stream scope terminal");
+      const fields = array(body, 3), dispatch = uint(fields[0], undefined, true), role = Number(uint(fields[1], 1n)), call = this.#scopes.get(`${dispatch}/${role}`);
+      check(typeof fields[2] === "string" && textBytes(fields[2]).length <= 256 && call && call.world.scope.world === world, "invalid stream scope terminal");
       if (fields[2] === "completed" && call.reason === undefined) check(call.replied && call.declarations.size === call.endpoints.size &&
         [...call.declarations.keys()].every(key => call.endpoints.has(key)) &&
-        [...call.endpoints.values()].every(e => e.done || (e.producer === 0 && e.closing)), "premature stream completion");
+        [...call.endpoints.values()].every(e => e.done || (e.producer === call.role && e.closing)), "premature stream completion");
       call.end(fields[2], true); return;
     }
     const fields = array(body, operation === 107 ? 4 : operation === 108 ? 2 : 3), key = array(fields[0], 3);
-    const dispatch = uint(key[0], undefined, true), producer = Number(uint(key[1], 1n)), id = uint(key[2], undefined, true), call = this.#scopes.get(dispatch);
+    const dispatch = uint(key[0], undefined, true), producer = Number(uint(key[1], 1n)), id = uint(key[2], undefined, true);
+    const role = operation === 107 ? Number(uint(fields[1], 1n)) : operation === 108 ? producer : 1 - producer;
+    const call = this.#scopes.get(`${dispatch}/${role}`);
     check(call && call.world.scope.world === world, "unknown stream scope/world");
     const local = `${producer}/${id}`;
     if (operation === 107) {
-      check(fields[1] === 0n); const maxBytes = Number(uint(fields[2], 0xffffffffn, true)), window = Number(uint(fields[3], 256n, true));
+      const maxBytes = Number(uint(fields[2], 0xffffffffn, true)), window = Number(uint(fields[3], 256n, true));
       check(maxBytes <= Math.floor(call.codec.limits.maxBytes / 2), "stream item cap exceeds local frame limit");
       if (call.reason !== undefined) return;
       check(!call.endpoints.has(local) && call.endpoints.size < PER_CALL && [...this.#scopes.values()].reduce((n, c) => n + c.endpoints.size, 0) < MAX_CHANNELS, "stream channel limit or duplicate open");
-      check(producer === 1 || call.declarations.has(local), "undeclared producer stream");
-      const endpoint = new Endpoint(call, producer, id, maxBytes, producer === 1 ? Math.min(window, WINDOW) : window); call.endpoints.set(local, endpoint);
-      if (producer === 1) this.grant(endpoint, endpoint.window); call.changed.wake(); return;
+      check(producer !== role || call.declarations.has(local), "undeclared producer stream");
+      const endpoint = new Endpoint(call, producer, id, maxBytes, producer !== role ? Math.min(window, WINDOW) : window); call.endpoints.set(local, endpoint);
+      if (producer !== role) this.grant(endpoint, endpoint.window); call.changed.wake(); return;
     }
     const endpoint = call.endpoints.get(local);
     if (operation === 108) {
-      check(producer === 0); const total = uint(fields[1]); if (call.reason !== undefined) return;
+      check(producer === role); const total = uint(fields[1]); if (call.reason !== undefined) return;
       check(endpoint); const delta = total - endpoint.granted;
       check(delta >= 0n && delta <= BigInt(endpoint.window) && endpoint.credit + delta <= BigInt(endpoint.window), "invalid cumulative stream credit");
       endpoint.granted = total; endpoint.credit += delta; endpoint.changed.wake(); return;
     }
-    check(producer === 1); const sequence = uint(fields[1], undefined, true);
+    check(producer !== role); const sequence = uint(fields[1], undefined, true);
     let packet: Packet;
     if (operation === 109) packet = { data: bytes(fields[2]) };
     else {
@@ -328,6 +378,6 @@ export class Streams {
   close(): void {
     for (const call of this.#calls) call.end("transport_disconnected", true);
     for (const control of this.#controls.values()) control.done.reject(new ClosedError("client closed"));
-    this.#calls.clear(); this.#pending.clear(); this.#scopes.clear(); this.#controls.clear();
+    this.#calls.clear(); this.#pending.clear(); this.#scopes.clear(); this.#controls.clear(); this.#calleeWorlds.clear();
   }
 }

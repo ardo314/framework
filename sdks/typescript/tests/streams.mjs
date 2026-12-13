@@ -1,5 +1,5 @@
 // Dynamic Node/browser stream callers against independent Rust handlers.
-export async function runStreams(sdk, url, token, handle, hostControl) {
+export async function runStreams(sdk, url, token, handle, hostControl, concrete = "test:typescript-streams@1.0.0/worker") {
   let checks = 0;
   const check = (v, message = "stream runtime assertion failed") => { checks++; if (!v) throw new Error(message); };
   const rejects = async (action, type) => { try { await action(); } catch (error) { check(error instanceof type, `expected ${type.name}, got ${error}`); return error; } throw new Error(`expected ${type.name}`); };
@@ -13,11 +13,11 @@ export async function runStreams(sdk, url, token, handle, hostControl) {
     const ready = async () => {
       const deadline = performance.now() + 5000;
       while (!(await world.instances()).reports.every(r => r.status === sdk.PluginState.Ready)) {
-        if (performance.now() > deadline) throw new Error("Rust readiness timed out"); await new Promise(resolve => setTimeout(resolve, 10));
+        if (performance.now() > deadline) throw new Error(`implementation readiness timed out: ${JSON.stringify((await world.instances()).reports)}`); await new Promise(resolve => setTimeout(resolve, 10));
       }
     };
     await ready();
-    const target = world.callable("test:typescript-streams@1.0.0/worker");
+    const target = world.callable(concrete);
     await rejects(() => target.start("progress"), sdk.ValueError);
     await rejects(() => target.call("output"), sdk.ValueError);
     const empty = target.start("empty"), emptyScope = await bounded(empty.streams());

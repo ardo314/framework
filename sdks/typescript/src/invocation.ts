@@ -51,9 +51,13 @@ export function signature(schemas: Schemas, concrete: string, method: string): {
   return functionSignature(schemas, member);
 }
 export function functionSignature(schemas: Schemas, member: FunctionMember): { parameters: ValueType; result: ValueType } {
+  const shape = transientSignature(schemas, member);
+  if (shape.streaming) throw new ValueError("stream-bearing contracts require the transient call API"); return shape;
+}
+export function transientSignature(schemas: Schemas, member: FunctionMember): { parameters: ValueType; result: ValueType; streaming: boolean } {
   const parameters: ValueType = { kind: "tuple", value: member.parameters.map(p => p.value) };
-  const result: ValueType = member.result ?? { kind: "tuple", value: [] }; ordinary(schemas, [parameters, result]);
-  return { parameters, result };
+  const result: ValueType = member.result ?? { kind: "tuple", value: [] };
+  return { parameters, result, streaming: streaming(schemas, [parameters, result]) };
 }
 export class Callable {
   readonly world: World; readonly concrete: string; readonly entity: Entity | undefined;

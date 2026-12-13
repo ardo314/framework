@@ -10,8 +10,8 @@ generated/dynamic ordinary values, persistent declarations, lifecycle targets an
 instance diagnostics, lifecycle observation, query/instance subscriptions, schema control,
 ordinary invocation, typed application events and Node implementation registration/dispatch.
 An explicit transient call-value codec and live dynamic stream callers are available
-in Node and browsers. Node stream implementations, generated stream adapters, HTTP
-transfer and blob-access APIs remain in
+in Node and browsers, with dynamic stream implementation authoring in Node.
+Generated stream adapters, HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
 Build and pack the local distribution:
@@ -205,10 +205,10 @@ register channels or validate invocation-wide uniqueness, producer roles, retire
 or session ownership. Those checks belong to stream routing. Encoded handle bits do
 not establish authority or make a channel portable. Each decode is independent.
 
-Live dynamic caller scopes and endpoints are described below. Node stream implementation
-authoring and generated stream bindings remain unfinished on #22; generated stream
-fields remain `never`. Ordinary `call()` and Node registration keep their existing
-stream-bearing signature/contract rejection.
+Live dynamic caller and implementation scopes are described below. Generated stream
+bindings remain unfinished on #22; generated stream fields remain `never`.
+Ordinary `call()` and Node `register()` retain stream-bearing signature/contract rejection;
+native stream implementations opt in through `registerStreaming()`.
 The ordinary value/component/event codec is separate and continues rejecting live
 stream nodes. Use `ValueCodec` for generated ordinary serialization; a `CallValueCodec`
 cannot be passed as its replacement.
@@ -275,7 +275,7 @@ or abort cancels the scope and preserves TimeoutError/CancelledError on that wai
 subsequent endpoint work fails with StreamError. Local cancellation reports its local
 reason immediately and still requires the authoritative terminal or session cleanup.
 
-SDK policies bound live caller invocations to 32, introduced channels to 16 per call
+SDK policies bound live caller/callee scopes to 32 combined, introduced channels to 16 per scope
 (including retired IDs), active channels to 256, stream-item/end requests to eight in
 flight independently of ordinary pending requests, and coalesced queued controls to 768.
 Credit/finish/cancel traffic uses reserved admission with independently allocated,
@@ -284,10 +284,58 @@ control or a missing cancellation terminal after five seconds closes the session
 Wire scope/key/role/sequence/credit violations fail closed. Invalid typed item decoding
 cancels its invocation. There is no reconnect, stream resume or automatic readiness.
 
-Node implementation registration/dispatch remains ordinary-only in this slice. Browsers
-use the shared caller API and still cannot obtain execution authority. Generated stream
+Browsers use the shared caller API and cannot obtain execution authority. Generated stream
 implementation/client adapters remain unfinished; use dynamic Named wrappers and schema
-types for this caller API. HTTP/blob surfaces remain separate work on #22.
+types for these APIs. HTTP/blob surfaces remain separate work on #22.
+
+## Native stream implementations
+
+`registerStreaming(world, concreteId, handler, options?)` from
+`@framework/world-sdk/node` explicitly opts a dynamic native handler into stream-bearing
+methods. It uses checked registration and the same ownership, immutable handler,
+unregistration and explicit readiness rules as `register()`. It accepts a concrete ID;
+generated executable contracts still support ordinary methods only.
+
+The handler receives `StreamCallContext`, which extends `CallContext` with
+`streams: StreamScope | undefined`. Ordinary methods have no scope. A stream-bearing
+method has a scope even when its arguments/result contain no actual handles. Arguments
+and results use the transient dynamic mapping. `context.codec` remains an ordinary
+`ValueCodec` with the invocation's captured schemas and world reference scope.
+
+```typescript
+import { registerStreaming } from "@framework/world-sdk/node";
+
+const registration = await registerStreaming(world, concreteId, async (context, method, args) => {
+  if (method !== "input" || !context.streams) throw new Error("unsupported method");
+  let total = 0n;
+  for await (const item of await context.streams.receiver(args[0] as bigint)) {
+    total += item as bigint;
+  }
+  return total;
+});
+```
+
+This example expects an `input(stream<u64>) -> u64` method. For an output method,
+return the nonzero handle first and run the producer concurrently: the host opens the
+result channel only after accepting the method result. Observe errors from that
+background task and end or cancel unfinished work. Awaiting a result sender before
+returning its handle would block progress. Duplex methods must also run both directions
+concurrently. Nested and self calls may use the same connection.
+
+On the implementation side, `scope.receiver(id)` claims caller-produced channels and
+`scope.sender(id)` claims implementation-produced channels. The numeric namespaces
+remain independent. Results may finish before the scope: `context.signal` remains live
+until cancellation/termination, and admitted work retains its original handler after
+unregistration. Non-completed termination aborts that signal; successful completion
+does not. Stop, deadline and caller cancellation still require cooperative application
+cleanup. The driver acknowledges host cancellation even after a method has returned.
+
+Callee `scope.cancel()` requires an open channel; before any channel opens, reject the
+handler to fail the invocation. Malformed scope/dispatch ownership fails closed before
+application execution. Native dispatch slots remain occupied until both the handler
+and its stream scope finish. A bounded tail of 64 retired stream dispatches fences late
+cancellation acknowledgements, and an orphan callee scope closes the session after five
+seconds without its dispatch. These are SDK resource policies.
 
 ## Typed application events
 
@@ -780,9 +828,9 @@ its immutable registration table to 64 entries per session and active dispatches
 32; eight request slots are reserved for execution/cancellation controls. Control
 overflow, malformed dispatch/cancellation or an undeliverable completion closes the
 session. Oversized ordinary results fail the call when a bounded error fits. These
-are replaceable SDK resource policies. Only the inline ordinary profile is advertised;
-Node registration rejects contracts containing stream-bearing methods until stream
-support is implemented. No HTTP transfer or live-stream capability is implied.
+are replaceable SDK resource policies. `register()` rejects contracts containing
+stream-bearing methods; use the explicit dynamic `registerStreaming()` API described
+above for those contracts. HTTP transfer remains separate work.
 
 ## Reflection and value encoding
 
@@ -970,6 +1018,15 @@ nominal/reference payloads, bounded progress under a stalled consumer, original-
 completion after unregistration/replacement, EOF/failure, pause/stop/deadline/abort,
 iterator break and disconnect. Peer faults cover scope/key/role/sequence/credit errors,
 pre-grant/post-EOF data, malformed bounds, live-call admission and scoped item failure.
+
+Node implementation acceptance repeats the live caller suite from Node and Edge against
+native TypeScript owners. Independent Rust callers verify duplex, nested Rust calls and
+self calls, with attached behaviour entity contexts also covered. It checks post-result
+signals, original-owner completion and replacement.
+Native peer faults additionally cover unowned/missing/duplicate scopes, wrong roles,
+fingerprints and worlds, malformed arguments before execution, checked registration
+refusal, ordinary members of stream contracts, dispatch retention, late cancellation and
+callee cancellation after its selected channel retires.
 
 Transient-codec acceptance runs the installed package in Node and the browser, including
 all ordinary golden vectors, nested call schemas, declaration bounds, reference scopes,
