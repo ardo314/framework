@@ -63,6 +63,33 @@ stable code. If a live feed loses continuity or the connection closes, the inspe
 invalidates retained state and disables editing. Reconnect for a fresh snapshot;
 pending writes are never replayed.
 
+## Relationships
+
+The Relationships view selects an exact relationship type, anchor entity ID and
+direction. Outgoing lists `anchor → neighbour`; incoming lists `neighbour → anchor`.
+The entity fields suggest IDs from live entity discovery and accept positive 64-bit
+decimal IDs without converting through JavaScript numbers. After another client
+installs a relationship schema, use Refresh schemas to expose the new type.
+
+Browse neighbours starts one public structural query subscription. It follows one
+reverse step from potential neighbours to the fixed anchor, so additions, removals
+and entity deletion update the direct neighbourhood live. This is a direct-neighbour
+view, with no recursive traversal or complete graph snapshot. Changing the anchor,
+type or direction replaces the subscription; stale handshakes are drained and
+closed. Losing continuity invalidates the inspector and requires reconnection.
+
+Add relationship uses the displayed direction and preserves the neighbour input.
+Duplicate adds report “already present.” Each row offers removal with confirmation
+of its exact source, type, target and world; entities/components remain unchanged.
+Removing an already-absent tuple is idempotent. Relationships have no payload or
+revision guard; self-links, cycles and multiple neighbours are allowed. The runtime
+validates types, scope and endpoint existence. Failures retain input and show
+framework error codes. Read-only sessions can browse but cannot add or remove.
+
+In-flight mutations retain their original world and endpoints. Switching worlds or
+disconnecting never retargets or replays them, and late replies cannot update the
+new view. Inspect current state before retrying an uncertain outcome.
+
 ## Schema sources and installation
 
 In Schemas, select an installed package to view its canonical source and fingerprint.

@@ -2,6 +2,7 @@ import { Client, Capability, LifecycleAction, RemoteError } from "@framework/wor
 import type { World, ComponentSnapshot } from "@framework/world-sdk";
 import { formatComponent, parseComponent, TEXT_LIMIT } from "./values.js";
 import { SchemaPanel } from "./schema-ui.js";
+import { RelationshipPanel } from "./relationship-ui.js";
 
 function el<T extends HTMLElement>(id: string): T { const node = document.getElementById(id); if (!node) throw new Error(`Missing UI element: ${id}`); return node as T; }
 const endpoint = el<HTMLInputElement>("endpoint"), credential = el<HTMLInputElement>("credential"), readOnly = el<HTMLInputElement>("readonly");
@@ -10,6 +11,7 @@ const save = el<HTMLButtonElement>("save"), reload = el<HTMLButtonElement>("relo
 const allowInstall = el<HTMLInputElement>("allow-install");
 const createEntity = el<HTMLButtonElement>("entity-create"), deleteEntity = el<HTMLButtonElement>("entity-delete"), removeComponent = el<HTMLButtonElement>("component-remove");
 const schemaPanel = new SchemaPanel(current => { if (current === world) renderSchemas(current); });
+const relationshipPanel = new RelationshipPanel(subscribe, error => { clearWorld(); el("status").textContent = "Continuity lost"; fail(error); });
 editor.maxLength = TEXT_LIMIT;
 let client: Client | undefined, world: World | undefined, epoch = 0, selection = 0, entityId: bigint | undefined;
 let snapshot: ComponentSnapshot | undefined, canWrite = false, busy = false, baseText = "", entityIds: bigint[] = [];
@@ -42,7 +44,7 @@ function controls(): void {
 }
 function closeFeed(feed: Feed | undefined): void { if (feed) void feed.close().catch(() => {}); }
 function clearSelection(): void { selection++; componentRequest?.abort(); componentRequest = undefined; closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; entityId = undefined; busy = false; editor.value = ""; component.disabled = true; el("entity-title").textContent = "Select an entity"; el("edit-status").textContent = ""; el("fields").textContent = ""; el("presence").textContent = "Choose an entity and component to inspect its fields."; controls(); }
-function clearWorld(): void { epoch++; worldRequest?.abort(); worldRequest = undefined; creating = false; world = undefined; clearSelection(); entityIds = []; renderEntities(); feeds.forEach(closeFeed); feeds = []; schemaPanel.bind(undefined, false); el("workspace").hidden = true; }
+function clearWorld(): void { epoch++; worldRequest?.abort(); worldRequest = undefined; creating = false; world = undefined; clearSelection(); entityIds = []; renderEntities(); feeds.forEach(closeFeed); feeds = []; schemaPanel.bind(undefined, false); relationshipPanel.bind(undefined, false); el("workspace").hidden = true; }
 function connectionOptions(locked: boolean): void { readOnly.disabled = locked; allowInstall.disabled = locked || readOnly.checked; }
 function disconnect(): void { clearWorld(); client?.close(); client = undefined; connectionOptions(false); el("status").textContent = "Disconnected"; el<HTMLButtonElement>("disconnect").disabled = true; el<HTMLButtonElement>("connect").disabled = false; message("Disconnected. Connect again to obtain fresh state."); }
 async function consume<T>(feed: AsyncIterable<T> & Feed, valid: () => boolean, update: (value: T) => void): Promise<void> {
@@ -59,6 +61,7 @@ function renderEntities(): void {
   if (!list.childElementCount) list.textContent = "No matching entities.";
 }
 function renderSchemas(current: World): void {
+  relationshipPanel.schemas();
   const declarations = current.schemas.packages.flatMap(p => p.declarations);
   const previous = component.value; component.replaceChildren();
   for (const d of declarations.filter(d => d.kind === "component")) { const option = document.createElement("option"); option.value = d.id; option.textContent = d.id; component.append(option); }
@@ -99,10 +102,10 @@ async function chooseWorld(): Promise<void> {
   const request = new AbortController(); worldRequest = request;
   try {
     const current = await session.world(BigInt(worlds.value), { signal: request.signal }); if (generation !== epoch || session !== client) return;
-    world = current; el("workspace").hidden = false; renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema)); controls();
+    world = current; el("workspace").hidden = false; renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema)); relationshipPanel.bind(current, canWrite); controls();
     const valid = (): boolean => generation === epoch && current === world;
     const entities = await subscribe(valid, () => current.subscribeQuery()); if (!valid() || !entities) { closeFeed(entities); return; } feeds.push(entities);
-    const updateEntities = (): void => { entityIds = entities.current?.rows.map(r => r.entity.id) ?? []; if (entityId !== undefined && !entityIds.includes(entityId)) clearSelection(); renderEntities(); };
+    const updateEntities = (): void => { entityIds = entities.current?.rows.map(r => r.entity.id) ?? []; if (entityId !== undefined && !entityIds.includes(entityId)) clearSelection(); renderEntities(); relationshipPanel.entities(entityIds); };
     updateEntities(); void consume(entities, valid, updateEntities);
     const lifecycle = current.observeLifecycle(); feeds.push(lifecycle);
     const showLifecycle = (status: { state: number; generation: bigint }): void => { el("lifecycle").textContent = `${["Inactive", "Running", "Paused"][status.state] ?? "Unknown"} · generation ${status.generation}`; };

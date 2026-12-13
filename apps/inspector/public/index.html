@@ -44,6 +44,7 @@
 </div>
 <nav aria-label="Inspector views">
 <button data-view="entities" aria-pressed="true">Entities</button>
+<button data-view="relationships" aria-pressed="false">Relationships</button>
 <button data-view="schemas" aria-pressed="false">Schemas</button>
 <button data-view="runtime" aria-pressed="false">Runtime</button>
 </nav>
@@ -105,6 +106,21 @@
 <div class="actions"><button id="schema-add" disabled>Add package draft</button><button id="schema-install" disabled>Install into selected world</button></div>
 <p id="schema-status" role="status" aria-live="polite"></p>
 </div>
+</section>
+<section id="relationships" hidden>
+<div class="heading"><h2>Relationships</h2><span class="tag">LIVE · DIRECT NEIGHBOURS</span></div>
+<p class="hint">Directed, typed links with no payload. Self-links and cycles are allowed. Select a type and anchor to observe its direct neighbours.</p>
+<div class="relationship-form">
+<label>Relationship type<select id="relationship-type" disabled></select></label>
+<label>Anchor entity ID<input id="relationship-anchor" inputmode="numeric" list="relationship-entities" maxlength="20" disabled></label>
+<label>Direction<select id="relationship-direction" disabled><option value="outgoing">Outgoing: anchor → neighbour</option><option value="incoming">Incoming: neighbour → anchor</option></select></label>
+<button id="relationship-browse" disabled>Browse neighbours</button>
+</div>
+<datalist id="relationship-entities"></datalist>
+<div class="actions"><label>Neighbour entity ID<input id="relationship-neighbour" inputmode="numeric" list="relationship-entities" maxlength="20" disabled></label><button id="relationship-add" disabled>Add relationship</button></div>
+<p id="relationship-status" role="status" aria-live="polite"></p>
+<p id="relationship-count" class="hint"></p>
+<div id="relationship-list" class="relationship-list"></div>
 </section>
 <section id="runtime" hidden>
 <div class="heading">
