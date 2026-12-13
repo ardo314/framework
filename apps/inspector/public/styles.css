@@ -41,6 +41,39 @@
   width:100%;
   margin-bottom:18px;
 }
+.relationship-form {
+  display:flex;
+  gap:14px;
+  align-items:end;
+  flex-wrap:wrap;
+  margin-top:22px;
+}
+.relationship-form label {
+  min-width:0;
+  flex:1 1 200px;
+}
+#relationships {
+  padding:24px;
+  min-width:0;
+}
+.relationship-list > div {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  flex-wrap:wrap;
+  gap:12px;
+  padding:14px 0;
+  border-bottom:1px solid var(--line);
+}
+.relationship-list span, #relationship-status {
+  overflow-wrap:anywhere;
+}
+#relationship-status.error {
+  color:#a12727;
+}
+nav {
+  flex-wrap:wrap;
+}
 * {
   box-sizing:border-box;
 }

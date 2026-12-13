@@ -9,6 +9,7 @@ import { Client } from "@framework/world-sdk";
 import { formatComponent, parseComponent } from "../dist/values.js";
 import { runSchemaWorkflows } from "./schema-workflows.mjs";
 import { runEntityActions } from "./entity-actions.mjs";
+import { runRelationships } from "./relationships.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const executable = name => path.join(root, "target/debug", name + (process.platform === "win32" ? ".exe" : ""));
@@ -98,6 +99,7 @@ try {
   for (const id of ["entity-create", "entity-delete", "component-remove"]) assert.equal(await page.locator("#" + id).isEnabled(), false);
   await runSchemaWorkflows({ page, world, other, url, connect, waitText });
   await runEntityActions({ page, world, other, connect, waitText });
+  await runRelationships({ page, world, other, connect, waitText });
   // An abrupt runtime loss must invalidate retained state and disable all editing.
   children[1].kill(); await waitText("#status", "Continuity lost"); assert.equal(await page.locator("#workspace").isVisible(), false); assert.equal(await page.locator("#save").isEnabled(), false);
   assert.deepEqual(errors, []); console.log("Inspector: lossless values, browser editing/conflicts, live discovery, world isolation, reflection refresh, read-only access, disconnect and responsive layout passed.");
