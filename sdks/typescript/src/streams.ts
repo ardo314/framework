@@ -31,6 +31,7 @@ class Endpoint {
   get token(): string { return `${this.producer}/${this.id}`; }
 }
 class Invocation {
+  readonly preparation = new AbortController();
   request = 0n; dispatch = 0n; reason: string | undefined; authoritative = false; replied = false; claims = 0;
   readonly result = new Deferred<unknown>(); readonly admitted = new Deferred<StreamScope>(); readonly ended = new Deferred<string>();
   readonly changed = new Pulse(); readonly declarations = new Map<string, ValueType>(); readonly endpoints = new Map<string, Endpoint>();
@@ -41,7 +42,7 @@ class Invocation {
   attached = false; cancelKeys: Wire[][] = [];
   onEnd: ((reason: string, authoritative: boolean) => void) | undefined;
   constructor(readonly hub: Streams, readonly world: World, readonly resultType: ValueType, readonly options: InvokeOptions, readonly role: 0 | 1 = 0) {
-    this.codec = new CallValueCodec(world.schemas, world.scope, world.codec.limits, PER_CALL); this.publicScope = new StreamScope(KEY, this);
+    this.codec = new CallValueCodec(world.schemas, world.scope, hub.session.callCodec(world.codec).limits, PER_CALL); this.publicScope = new StreamScope(KEY, this);
   }
   check(): void { if (this.reason !== undefined) throw new StreamError(this.reason); }
   declare(producer: number, values: readonly StreamValue[]): void {
@@ -81,11 +82,12 @@ class Invocation {
   cancel(reason = "local_cancelled"): Promise<void> {
     if (this.cancelPromise) return this.cancelPromise;
     if (this.authoritative || this.reason !== undefined) return Promise.resolve();
-    if (!this.request && this.role === 0) { this.end(reason, true); return Promise.resolve(); }
+    if (!this.request && this.role === 0) { this.preparation.abort(); this.end(reason, true); return Promise.resolve(); }
     this.cancelKeys = [...this.endpoints.values()].filter(endpoint => !endpoint.done).map(endpoint => endpoint.key);
     if (this.role === 1 && !this.cancelKeys.length) return Promise.reject(new ValueError("callee cancellation requires an open channel; reject the handler to fail before opening"));
     const key = this.cancelKeys[0];
     this.end(reason);
+    if (this.role === 0) this.preparation.abort();
     this.grace = setTimeout(() => this.hub.closeSession(), 5000);
     this.cancelPromise = this.hub.control(this, key ? 32 : 21, key ? [key] : [this.request]);
     void this.cancelPromise.catch(() => {}); return this.cancelPromise;
@@ -243,6 +245,7 @@ export class Streams {
     if (this.session.closed) throw new ClosedError("client closed");
     if (this.#calls.size >= MAX_CALLS) throw new BusyError("stream invocation limit");
     options = Object.freeze({ ...options });
+    if (options.signal !== undefined && !(options.signal instanceof AbortSignal)) throw new ValueError("invalid abort signal");
     const deadline = options.deadlineMs ?? 30000;
     if (!Number.isSafeInteger(deadline) || deadline < 1 || deadline > 0x7fffffff) throw new ValueError("invalid stream invocation deadline");
     const call = new Invocation(this, world, result, options), data = call.codec.encode(parameters, arguments_);
@@ -250,8 +253,11 @@ export class Streams {
     const declarations = call.codec.decode(parameters, data).streams;
     if (new Set(declarations.map(value => value.id)).size !== declarations.length) throw new ValueError("duplicate argument stream handle");
     this.#calls.add(call);
+    const abortPreparation = (): void => call.preparation.abort();
+    options.signal?.addEventListener("abort", abortPreparation, { once: true });
+    if (options.signal?.aborted) abortPreparation();
     void this.session.request(world.scope.world, 20, [entity ? 0n : 1n, entity ? [entity.id] : [], concrete,
-      call.codec.schemas.fingerprint(concrete), method, data, BigInt(deadline)], options, body => {
+      call.codec.schemas.fingerprint(concrete), method, data, BigInt(deadline)], { ...options, signal: call.preparation.signal }, body => {
       check(call.dispatch !== 0n, "streaming reply has no admitted scope");
       const decoded = call.codec.decode(result, bytes(array(body, 1)[0])); call.replied = true;
       if (call.reason === undefined) { call.declare(1, decoded.streams); call.result.resolve(decoded.value); }
@@ -264,7 +270,7 @@ export class Streams {
       call.sent(id, deadline); call.declare(0, declarations);
     }).then(() => this.#pending.delete(call.request), error => {
       this.#pending.delete(call.request); call.refuse(error instanceof Error ? error : new StreamError("invocation_failed"));
-    });
+    }).finally(() => options.signal?.removeEventListener("abort", abortPreparation));
     return new StreamCall(KEY, call);
   }
   grant(endpoint: Endpoint, count: number): void {
@@ -351,7 +357,7 @@ export class Streams {
     const local = `${producer}/${id}`;
     if (operation === 107) {
       const maxBytes = Number(uint(fields[2], 0xffffffffn, true)), window = Number(uint(fields[3], 256n, true));
-      check(maxBytes <= Math.floor(call.codec.limits.maxBytes / 2), "stream item cap exceeds local frame limit");
+      check(maxBytes <= Math.floor(call.world.codec.limits.maxBytes / 2), "stream item cap exceeds local frame limit");
       if (call.reason !== undefined) return;
       check(!call.endpoints.has(local) && call.endpoints.size < PER_CALL && [...this.#scopes.values()].reduce((n, c) => n + c.endpoints.size, 0) < MAX_CHANNELS, "stream channel limit or duplicate open");
       check(producer !== role || call.declarations.has(local), "undeclared producer stream");

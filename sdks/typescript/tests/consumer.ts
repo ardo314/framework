@@ -1,5 +1,5 @@
 // Compiled against the installed package's exports and declaration files.
-import { Client, Capability, LifecycleAction, Named, Presence, Schemas, Scope, Some, ValueCodec, WorldState } from "@framework/world-sdk";
+import { Client, Capability, HttpError, LifecycleAction, Named, Presence, Schemas, Scope, Some, ValueCodec, WorldState } from "@framework/world-sdk";
 import type { Declaration, Limits, ValueType } from "@framework/world-sdk";
 
 declare const bundle: unknown;
@@ -78,3 +78,13 @@ world.schemas = refreshed;
 // @ts-expect-error returned compiler sources are readonly
 sources[0]!.source = "changed";
 void source;
+
+const inlineOnly = await Client.connect(runtimeUrl, credential, { httpTransfers: false, maxBulkBytes: 64 * 1024 * 1024, maxTransfers: 4 });
+inlineOnly.close();
+const httpFailure = new HttpError(413, "HTTP upload rejected");
+const status: number = httpFailure.status;
+// @ts-expect-error HTTP transfer negotiation uses a boolean
+await Client.connect(runtimeUrl, credential, { httpTransfers: "yes" });
+// @ts-expect-error HTTP transfer status is readonly
+httpFailure.status = 200;
+void status;

@@ -76,7 +76,7 @@ export class Callable {
     return sessionFor(this.world).streams.start(this.world, this.concrete, this.entity, method, parameters, result, arguments_, options);
   }
   async call(method: string, arguments_: readonly unknown[] = [], options: InvokeOptions = {}): Promise<unknown> {
-    const codec = this.world.codec, shape = signature(codec.schemas, this.concrete, method), deadline = options.deadlineMs ?? 30000;
+    const codec = sessionFor(this.world).callCodec(this.world.codec), shape = signature(codec.schemas, this.concrete, method), deadline = options.deadlineMs ?? 30000;
     if (!Number.isSafeInteger(deadline) || deadline < 1 || deadline > 0xffffffff) throw new ValueError("invalid invocation deadline");
     const payload = codec.encode(shape.parameters, arguments_), session = sessionFor(this.world), handle = this.world.scope.world;
     let result: unknown;

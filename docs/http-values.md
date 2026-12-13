@@ -9,7 +9,8 @@ content remains a separate blob concern.
 
 This implementation covers Invoke arguments, Dispatch arguments, Dispatch results
 and Invoke results. Other world operations, events and stream-item frames keep
-their existing frame/item limits. Generated SDK conveniences remain separate work.
+their existing frame/item limits. The [TypeScript SDK](typescript-sdk.md) applies this
+transport to dynamic/generated calls and Node implementation replies.
 
 ## Negotiation and wire mapping
 

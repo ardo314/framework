@@ -27,6 +27,8 @@ import { runStreams } from "./streams.mjs";
 import { runStreamEdges } from "./streams-peer.mjs";
 import { startStreamOwner, runNodeStreamExtra } from "./node-streams.mjs";
 import { runGeneratedStreams } from "./generated-streams.mjs";
+import { runTransferEdges } from "./transfers-peer.mjs";
+import { runTransfers, startTransferOwner } from "./transfers.mjs";
 import { runCalleeEdges } from "./stream-callee-peer.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -36,13 +38,13 @@ assert(npmCli, "run through npm test so npm's exact CLI path is available");
 const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
 const tempRoot = path.resolve(tmpdir());
 const directory = await mkdtemp(path.join(tempRoot, "framework-typescript-"));
-let server, browser, host, browserPlugin, eventOwner, streamOwner, hostError = "";
+let server, browser, host, browserPlugin, eventOwner, streamOwner, transferOwner, hostError = "";
 try {
   // Fresh compiler output, rather than a hand-authored lookalike or embedded application schemas.
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
     "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
     "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
-    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework", "conformance/schemas/typescript/call-values.framework", "conformance/schemas/typescript/streams.framework", "conformance/schemas/typescript/stream-values.framework",
+    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework", "conformance/schemas/typescript/call-values.framework", "conformance/schemas/typescript/streams.framework", "conformance/schemas/typescript/stream-values.framework", "conformance/schemas/typescript/transfers.framework",
     "crates/sdk/tests/fixtures/sdk.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
@@ -103,6 +105,8 @@ try {
   console.log(`Node transient call values: ${callValues.checks} assertions; ${rustCalls.length} Rust decode/re-encode cases`);
   const streamEdges = await runStreamEdges(sdk, cbor, bundle);
   console.log(`Node stream boundaries: ${streamEdges.checks} assertions`);
+  const transferEdges = await runTransferEdges(sdk, cbor, bundle, native);
+  console.log(`Node HTTP boundaries: ${transferEdges.checks} shared; ${transferEdges.nativeChecks} native assertions`);
   const calleeEdges = await runCalleeEdges(sdk, native, cbor, bundle);
   console.log(`Node stream callee boundaries: ${calleeEdges.checks} assertions`);
   const result = await run(sdk, bundle, fixtures);
@@ -137,6 +141,8 @@ try {
   routes.set("/events.mjs", ["text/javascript", await readFile(new URL("events.mjs", import.meta.url))]);
   routes.set("/call-values.mjs", ["text/javascript", await readFile(new URL("call-values.mjs", import.meta.url))]);
   routes.set("/generated-streams.mjs", ["text/javascript", await readFile(new URL("generated-streams.mjs", import.meta.url))]);
+  routes.set("/transfers-peer.mjs", ["text/javascript", await readFile(new URL("transfers-peer.mjs", import.meta.url))]);
+  routes.set("/transfers.mjs", ["text/javascript", await readFile(new URL("transfers.mjs", import.meta.url))]);
   routes.set("/streams.mjs", ["text/javascript", await readFile(new URL("streams.mjs", import.meta.url))]);
   routes.set("/streams-peer.mjs", ["text/javascript", await readFile(new URL("streams-peer.mjs", import.meta.url))]);
   for (const name of ["generated", "clone", "stale", "stale-online"]) {
@@ -194,6 +200,15 @@ try {
     lines.on("line", next); host.stdin.write(`execution ${handle}\n`);
   });
   await enableExecution(1);
+  const verifyTransfers = async handle => await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { lines.removeListener("line", next); reject(new Error("Rust transfer verification timed out")); }, 30000);
+    const next = line => { if (line === `transfers-verified-${handle}`) { clearTimeout(timer); lines.removeListener("line", next); resolve(); } };
+    lines.on("line", next); host.stdin.write(`transfers ${handle}\n`);
+  });
+  transferOwner = await startTransferOwner(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 1n);
+  const transferResult = await runTransfers(sdk, generated, runtimeUrl, NATIVE_TOKEN, 1n); await verifyTransfers(1);
+  console.log(`Node HTTP transfers: ${transferResult.checks} assertions; independent Rust callers verified`);
+  await transferOwner.close(); transferOwner = undefined;
   const executionResult = await runNativeExecution(sdk, native, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN);
   console.log(`Node execution/invocation: ${executionResult.checks} assertions`);
   const nativeSubscriptions = await runNativeSubscriptions(sdk, native, runtimeUrl, NATIVE_TOKEN);
@@ -257,6 +272,12 @@ try {
   });
   assert.deepEqual(browserCallValues, callValues); assert.deepEqual(browserCallValues.results, rustCalls); assert.deepEqual(errors, []);
   console.log(`Browser transient call values: ${browserCallValues.checks} assertions; Rust agreement`);
+  const browserTransferEdges = await page.evaluate(async () => {
+    const { runTransferEdges } = await import("/transfers-peer.mjs");
+    return await runTransferEdges(await import("/sdk/index.js"), await import("/sdk/cbor.js"), await (await fetch("/bundle.json")).json());
+  });
+  assert.deepEqual(browserTransferEdges, { checks: transferEdges.checks, nativeChecks: 0 }); assert.deepEqual(errors, []);
+  console.log(`Browser HTTP boundaries: ${browserTransferEdges.checks} assertions`);
   const browserStreamEdges = await page.evaluate(async () => {
     const { runStreamEdges } = await import("/streams-peer.mjs");
     return await runStreamEdges(await import("/sdk/index.js"), await import("/sdk/cbor.js"), await (await fetch("/bundle.json")).json());
@@ -289,6 +310,15 @@ try {
   assert.deepEqual(browserOnline.subscriptions, subscriptions);
   console.log(`Browser real-runtime subscriptions: ${browserOnline.subscriptions.checks} assertions`);
   await enableExecution(2);
+  transferOwner = await startTransferOwner(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
+  const browserTransfers = await page.evaluate(async runtimeUrl => {
+    const { runTransfers } = await import("/transfers.mjs");
+    return await runTransfers(await import("/sdk/index.js"), await import("/generated/generated.js"), runtimeUrl,
+      "typescript-conformance-browser-credential-00001", 2n);
+  }, runtimeUrl);
+  assert.deepEqual(browserTransfers, transferResult); await verifyTransfers(2); assert.deepEqual(errors, []);
+  console.log(`Browser HTTP transfers: ${browserTransfers.checks} assertions; independent Rust callers verified`);
+  await transferOwner.close(); transferOwner = undefined;
   eventOwner = await startEventOwner(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
   await page.exposeFunction("eventControl", (action, value) => eventOwner.control(action, value));
   const browserEvents = await page.evaluate(async runtimeUrl => {
@@ -375,6 +405,7 @@ try {
   if (hostError) console.error(`Rust host stderr: ${hostError}`);
   throw error;
 } finally {
+  if (transferOwner) await transferOwner.close();
   if (streamOwner) await streamOwner.close();
   if (eventOwner) await eventOwner.close();
   if (browserPlugin) await browserPlugin.close();

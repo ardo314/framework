@@ -15,7 +15,9 @@ including nested/self calls and post-result cancellation. Generated clients and 
 implementations preserve typed stream handles and nominal payloads through linked contracts.
 Generated executable contracts and clients support ordinary calls. Native registration,
 readiness and dispatch use the same package's Node-only `@framework/world-sdk/node` entry point.
-The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.
+Finite invocation arguments/results transparently use bounded, session-authenticated HTTP
+transfers when negotiated; world state, events and stream items retain their current limits.
+Incremental durable blob APIs remain unfinished. The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.
 See [the SDK guide](../../docs/typescript-sdk.md) for mappings and current scope.
 
 Generate typed values from the repository root with `cargo run -p framework-schema
