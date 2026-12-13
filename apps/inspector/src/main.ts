@@ -12,6 +12,20 @@ let snapshot: ComponentSnapshot | undefined, canWrite = false, busy = false, bas
 let worldRequest: AbortController | undefined, componentRequest: AbortController | undefined;
 type Feed = { close(): Promise<boolean> };
 let feeds: Feed[] = [], selectedFeed: Feed | undefined;
+let subscriptions: Promise<void> = Promise.resolve();
+// Abandoning a subscription handshake closes the SDK session: its server-side ID
+// must be received before it can be safely unsubscribed. Drain stale handshakes,
+// then close their feeds, and skip queued selections that are no longer current.
+function subscribe<T extends Feed>(valid: () => boolean, open: () => Promise<T>): Promise<T | undefined> {
+  const result = subscriptions.then(async () => {
+    if (!valid()) return undefined;
+    const feed = await open();
+    if (!valid()) { await feed.close(); return undefined; }
+    return feed;
+  });
+  subscriptions = result.then(() => {}, () => {});
+  return result;
+}
 function message(text: string, error = false): void { el("message").textContent = text; el("message").classList.toggle("error", error); }
 function fail(error: unknown): void { message(error instanceof RemoteError ? `Framework error (${error.code}): ${error.message}` : error instanceof Error ? error.message : String(error), true); }
 function controls(): void { const ready = !!snapshot && !!world && !client?.closed && !busy; save.disabled = !ready || !canWrite; reload.disabled = !ready; editor.disabled = !ready || !canWrite; }
@@ -53,8 +67,8 @@ async function loadComponent(): Promise<void> {
   try {
     el("fields").textContent = JSON.stringify(current.schemas.component(typeId), null, 2);
     // Subscribe before reading a revision, then compare the retained snapshot to detect races.
-    const feed = await current.subscribeQuery({ filter: { entities: [current.entity(id)] }, project: [typeId] }, { signal: request.signal });
-    if (!valid()) { closeFeed(feed); return; } selectedFeed = feed;
+    const feed = await subscribe(valid, () => current.subscribeQuery({ filter: { entities: [current.entity(id)] }, project: [typeId] }));
+    if (!valid() || !feed) { closeFeed(feed); return; } selectedFeed = feed;
     const read = await current.getComponent(current.entity(id), typeId, { signal: request.signal });
     if (!valid()) return;
     snapshot = read; baseText = read.value === null ? "{}" : formatComponent(current, typeId, read.value); editor.value = baseText;
@@ -75,14 +89,14 @@ async function chooseWorld(): Promise<void> {
     const current = await session.world(BigInt(worlds.value), { signal: request.signal }); if (generation !== epoch || session !== client) return;
     world = current; el("workspace").hidden = false; renderSchemas(current);
     const valid = (): boolean => generation === epoch && current === world;
-    const entities = await current.subscribeQuery({}, { signal: request.signal }); if (!valid()) { closeFeed(entities); return; } feeds.push(entities);
+    const entities = await subscribe(valid, () => current.subscribeQuery()); if (!valid() || !entities) { closeFeed(entities); return; } feeds.push(entities);
     const updateEntities = (): void => { entityIds = entities.current?.rows.map(r => r.entity.id) ?? []; if (entityId !== undefined && !entityIds.includes(entityId)) clearSelection(); renderEntities(); };
     updateEntities(); void consume(entities, valid, updateEntities);
     const lifecycle = current.observeLifecycle(); feeds.push(lifecycle);
     const showLifecycle = (status: { state: number; generation: bigint }): void => { el("lifecycle").textContent = `${["Inactive", "Running", "Paused"][status.state] ?? "Unknown"} · generation ${status.generation}`; };
     void consume(lifecycle, valid, showLifecycle);
     const status = await current.lifecycle(LifecycleAction.Inspect, { signal: request.signal }); if (!valid()) return; showLifecycle(lifecycle.current ?? status);
-    const instances = await current.subscribeInstances({ signal: request.signal }); if (!valid()) { closeFeed(instances); return; } feeds.push(instances);
+    const instances = await subscribe(valid, () => current.subscribeInstances()); if (!valid() || !instances) { closeFeed(instances); return; } feeds.push(instances);
     const showInstances = (): void => { el("instances").textContent = JSON.stringify(instances.current, (key, value: unknown) => key === "scope" ? undefined : key === "availability" ? (value === 2 ? "Available" : "Unavailable") : key === "status" ? ["Pending", "Ready", "Failed"][Number(value)] : typeof value === "bigint" ? value.toString() : value, 2); };
     showInstances(); void consume(instances, valid, showInstances); message("Connected. Choose an entity, browse schemas or inspect runtime availability.");
   } catch (error) { if (generation === epoch) { clearWorld(); fail(error); } }

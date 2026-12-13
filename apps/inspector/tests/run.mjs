@@ -39,9 +39,20 @@ try {
   for (const bad of [{ ...notation, alias: 18446744073709551615 }, { ...notation, bytes: "FF" }, { ...notation, unexpected: 1 }, { ...notation, optional: { some: 1 } }, { ...notation, pair: [] }]) assert.throws(() => parseComponent(world, algebra, JSON.stringify(bad)));
   browser = await chromium.launch({ headless: true, ...(process.env.FRAMEWORK_BROWSER_CHANNEL ? { channel: process.env.FRAMEWORK_BROWSER_CHANNEL } : {}) });
   const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } }); const errors = []; page.on("pageerror", e => errors.push(e.message));
+  // Hold real outbound traffic to switch selection while a subscription is in flight.
+  await page.addInitScript(() => {
+    const send = WebSocket.prototype.send; let hold = false, pending = [];
+    globalThis.holdInspectorRequests = () => { hold = true; };
+    globalThis.pendingInspectorRequests = () => pending.length;
+    globalThis.releaseInspectorRequests = () => { hold = false; const queued = pending; pending = []; for (const [socket, data] of queued) if (socket.readyState === WebSocket.OPEN) send.call(socket, data); };
+    WebSocket.prototype.send = function(data) { if (hold) pending.push([this, data]); else send.call(this, data); };
+  });
   await page.goto(origin);
   const waitText = (selector, text) => page.waitForFunction(([selector, text]) => document.querySelector(selector)?.textContent.includes(text), [selector, text]);
-  const waitValue = text => page.waitForFunction(text => document.querySelector("#editor").value.includes(text), text);
+  const waitValue = async text => {
+    try { await page.waitForFunction(text => document.querySelector("#editor").value.includes(text), text); }
+    catch (error) { console.error("Editor UI:", await page.locator("#message").textContent(), await page.locator("#edit-status").textContent(), await page.locator("#status").textContent(), "Page errors:", errors); throw error; }
+  };
   const connect = async (token, readOnly = false) => {
     await page.locator("#endpoint").fill(url); await page.locator("#credential").fill(token); await page.locator("#readonly").setChecked(readOnly); await page.locator("#connect").click();
     try { await waitText("#message", "Connected. Choose"); } catch (error) { console.error("Connection UI:", await page.locator("#message").textContent(), "Page errors:", errors); throw error; }
@@ -49,7 +60,11 @@ try {
   };
   await connect("inspector-browser-write-credential-000001");
   assert.equal(await page.locator("#world option").count(), 2);
-  await page.getByRole("button", { name: "Entity 1", exact: true }).click(); await page.locator("#component").selectOption(counter);
+  await page.evaluate(() => holdInspectorRequests());
+  await page.getByRole("button", { name: "Entity 1", exact: true }).click();
+  await page.waitForFunction(() => pendingInspectorRequests() > 0);
+  await page.locator("#component").selectOption(counter);
+  await page.evaluate(() => releaseInspectorRequests());
   await waitValue("18446744073709551615");
   assert.equal(await page.locator("img").count(), 0);
   await page.locator("#editor").fill(JSON.stringify({ value: "12345678901234567890", label: "saved" })); await page.locator("#save").click(); await waitText("#message", "Component saved."); await waitValue("12345678901234567890");
