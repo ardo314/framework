@@ -1,0 +1,73 @@
+// Node and browser clients against the Rust durable store and independent Rust uploads.
+export async function runBlobs(sdk, generated, url, token, handle) {
+  let checks = 0;
+  const check = (v, message = "blob acceptance failed") => { checks++; if (!v) throw Error(message); };
+  const rejects = async (action, type, status) => { try { await action(); } catch (error) {
+    check(error instanceof type, `expected ${type.name}, got ${error}`); if (status !== undefined) check(error.status === status); return;
+  } throw Error(`expected ${type.name}`); };
+  const clients = [], controller = new AbortController();
+  const hash = async data => new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(data).buffer));
+  const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
+  const consume = async iterator => { const result = []; for await (const chunk of iterator) result.push(chunk); return result; };
+  try {
+    const client = await sdk.Client.connect(url, token, { capabilities: [0, 1], maxTransfers: 2 }); clients.push(client);
+    const world = await client.world(handle), other = await client.world(handle === 1n ? 2n : 1n);
+    const seeded = Uint8Array.from({ length: 2 * 1024 * 1024 }, (_, i) => i % 251), seed = new sdk.Blob(world.scope, await hash(seeded));
+    const ranges = await consume(world.blobs.read(seed)); check(ranges.length === 32 && ranges.every(c => c.length === 65536));
+    check(ranges.every((c, i) => same(c, seeded.subarray(i * 65536, (i + 1) * 65536))), "independent Rust upload content");
+    const source = Array.from({ length: 33 }, (_, i) => new Uint8Array(65536).fill((i + Number(handle)) % 256));
+    const payload = new Uint8Array(33 * 65536); source.forEach((v, i) => payload.set(v, i * 65536)); let produced = 0;
+    async function* chunks() { for (const chunk of source) { await world.lifecycle(); produced++; yield chunk; } }
+    const blob = await world.blobs.upload(chunks(), { length: BigInt(payload.length), sha256: await hash(payload) });
+    check(produced === 33 && blob instanceof sdk.Blob && blob.scope === world.scope && same(blob.key, await hash(payload)));
+    const partial = await world.blobs.readRange(blob, 65530n, 20);
+    check(partial.offset === 65530n && partial.total === BigInt(payload.length) && same(partial.data, payload.slice(65530, 65550)));
+    const tail = await world.blobs.readRange(blob, BigInt(payload.length - 3)); check(same(tail.data, payload.slice(-3)));
+    const read = await consume(world.blobs.read(blob)); check(read.length === 33 && read.every(c => c.length <= 65536));
+    check(read.every((c, i) => same(c, source[i])));
+    await rejects(() => other.blobs.readRange(blob, 0n), sdk.ValueError);
+    await rejects(() => other.blobs.readRange(new sdk.Blob(other.scope, blob.key), 0n), sdk.HttpError, 404);
+    await rejects(() => world.blobs.readRange(blob, BigInt(payload.length)), sdk.HttpError, 416);
+    await rejects(() => world.blobs.readRange(blob, -1n), sdk.ValueError);
+    await rejects(() => world.blobs.readRange(blob, 0n, 65537), sdk.ValueError);
+    await rejects(() => world.blobs.readRange(new sdk.Blob(world.scope, new Uint8Array(31)), 0n), sdk.ValueError);
+    // Blob references retain ordinary generated component behavior and survive the creating session.
+    const entity = await world.createEntity();
+    const value = new generated.test_sdk_v1_0_0.references.Value({ owner: entity, content: blob }); await value.set(world, entity);
+    const snapshot = await generated.test_sdk_v1_0_0.references.Value.get(world, entity);
+    check(snapshot.value.content instanceof sdk.Blob && same(snapshot.value.content.key, blob.key));
+    const fresh = await sdk.Client.connect(url, token); clients.push(fresh); const rebound = await fresh.world(handle);
+    await rejects(() => rebound.blobs.readRange(blob, 0n), sdk.ValueError);
+    check((await rebound.blobs.readRange(new sdk.Blob(rebound.scope, blob.key), 0n, 1)).data[0] === Number(handle));
+    const temporary = await sdk.Client.connect(url, token); clients.push(temporary); const temporaryWorld = await temporary.world(handle);
+    const durable = await temporaryWorld.blobs.uploadBytes(Uint8Array.of(71, Number(handle), 19)); temporary.close();
+    check((await world.blobs.readRange(new sdk.Blob(world.scope, durable.key), 0n, 3)).data[0] === 71, "completed content outlives its uploading session");
+    const empty = await world.blobs.uploadBytes(new Uint8Array()); check((await consume(world.blobs.read(empty))).length === 0);
+    const legacy = await sdk.Client.connect(url, token, { httpTransfers: false }); clients.push(legacy);
+    await rejects(async () => (await legacy.world(handle)).blobs.uploadBytes(new Uint8Array()), sdk.ValueError);
+    const readonly = await sdk.Client.connect(url, "typescript-conformance-read-credential-00000001", { capabilities: [0] }); clients.push(readonly);
+    await rejects(async () => (await readonly.world(1n)).blobs.uploadBytes(Uint8Array.of(1)), sdk.HttpError, 403);
+    const idle = async () => { const deadline = performance.now() + 5000; while (true) {
+      try { await world.blobs.readRange(seed, 0n, 1); return; } catch (error) {
+        if (!(error instanceof sdk.HttpError && error.status === 429)) throw error;
+        if (performance.now() > deadline) throw Error("blob staging did not retire"); await new Promise(resolve => setTimeout(resolve, 10));
+      }
+    } };
+    async function* wrong() { yield Uint8Array.of(1, 2, 3); }
+    await rejects(() => world.blobs.upload(wrong(), { length: 3n, sha256: new Uint8Array(32) }), sdk.ValueError); await idle();
+    async function* oversized() { yield new Uint8Array(65537); }
+    await rejects(() => world.blobs.upload(oversized(), { length: 65537n, sha256: new Uint8Array(32) }), sdk.ValueError); await idle();
+    let started = false, returned = false;
+    const stalled = { [Symbol.asyncIterator]() { return this; }, next() { started = true; return new Promise(() => {}); }, async return() { returned = true; return { done: true }; } };
+    const cancelled = world.blobs.upload(stalled, { length: 1n, sha256: new Uint8Array(32), signal: controller.signal }); void cancelled.catch(() => {});
+    while (!started) await new Promise(resolve => setTimeout(resolve, 0));
+    await world.lifecycle(); controller.abort(); await rejects(() => cancelled, sdk.CancelledError); check(returned); await idle();
+    const abandonedClient = await sdk.Client.connect(url, token); clients.push(abandonedClient); const abandonedWorld = await abandonedClient.world(handle); started = false;
+    const disconnected = abandonedWorld.blobs.upload(stalled, { length: 1n, sha256: new Uint8Array(32) }); void disconnected.catch(() => {});
+    while (!started) await new Promise(resolve => setTimeout(resolve, 0)); abandonedClient.close(); await rejects(() => disconnected, sdk.ClosedError); await idle();
+    // Early iteration return performs no speculative next range request or retained HTTP I/O.
+    const iterator = world.blobs.read(blob); check(!(await iterator.next()).done); check((await iterator.return()).done); await idle();
+    await world.deleteEntity(entity);
+    return { checks };
+  } finally { controller.abort(); clients.forEach(c => c.close()); }
+}

@@ -17,7 +17,8 @@ Generated executable contracts and clients support ordinary calls. Native regist
 readiness and dispatch use the same package's Node-only `@framework/world-sdk/node` entry point.
 Finite invocation arguments/results transparently use bounded, session-authenticated HTTP
 transfers when negotiated; world state, events and stream items retain their current limits.
-Incremental durable blob APIs remain unfinished. The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.
+World-scoped durable blobs support incremental uploads, bounded ranges and verified
+chunk iteration in Node and browsers. Full SDK conformance/workload coverage remains unfinished. The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.
 See [the SDK guide](../../docs/typescript-sdk.md) for mappings and current scope.
 
 Generate typed values from the repository root with `cargo run -p framework-schema

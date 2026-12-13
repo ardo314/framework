@@ -11,8 +11,9 @@ instance diagnostics, lifecycle observation, query/instance subscriptions, schem
 ordinary invocation, typed application events and Node implementation registration/dispatch.
 An explicit transient call-value codec and live dynamic stream callers are available
 in Node and browsers, with dynamic and generated stream implementation authoring in Node.
-Finite invocation bodies transfer over HTTP when negotiated. Incremental durable
-blob-access APIs remain in
+Finite invocation bodies transfer over HTTP when negotiated. World-scoped durable
+blob uploads, bounded range reads and verified chunk iteration use the same session
+HTTP authority. Full SDK conformance/workload coverage remains on
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
 Build and pack the local distribution:
@@ -290,7 +291,7 @@ cancels its invocation. There is no reconnect, stream resume or automatic readin
 
 Browsers use the shared dynamic/generated caller APIs and cannot obtain execution
 authority. Dynamic calls use Named wrappers and schema types; generated adapters
-convert typed models as described below. Incremental durable blob APIs remain separate work on #22.
+convert typed models as described below. World-scoped durable content uses the blob API below.
 
 ## Finite HTTP invocation bodies
 
@@ -350,6 +351,77 @@ These are whole finite values: encoding, hashing, Fetch and decoding can retain
 multiple bounded copies. Transfer quotas are not a process-wide memory cap, and this
 API does not provide incremental durable blob access. See [the HTTP protocol](http-values.md)
 for host quotas, retirement and legacy-owner/caller behavior.
+
+## Durable blobs
+
+`world.blobs` uploads and reads immutable opaque bytes. A `Blob` is a world/session
+reference to content; a digest alone grants no read authority. Blob I/O needs the
+negotiated HTTP profile and a host created with `Server::with_blobs` that implements
+the sequential upload routes. Older hosts with only the single-body PUT route cannot
+accept these incremental uploads. A host without a content store returns 501 after
+authentication. Upload requires Write and reads
+require Read; these operations do not activate the world or register execution.
+
+```typescript
+const content = await world.blobs.upload(sourceChunks(), {
+  length: 2n * 1024n * 1024n,
+  sha256: expectedDigest, // exactly 32 bytes, computed over the complete content
+  signal: controller.signal,
+});
+for await (const chunk of world.blobs.read(content)) {
+  // Each Uint8Array contains at most 64 KiB.
+  consume(chunk);
+}
+const range = await world.blobs.readRange(content, 65530n, 20);
+console.log(range.offset, range.total, range.data);
+```
+
+`upload` consumes an async Uint8Array iterable once, accepting chunks at most 64 KiB.
+It snapshots each chunk, incrementally hashes it and waits for its HTTP acknowledgement
+before requesting another chunk. Declared length and SHA-256 must match before the
+finish request; the host independently validates them before atomic publication.
+Empty chunks do not produce requests and yield to cancellation/deadlines. Producer
+errors, invalid chunks, aborts, timeouts and disconnect prevent further production and
+attempt staging withdrawal. Iterator return is requested on early exit; an application
+producer that ignores cancellation may keep its own work alive. No upload resumes,
+automatic retries or reconnect reconstruction are provided.
+
+`uploadBytes(data, options?)` is a convenience for bytes already in memory. It computes
+the digest locally and feeds bounded chunks to the same upload path. Keep its input
+stable until completion. The upload timeout covers staging/network/producer waiting;
+the convenience's initial synchronous hashing precedes that timeout. `maxBlobBytes`
+in ClientOptions defaults to `16n * 1024n ** 3n`, accepts a u64 bigint including zero,
+and limits both declared uploads and reported read sizes. Host disk/content limits
+may be smaller. Blob lengths/offsets/totals use bigint; range lengths are numbers in
+1?65,536, with a default of 65,536. Blob requests share maxTransfers admission with
+finite invocation HTTP I/O. Numeric defaults are replaceable SDK policies.
+
+`readRange(blob, offset, length?, options?)` returns `BlobRange { data, offset, total }`
+with exact clamped EOF range, digest-context and response-length checks. A partial
+range cannot verify the whole content digest. `read(blob, options?)` requests successive
+64 KiB ranges without prefetch, checks immutable total length and incrementally hashes
+bytes before yielding them. **Only full iteration through EOF verifies SHA-256.**
+Previously yielded bytes are provisional until that succeeds; breaking iteration skips
+full verification and requests no further ranges. Empty content is verified using an
+empty normal GET after its range is rejected. Each range gets its own request timeout;
+the same optional signal can cancel the entire read. Active body readers are cancelled
+on abort/timeout/disconnect. HTTP and protocol failures retain their typed errors.
+
+References from another world/session and historical opaque keys that are not 32 bytes
+are rejected locally. A fresh session can explicitly rebind a known digest to its own
+world, but the host still requires an existing content grant. Uploading the actual
+bytes grants that world access; writing a fabricated key into a component does not.
+Store the returned reference in persistent world data to retain content beyond the
+host's staging grace period. A reference held only in application memory or in a call
+is not a permanent root. See [blob storage and HTTP rules](blobs.md) for collection,
+world sharing, quota and uncertain interrupted-finish outcomes.
+
+The browser and Node implementation uses the same finite-chunk HTTP upload routes,
+with session authentication, Origin checks, no redirects and sanitized HttpError
+statuses. Incremental SHA-256 uses a bounded block state because Web Crypto provides
+only whole-buffer hashing; conformance compares it against independent Web Crypto
+vectors over padding boundaries and long irregular chunks. The upload/read pipeline
+retains bounded chunks rather than buffering the complete object.
 
 ## Generated stream calls and implementations
 
@@ -1001,7 +1073,7 @@ the same numeric world handle reject each other's references. Entity IDs are non
 u64 bigints, and callable references must identify concrete types implementing the
 declared contract. Constructing a reference creates no persistent entity, registration
 or blob grant. Blob keys are copied on construction/access, and decoded byte strings
-are detached even when the input is a Node Buffer. Durable blob I/O is a later slice.
+are detached even when the input is a Node Buffer. Durable blob I/O uses the world-scoped API above.
 
 The ordinary value codec rejects live streams. Stream handles use the separate
 transient call boundary described above. Ordinary values are finite and may
@@ -1153,3 +1225,12 @@ redirect refusal, bounded admission, upload withdrawal before request-ID allocat
 controls during slow downloads and abort/timeout/disconnect. Native peer tests reserve
 dispatch identity across overtaking inline work and fence cancellation during body
 preparation and result upload.
+
+Durable blob acceptance uploads 33 chunks while world controls progress, verifies
+independent Rust-uploaded content, full reads/ranges/empty objects, generated component
+references, world/session isolation, capability rejection and cancellation/disconnect.
+Node/browser peer faults cover SHA-256 padding boundaries, producer/length/digest errors,
+headers, truncated/oversized bodies, changing totals, early iterator return, slot bounds,
+stalled producers, empty-chunk starvation, response-body aborts and timeouts. Rust host
+tests cover staged offsets, atomic commit, session-bound tokens, quota admission, expiry,
+withdrawal during a stalled chunk and disconnect cleanup alongside the original PUT route.

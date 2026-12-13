@@ -1,8 +1,9 @@
 //! Loopback-only test host used by the installed Node/browser SDK acceptance suite.
-use framework_runtime_core::{Value, WorldStore};
+use framework_runtime_core::{BlobLimits, BlobStore, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use framework_sdk::{Client, LifecycleAction, protocol};
 use framework_transport::{Capability, CredentialGrant, ParticipantKind, Server, ServerConfig};
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write,
@@ -76,8 +77,24 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Capability::Lifecycle,
         Capability::Invoke,
     ];
-    let server = Server::new(
+    let mut blobs = BlobStore::open(
+        std::env::args()
+            .nth(2)
+            .ok_or("expected blob test directory")?,
+        BlobLimits::default(),
+    )?;
+    let content: Vec<u8> = (0u8..251).cycle().take(2 * 1024 * 1024).collect();
+    let digest: [u8; 32] = Sha256::digest(&content).into();
+    for id in [first, second] {
+        let mut upload = blobs.begin_upload(id, content.len() as u64, digest)?;
+        for chunk in content.chunks(65536) {
+            upload.write_chunk(chunk)?;
+        }
+        upload.finish()?;
+    }
+    let server = Server::with_blobs(
         store,
+        blobs,
         vec![
             CredentialGrant::new(TOKEN, ParticipantKind::Native, [first, second], caps)?,
             CredentialGrant::new(

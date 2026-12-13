@@ -92,3 +92,39 @@ World control traffic remains available. Collection runs on a blocking worker an
 serializes its mark/sweep with world mutation; it does not wait for network data.
 The HTTP maximum range is additionally constrained by the core's configured chunk
 limit. Configure that limit to at least 64 KiB for the default HTTP chunk size.
+
+## Sequential browser-compatible upload
+
+Browsers cannot stream a Fetch request with an explicit Content-Length through the
+current HTTP/1 listener. The adapter also accepts sequential finite chunks; the
+original PUT route remains available to native clients. Both routes use the same
+core upload guard, quotas, digest check and atomic publication.
+
+A client generates a random 24-byte token (lowercase hex) and uses
+`/v1/blobs/{world}/{digest}/uploads/{token}`:
+
+- POST with `x-framework-blob-length: <u64>` begins staging and returns 201.
+- PUT sends a nonempty chunk of at most 64 KiB, with exact Content-Length and
+  `x-framework-offset: <u64>` equal to the acknowledged byte count. Success is 204.
+  A client waits for each acknowledgement before pulling/sending the next chunk.
+- POST to the same path plus `/finish` validates length/digest, syncs and publishes
+  the immutable object; success is 201. No read grant exists before publication.
+- DELETE withdraws staging and returns 204. Cancellation may interrupt a stalled
+  chunk body. A client cannot resume an interrupted or retired upload.
+
+All requests require the existing negotiated HTTP profile, session credential and
+Write capability. The stage additionally binds token, session, world and digest;
+a token alone cannot authorize append, finish or withdrawal. A reconnect cannot
+reuse staging. The server admits one stage, one in-flight chunk and one bounded
+worker message. Duplicate begin or overlapping chunks return 409; a different
+admission while occupied returns 429. Foreign/unavailable stage identities return
+404, stale expiry may return 410, malformed headers/lengths return 400, excessive
+chunks/storage return 413 and invalid final integrity returns 422.
+
+The original transfer_ttl is an absolute lifetime from begin; chunks never renew it.
+Disconnect, host shutdown, expiry, failed append/finish or explicit withdrawal drop
+the core guard and clean staging. A supervisor handles cleanup between requests;
+a stalled body also observes retirement. File I/O stays on a blocking worker, with
+no world access held across network waits. An already-admitted finish can complete
+while its HTTP response is lost, so an interrupted caller may have an uncertain
+outcome; clients do not retry or reconstruct staging implicitly.

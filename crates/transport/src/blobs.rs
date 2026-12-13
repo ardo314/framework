@@ -12,6 +12,10 @@ use std::sync::Arc;
 use tokio::sync::mpsc;
 
 type HttpResult<T> = Result<T, StatusCode>;
+#[path = "blobs/staged.rs"]
+mod staged;
+pub(crate) use staged::{Uploads, append, begin, cancel, finish};
+
 const CHUNK: usize = 64 * 1024;
 
 fn error(error: BlobError) -> StatusCode {
@@ -467,5 +471,474 @@ mod tests {
         assert_eq!(pending.await.unwrap().status(), StatusCode::UNAUTHORIZED);
         assert_eq!(fs::read_dir(&directory.0).unwrap().count(), 1); // only lock remains
         drop(send);
+    }
+    fn stage_headers(session: &[u8], length: usize) -> HeaderMap {
+        let mut h = headers(session, 0);
+        h.insert(
+            "x-framework-blob-length",
+            length.to_string().parse().unwrap(),
+        );
+        h
+    }
+    async fn staged_begin(
+        host: Arc<Host>,
+        session: &[u8],
+        digest: &str,
+        token: &str,
+        length: usize,
+    ) -> Response {
+        begin(
+            State(host),
+            Path((1, digest.into(), token.into())),
+            stage_headers(session, length),
+        )
+        .await
+    }
+    async fn staged_chunk(
+        host: Arc<Host>,
+        session: &[u8],
+        digest: &str,
+        token: &str,
+        offset: usize,
+        data: &[u8],
+    ) -> Response {
+        let mut h = headers(session, data.len());
+        h.insert("x-framework-offset", offset.to_string().parse().unwrap());
+        append(
+            State(host),
+            Path((1, digest.into(), token.into())),
+            h,
+            Body::from(data.to_vec()),
+        )
+        .await
+    }
+    async fn idle(host: &Host) {
+        tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                if host.blobs.as_ref().unwrap().try_lock().is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+    #[tokio::test]
+    async fn staged_chunks_commit_atomically_and_verify_integrity_and_exact_offsets() {
+        let (_directory, host, session) = fixture();
+        let data = vec![0x51; 100_000];
+        let digest = bulk::hex(&Sha256::digest(&data));
+        let token = "11".repeat(24);
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, data.len())
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, data.len())
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            staged_begin(
+                host.clone(),
+                &session,
+                &digest,
+                &"22".repeat(24),
+                data.len()
+            )
+            .await
+            .status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(
+            get(host.clone(), &digest, headers(&session, 0))
+                .await
+                .status(),
+            StatusCode::TOO_MANY_REQUESTS
+        );
+        assert_eq!(
+            staged_chunk(host.clone(), &session, &digest, &token, 0, &data[..CHUNK])
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            staged_chunk(
+                host.clone(),
+                &session,
+                &digest,
+                &token,
+                CHUNK,
+                &data[CHUNK..]
+            )
+            .await
+            .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            finish(
+                State(host.clone()),
+                Path((1, digest.clone(), token.clone())),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::CREATED
+        );
+        idle(&host).await;
+        let mut h = headers(&session, 0);
+        h.insert("range", "bytes=65530-65540".parse().unwrap());
+        let response = get(host.clone(), &digest, h).await;
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(
+            response
+                .into_body()
+                .collect()
+                .await
+                .unwrap()
+                .to_bytes()
+                .as_ref(),
+            &data[65530..65541]
+        );
+        assert_eq!(
+            finish(
+                State(host.clone()),
+                Path((1, digest.clone(), token.clone())),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        let bad = "00".repeat(32);
+        assert_eq!(
+            staged_begin(host.clone(), &session, &bad, &token, 1)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        assert_eq!(
+            staged_chunk(host.clone(), &session, &bad, &token, 0, b"x")
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            finish(
+                State(host.clone()),
+                Path((1, bad.clone(), token.clone())),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        idle(&host).await;
+        assert_eq!(
+            get(host.clone(), &bad, headers(&session, 0)).await.status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            staged_begin(host.clone(), &session, &bad, &token, 2)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        assert_eq!(
+            staged_chunk(host.clone(), &session, &bad, &token, 1, b"x")
+                .await
+                .status(),
+            StatusCode::CONFLICT
+        );
+        idle(&host).await;
+        assert_eq!(
+            staged_chunk(host.clone(), &session, &bad, &token, 0, b"x")
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+    }
+    #[tokio::test]
+    async fn staged_expiry_disconnect_cancel_and_invalid_inputs_release_storage() {
+        let (_directory, mut host, session) = fixture();
+        Arc::get_mut(&mut host).unwrap().config.transfer_ttl = Duration::from_millis(40);
+        let token = "33".repeat(24);
+        let digest = bulk::hex(&Sha256::digest([]));
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, "invalid", 0)
+                .await
+                .status(),
+            StatusCode::BAD_REQUEST
+        );
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, 0)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        tokio::time::sleep(Duration::from_millis(70)).await;
+        idle(&host).await;
+        assert_eq!(
+            finish(
+                State(host.clone()),
+                Path((1, digest.clone(), token.clone())),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, 0)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        assert_eq!(
+            cancel(
+                State(host.clone()),
+                Path((1, digest.clone(), token.clone())),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::NO_CONTENT
+        );
+        idle(&host).await;
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, 0)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        assert_eq!(
+            finish(
+                State(host.clone()),
+                Path((1, digest.clone(), token.clone())),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::CREATED
+        );
+        idle(&host).await;
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, 0)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        let mut oversized = stage_headers(&session, 0);
+        oversized.insert("content-length", "65537".parse().unwrap());
+        oversized.insert("x-framework-offset", "0".parse().unwrap());
+        assert_eq!(
+            append(
+                State(host.clone()),
+                Path((1, digest.clone(), token.clone())),
+                oversized,
+                Body::empty()
+            )
+            .await
+            .status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        idle(&host).await;
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, 0)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        host.state.lock().unwrap().disconnect(&session);
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        idle(&host).await;
+        assert_eq!(
+            finish(
+                State(host.clone()),
+                Path((1, digest, token)),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    #[tokio::test]
+    async fn staged_cancellation_interrupts_a_stalled_chunk_body_without_resuming() {
+        let (_directory, host, session) = fixture();
+        let token = "44".repeat(24);
+        let digest = bulk::hex(&Sha256::digest(b"x"));
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, 1)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        let mut h = headers(&session, 1);
+        h.insert("x-framework-offset", "0".parse().unwrap());
+        let stream = futures_util::stream::pending::<Result<bytes::Bytes, std::io::Error>>();
+        let task = tokio::spawn(append(
+            State(host.clone()),
+            Path((1, digest.clone(), token.clone())),
+            h,
+            Body::from_stream(stream),
+        ));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        assert_eq!(
+            cancel(
+                State(host.clone()),
+                Path((2, digest.clone(), token.clone())),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            cancel(
+                State(host.clone()),
+                Path((1, digest.clone(), "55".repeat(24))),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            cancel(
+                State(host.clone()),
+                Path((1, digest.clone(), token.clone())),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), task)
+                .await
+                .unwrap()
+                .unwrap()
+                .status(),
+            StatusCode::GONE
+        );
+        idle(&host).await;
+        assert_eq!(
+            staged_chunk(host.clone(), &session, &digest, &token, 0, b"x")
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            get(host.clone(), &digest, headers(&session, 0))
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, 1)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        assert_eq!(
+            finish(
+                State(host.clone()),
+                Path((1, digest.clone(), token)),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+        idle(&host).await;
+    }
+    #[tokio::test]
+    async fn staged_tokens_are_session_bound_and_declared_lengths_are_bounded() {
+        let (_directory, host, session) = fixture();
+        let hello = host
+            .protocol
+            .request(
+                1,
+                None,
+                op::HELLO,
+                &types(vec![
+                    text(),
+                    list(primitive("u16")),
+                    list(text()),
+                    list(primitive("u8")),
+                ]),
+                &tuple(vec![
+                    Value::String("durable-blob-test-credential-00000000001".into()),
+                    Value::List(vec![Value::U16(protocol::VERSION)]),
+                    Value::List(vec![
+                        Value::String(protocol::VALUE_PROFILE.into()),
+                        Value::String(protocol::BULK_PROFILE.into()),
+                    ]),
+                    Value::List(vec![Value::U8(0), Value::U8(1)]),
+                ]),
+            )
+            .unwrap();
+        let (output, _) = mpsc::channel(8);
+        let (kill, _) = watch::channel(false);
+        let (foreign, _) = host.authenticate(&hello, false, output, kill).unwrap();
+        let token = "66".repeat(24);
+        let digest = bulk::hex(&Sha256::digest(b"x"));
+        assert_eq!(
+            staged_begin(
+                host.clone(),
+                &session,
+                &digest,
+                &token,
+                17 * 1024 * 1024 * 1024
+            )
+            .await
+            .status(),
+            StatusCode::PAYLOAD_TOO_LARGE
+        );
+        idle(&host).await;
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, 1)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        assert_eq!(
+            staged_chunk(host.clone(), &foreign, &digest, &token, 0, b"x")
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            cancel(
+                State(host.clone()),
+                Path((1, digest.clone(), token.clone())),
+                headers(&foreign, 0)
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            staged_chunk(host.clone(), &session, &digest, &token, 0, b"x")
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            finish(
+                State(host.clone()),
+                Path((1, digest, token)),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::CREATED
+        );
+        idle(&host).await;
     }
 }

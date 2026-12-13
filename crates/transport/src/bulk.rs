@@ -66,9 +66,9 @@ pub(crate) async fn cors(
         headers.insert("vary", axum::http::HeaderValue::from_static("Origin"));
         headers.insert(
             "access-control-allow-methods",
-            axum::http::HeaderValue::from_static("GET, PUT, DELETE, OPTIONS"),
+            axum::http::HeaderValue::from_static("GET, PUT, POST, DELETE, OPTIONS"),
         );
-        headers.insert("access-control-allow-headers", axum::http::HeaderValue::from_static("content-type, range, x-framework-session, x-framework-sha256, x-framework-world, x-framework-operation, x-framework-kind, x-framework-id"));
+        headers.insert("access-control-allow-headers", axum::http::HeaderValue::from_static("content-type, range, x-framework-session, x-framework-sha256, x-framework-world, x-framework-operation, x-framework-kind, x-framework-id, x-framework-blob-length, x-framework-offset"));
         headers.insert(
             "access-control-expose-headers",
             axum::http::HeaderValue::from_static(

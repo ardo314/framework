@@ -23,3 +23,5 @@ export { GeneratedStreamCall, GeneratedStreamScope, GeneratedStreamSender, Gener
 export type { GeneratedStreamCallContext } from "./stream-bindings.js";
 export { Stream, Bindings, ValueBinding, ComponentBinding, initializeValue } from "./bindings.js";
 export type { BindingType, ComponentType, Bytes, ConstructorFields, EmptyFields, Flags, List } from "./bindings.js";
+export { Blobs } from "./blobs.js";
+export type { BlobRange, BlobUploadOptions } from "./blobs.js";
