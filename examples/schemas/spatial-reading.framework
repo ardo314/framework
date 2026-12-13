@@ -1,0 +1,8 @@
+package demo:spatial@1.0.0;
+
+component sample {
+    use framework:geometry/types@1.0.0.{position3, rotation-vector3};
+    frame: string,
+    position: position3,
+    rotation: rotation-vector3,
+}
