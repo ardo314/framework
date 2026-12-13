@@ -1,4 +1,4 @@
-import { Some, Result, Scope, ValueCodec, CallValueCodec } from "@framework/world-sdk";
+import { Some, Result, Scope, Stream, ValueCodec, CallValueCodec } from "@framework/world-sdk";
 import type { World } from "@framework/world-sdk";
 import { SCHEMAS, test_bindings_v1_0_0 as schema, test_typescript_v1_0_0 as names,
   test_sdk_v1_0_0 as live, test_typescript_world_v1_0_0 as worldSchema, test_typescript_events_v1_0_0 as eventSchema } from "./generated.js";
@@ -108,3 +108,16 @@ await streamScope.receiver(1);
 // @ts-expect-error the dynamic stream result requires narrowing
 const assumed: bigint = await streamingCall.result;
 void [streamResult, terminal, assumed];
+
+const generatedCall = new live.worker.Client(world).input(new Stream<bigint>(1n));
+const generatedScope = await generatedCall.streams();
+const generatedSender = await generatedScope.sender(new Stream<bigint>(1n));
+await generatedSender.send(7n);
+// @ts-expect-error typed senders reject the wrong integer representation
+await generatedSender.send(7);
+// @ts-expect-error handles retain invariant element types
+const wrongHandle: Stream<string> = new Stream<bigint>(1n);
+const generatedResult: bigint = await generatedCall.result;
+// @ts-expect-error generated stream calls expose a separate method result
+const wrongResult: bigint = await generatedCall;
+void [wrongHandle, generatedResult, wrongResult];

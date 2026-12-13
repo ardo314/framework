@@ -1,6 +1,6 @@
 import { register, registerStreaming, ready, reportLifecycle, publish } from "@framework/world-sdk/node";
 import type { StreamHandler } from "@framework/world-sdk/node";
-import { PluginState, Result } from "@framework/world-sdk";
+import { PluginState, Result, Stream } from "@framework/world-sdk";
 import type { World } from "@framework/world-sdk";
 import { test_typescript_execution_v1_0_0 as schema, test_sdk_v1_0_0 as sdk, test_typescript_events_v1_0_0 as events } from "./generated.js";
 declare const world: World;
@@ -48,3 +48,27 @@ const streaming: StreamHandler = async (context, method, args) => {
 await registerStreaming(world, "test:typescript-streams@1.0.0/node-worker", streaming);
 // @ts-expect-error generated stream implementation contracts are not accepted by the dynamic registration API
 await registerStreaming(world, schema.node_worker.CONTRACT, streaming);
+
+import { test_typescript_streams_v1_0_0 as streams } from "./generated.js";
+const typedStreaming: streams.node_worker.Implementation = {
+  input: async (context, data) => {
+    let total = 0n;
+    for await (const value of await context.streams.receiver(data)) total += value;
+    return total;
+  },
+  output: () => new Stream<bigint>(1n), failure: () => new Stream<bigint>(1n),
+  duplex: (_context, _data) => new Stream<bigint>(1n),
+  nestedInput: () => 1n,
+  nestedOutput: () => new Stream<Stream<bigint>>(1n),
+  relay: (context, data) => {
+    void context.streams.receiver(data).then(async receiver => {
+      for await (const item of receiver) { const n: bigint = item.value; void n; }
+    });
+    return new Stream<streams.values.Reading>(1n);
+  },
+  progress: () => 0n, empty: () => null,
+  nested: () => new Stream<bigint>(1n), self: () => new Stream<bigint>(1n),
+};
+await registerStreaming(world, streams.node_worker.CONTRACT, typedStreaming);
+// @ts-expect-error generated implementation results preserve stream element types
+await registerStreaming(world, streams.node_worker.CONTRACT, { ...typedStreaming, output: () => new Stream<string>(1n) });

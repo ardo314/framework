@@ -128,6 +128,8 @@ export class StreamScope {
   #call: Invocation;
   constructor(key: typeof KEY, call: Invocation) { if (key !== KEY) throw new ValueError("scopes come from admitted calls"); this.#call = call; Object.freeze(this); }
   get world(): World { return this.#call.world; }
+  /** Immutable schema/reference context captured when the call was admitted. */
+  get codec(): ValueCodec { return new ValueCodec(this.#call.codec.schemas, this.#call.codec.scope, this.#call.codec.limits); }
   get reason(): string | undefined { return this.#call.reason; }
   ended(): Promise<string> { return this.#call.ended.promise; }
   cancel(): Promise<void> { return this.#call.cancel(); }
@@ -138,6 +140,7 @@ export class StreamSender {
   #endpoint: Endpoint;
   constructor(key: typeof KEY, endpoint: Endpoint) { if (key !== KEY) throw new ValueError("senders come from a stream scope"); this.#endpoint = endpoint; Object.freeze(this); }
   get id(): bigint { return this.#endpoint.id; }
+  get element(): ValueType { return this.#endpoint.call.element(this.#endpoint); }
   async send(value: unknown): Promise<void> {
     const endpoint = this.#endpoint, call = endpoint.call; call.check();
     if (endpoint.done) throw new StreamError("channel_closed");
@@ -173,6 +176,7 @@ export class StreamReceiver implements AsyncIterableIterator<unknown> {
   #endpoint: Endpoint;
   constructor(key: typeof KEY, endpoint: Endpoint) { if (key !== KEY) throw new ValueError("receivers come from a stream scope"); this.#endpoint = endpoint; Object.freeze(this); }
   get id(): bigint { return this.#endpoint.id; }
+  get element(): ValueType { return this.#endpoint.call.element(this.#endpoint); }
   [Symbol.asyncIterator](): AsyncIterableIterator<unknown> { return this; }
   async next(): Promise<IteratorResult<unknown>> {
     const endpoint = this.#endpoint, call = endpoint.call;

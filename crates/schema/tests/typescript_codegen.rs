@@ -79,3 +79,21 @@ fn event_helpers_follow_diamonds_and_reserve_the_events_namespace() {
     .unwrap();
     assert!(generate_typescript(&only).contains("const _BINDINGS = new _fw.Bindings"));
 }
+
+#[test]
+fn stream_methods_follow_named_containers_without_changing_ordinary_methods() {
+    let packages = compile_packages(&[SchemaSource {
+        name: "streams",
+        text: "package a:b@1.0.0; interface values { type channel = stream<u64>; variant choice { empty, active(channel) } record packet { values: list<tuple<option<channel>, result<choice, string>>> } } interface base { use values.{packet}; wrapped: func(value: packet) -> packet; ordinary: func() -> u64; } interface left implements base; interface right implements base; service worker implements left, right;",
+    }]).unwrap();
+    let generated = generate_typescript(&packages);
+    assert!(generated.contains("readonly value: _fw.Stream<bigint>"));
+    assert!(
+        generated
+            .contains("context: _fw.GeneratedStreamCallContext, arg0: a_b_v1_0_0.values.Packet")
+    );
+    assert!(generated.contains("readonly ordinary: (this: void, context: _fw.CallContext)"));
+    assert_eq!(generated.matches("wrapped(arg0:").count(), 1);
+    assert!(generated.contains("return this._start<a_b_v1_0_0.values.Packet>"));
+    assert!(generated.contains("async ordinary(options: _fw.InvokeOptions = {}): Promise<bigint>"));
+}

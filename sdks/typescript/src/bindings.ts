@@ -2,10 +2,17 @@
 import { ValueError } from "./errors.js";
 import { Schemas } from "./schema.js";
 import type { Definition, Field, ValueType } from "./schema.js";
-import { Behaviour, Blob, Entity, Named, Result, Service, Some, ValueCodec, Variant } from "./values.js";
+import { Behaviour, Blob, CallValueCodec, Entity, Named, Result, Service, Some, ValueCodec, Variant } from "./values.js";
 import type { ComponentSnapshot, RequestOptions, Revision, World } from "./client.js";
 import type { Query, QueryResult } from "./queries.js";
 
+/** A typed, invocation-local handle. Construction alone grants no routing authority. */
+export class Stream<T> {
+  declare protected readonly __element: (value: T) => T;
+  constructor(readonly id: bigint) {
+    require(typeof id === "bigint" && id > 0n && id < 1n << 64n, "invalid stream handle"); Object.freeze(this);
+  }
+}
 export type List<T> = readonly T[];
 export type Bytes = Uint8Array;
 export type EmptyFields = { readonly [key: string]: never };
@@ -141,6 +148,15 @@ export class Bindings {
     codec.encode(type, value); return this.#convert(value, true);
   }
   toValue(value: unknown): unknown { return this.#convert(value, false); }
+  /** Explicit transient conversion; ordinary values and component/event APIs stay separate. */
+  toCallValue(type: ValueType, value: unknown, codec: ValueCodec): unknown {
+    const dynamic = this.#convert(value, false, undefined, type, true);
+    new CallValueCodec(codec.schemas, codec.scope, codec.limits, 16).encode(type, dynamic); return dynamic;
+  }
+  fromCallValue(type: ValueType, value: unknown, codec: ValueCodec): unknown {
+    new CallValueCodec(codec.schemas, codec.scope, codec.limits, 16).encode(type, value);
+    return this.#convert(value, true, undefined, type, true);
+  }
   verifyComponent<T extends ComponentBinding>(type: ComponentType<T>, codec: ValueCodec): void {
     const entry = this.#type(type); require(entry.definition.kind === "component", "expected a component adapter");
     this.#verify(entry, codec);
@@ -170,7 +186,7 @@ export class Bindings {
   }
   toDynamic(value: ValueBinding): unknown { return this.#convert(value, false); }
 
-  #convert(value: unknown, reading: boolean, component?: Entry): unknown {
+  #convert(value: unknown, reading: boolean, component?: Entry, root?: ValueType, transient = false): unknown {
     let items = 0;
     const model = (entry: Entry, value: unknown, depth: number): unknown => {
       require(depth <= 32, "binding depth limit"); const definition = entry.definition;
@@ -178,25 +194,31 @@ export class Bindings {
       if (definition.kind === "component" || definition.kind === "record") {
         if (reading) require(value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype);
         const source = fieldsObject(value, reading ? Object.keys(entry.fields) : Object.values(entry.fields));
-        properties = Object.fromEntries(Object.entries(entry.fields).map(([field, attribute]) =>
-          [reading ? attribute : field, walk(source[reading ? field : attribute], depth + 1)]));
+        properties = Object.fromEntries(definition.fields.map(field => {
+          const attribute = entry.fields[field.name]!;
+          return [reading ? attribute : field.name, walk(source[reading ? field.name : attribute], depth + 1, field.value)];
+        }));
       } else {
         if (reading && definition.kind === "variant") {
           require(value instanceof Variant);
-          properties = { value: { case: value.case, value: walk(value.value, depth + 1) } };
+          properties = { value: { case: value.case, value: walk(value.value, depth + 1, definition.cases.find(c => c.name === value.case)?.payload ?? undefined) } };
         } else {
           const body = reading ? value : fieldsObject(value, ["value"]).value;
           if (!reading && definition.kind === "variant") {
             const variant = fieldsObject(body, ["case", "value"]); require(typeof variant.case === "string");
-            return new Variant(variant.case, walk(variant.value, depth + 1));
+            return new Variant(variant.case, walk(variant.value, depth + 1, definition.cases.find(c => c.name === variant.case)?.payload ?? undefined));
           }
-          properties = { value: walk(body, depth + 1) };
+          properties = { value: walk(body, depth + 1, definition.kind === "alias" ? definition.value : undefined) };
         }
       }
       return reading ? entry.create(properties) : (definition.kind === "component" || definition.kind === "record" ? properties : properties.value);
     };
-    const walk = (value: unknown, depth: number): unknown => {
+    const walk = (value: unknown, depth: number, type?: ValueType): unknown => {
       require(depth <= 32 && ++items <= 32768, "binding depth/item limit");
+      if (transient && type?.kind === "stream") {
+        if (reading) { require(typeof value === "bigint"); return new Stream(value); }
+        require(value instanceof Stream, "expected a generated stream handle"); return value.id;
+      }
       if (reading && value instanceof Named) {
         const entry = this.#types.get(value.typeId); require(entry && entry.definition.kind !== "component", "unknown generated nominal value");
         return model(entry, value.value, depth + 1);
@@ -206,10 +228,10 @@ export class Bindings {
         return entry.definition.kind === "component" ? data : new Named(entry.type.TYPE_ID, data);
       }
       require(!(value instanceof Named) && !(value instanceof ValueBinding), "mixed dynamic/generated value");
-      if (value instanceof Some) return new Some(walk(value.value, depth + 1));
-      if (value instanceof Result) return new Result(value.ok, walk(value.value, depth + 1));
+      if (value instanceof Some) return new Some(walk(value.value, depth + 1, type?.kind === "option" ? type.value : undefined));
+      if (value instanceof Result) return new Result(value.ok, walk(value.value, depth + 1, type?.kind === "result" ? (value.ok ? type.value.ok : type.value.error) ?? undefined : undefined));
       if (value instanceof Variant) return new Variant(value.case, walk(value.value, depth + 1));
-      if (Array.isArray(value)) { require(value.length <= 4096); return value.map(v => walk(v, depth + 1)); }
+      if (Array.isArray(value)) { require(value.length <= 4096); return value.map((v, i) => walk(v, depth + 1, type?.kind === "tuple" ? type.value[i] : type?.kind === "list" ? type.value : undefined)); }
       if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
         const entries = Object.entries(value); require(entries.length <= 4096);
         return Object.fromEntries(entries.map(([k, v]) => [k, walk(v, depth + 1)]));
@@ -218,6 +240,6 @@ export class Bindings {
         || value instanceof Uint8Array || value instanceof Set || value instanceof Entity || value instanceof Blob || value instanceof Behaviour || value instanceof Service);
       return value;
     };
-    return component ? model(component, value, 0) : walk(value, 0);
+    return component ? model(component, value, 0) : walk(value, 0, root);
   }
 }

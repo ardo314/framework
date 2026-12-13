@@ -373,3 +373,26 @@ fn cli_generates_native_sdk_adapters_without_overwriting_sources() {
     );
     assert_eq!(fs::read(input).unwrap(), before);
 }
+
+#[test]
+fn cli_generates_stream_clients_and_linked_nominal_contracts() {
+    let root =
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../conformance/schemas/typescript");
+    let result = command()
+        .arg("generate-typescript")
+        .arg(root.join("streams.framework"))
+        .arg(root.join("stream-values.framework"))
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let text = String::from_utf8(result.stdout).unwrap();
+    assert!(text.contains("echo(arg0: test_typescript_stream_values_v1_0_0.values.Packet, options: _fw.InvokeOptions = {}): _fw.GeneratedStreamCall<test_typescript_stream_values_v1_0_0.values.Packet>"));
+    assert!(text.contains("context: _fw.GeneratedStreamCallContext"));
+    assert!(text.contains("_fw.Stream<test_typescript_stream_values_v1_0_0.values.Reading>"));
+    assert!(text.contains("async progress(options: _fw.InvokeOptions = {}): Promise<bigint>"));
+    assert!(!text.contains(": never"));
+}

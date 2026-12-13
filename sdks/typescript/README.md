@@ -11,7 +11,8 @@ subscriptions; native owners publish through the Node entry point with host owne
 The explicit CallValueCodec encodes transient stream declarations. Dynamic live caller
 scopes provide bounded senders/receivers, credit/backpressure and invocation cancellation
 in Node and browsers. Native `registerStreaming()` supports dynamic stream implementations,
-including nested/self calls and post-result cancellation; generated stream adapters remain unfinished.
+including nested/self calls and post-result cancellation. Generated clients and Node
+implementations preserve typed stream handles and nominal payloads through linked contracts.
 Generated executable contracts and clients support ordinary calls. Native registration,
 readiness and dispatch use the same package's Node-only `@framework/world-sdk/node` entry point.
 The ESM package has no runtime dependencies. Build with `npm ci` and `npm run build`.

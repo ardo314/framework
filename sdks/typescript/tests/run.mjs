@@ -26,6 +26,7 @@ import { runCallValues } from "./call-values.mjs";
 import { runStreams } from "./streams.mjs";
 import { runStreamEdges } from "./streams-peer.mjs";
 import { startStreamOwner, runNodeStreamExtra } from "./node-streams.mjs";
+import { runGeneratedStreams } from "./generated-streams.mjs";
 import { runCalleeEdges } from "./stream-callee-peer.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -41,7 +42,7 @@ try {
   const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
     "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
     "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
-    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework", "conformance/schemas/typescript/call-values.framework", "conformance/schemas/typescript/streams.framework",
+    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework", "conformance/schemas/typescript/call-values.framework", "conformance/schemas/typescript/streams.framework", "conformance/schemas/typescript/stream-values.framework",
     "crates/sdk/tests/fixtures/sdk.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
@@ -135,6 +136,7 @@ try {
   routes.set("/events-peer.mjs", ["text/javascript", await readFile(new URL("events-peer.mjs", import.meta.url))]);
   routes.set("/events.mjs", ["text/javascript", await readFile(new URL("events.mjs", import.meta.url))]);
   routes.set("/call-values.mjs", ["text/javascript", await readFile(new URL("call-values.mjs", import.meta.url))]);
+  routes.set("/generated-streams.mjs", ["text/javascript", await readFile(new URL("generated-streams.mjs", import.meta.url))]);
   routes.set("/streams.mjs", ["text/javascript", await readFile(new URL("streams.mjs", import.meta.url))]);
   routes.set("/streams-peer.mjs", ["text/javascript", await readFile(new URL("streams-peer.mjs", import.meta.url))]);
   for (const name of ["generated", "clone", "stale", "stale-online"]) {
@@ -207,9 +209,11 @@ try {
   });
   const streamsResult = await runStreams(sdk, runtimeUrl, NATIVE_TOKEN, 1n, streamHostControl);
   console.log(`Node live stream callers: ${streamsResult.checks} assertions`);
-  streamOwner = await startStreamOwner(sdk, native, runtimeUrl, NATIVE_TOKEN, 1n);
+  console.log("Node generated Rust streams:", await runGeneratedStreams(sdk, generated, clone, runtimeUrl, NATIVE_TOKEN, 1n));
+  streamOwner = await startStreamOwner(sdk, native, runtimeUrl, NATIVE_TOKEN, 1n, generated);
+  console.log("Node generated Node streams:", await runGeneratedStreams(sdk, generated, clone, runtimeUrl, NATIVE_TOKEN, 1n, true));
   const nodeOwnedStreams = await runStreams(sdk, runtimeUrl, NATIVE_TOKEN, 1n, streamOwner.control, "test:typescript-streams@1.0.0/node-worker");
-  const streamExtra = await runNodeStreamExtra(sdk, streamOwner, runtimeUrl, NATIVE_TOKEN, 1n);
+  const streamExtra = await runNodeStreamExtra(sdk, streamOwner, runtimeUrl, NATIVE_TOKEN, 1n, generated);
   await streamHostControl("stream-node-verify", "1");
   assert.deepEqual(streamOwner.failures, []);
   console.log(`Node stream implementations: ${nodeOwnedStreams.checks} caller; ${streamExtra.checks} nested/self/behaviour assertions; Rust caller verified`);
@@ -303,7 +307,20 @@ try {
   }, runtimeUrl);
   assert.deepEqual(browserStreams, streamsResult); assert.deepEqual(errors, []);
   console.log(`Browser live stream callers: ${browserStreams.checks} assertions`);
-  streamOwner = await startStreamOwner(sdk, native, runtimeUrl, NATIVE_TOKEN, 2n);
+  const browserGeneratedStreams = await page.evaluate(async runtimeUrl => {
+    const { runGeneratedStreams } = await import("/generated-streams.mjs");
+    return await runGeneratedStreams(await import("/sdk/index.js"), await import("/generated/generated.js"), await import("/generated/clone.js"), runtimeUrl,
+      "typescript-conformance-browser-credential-00001", 2n);
+  }, runtimeUrl);
+  console.log("Browser generated Rust streams:", browserGeneratedStreams);
+  streamOwner = await startStreamOwner(sdk, native, runtimeUrl, NATIVE_TOKEN, 2n, generated);
+  console.log("Node generated world 2 streams:", await runGeneratedStreams(sdk, generated, clone, runtimeUrl, NATIVE_TOKEN, 2n, true));
+  const browserGeneratedNodeStreams = await page.evaluate(async runtimeUrl => {
+    const { runGeneratedStreams } = await import("/generated-streams.mjs");
+    return await runGeneratedStreams(await import("/sdk/index.js"), await import("/generated/generated.js"), await import("/generated/clone.js"), runtimeUrl,
+      "typescript-conformance-browser-credential-00001", 2n, true);
+  }, runtimeUrl);
+  console.log("Browser generated Node streams:", browserGeneratedNodeStreams);
   await page.exposeFunction("nodeStreamControl", action => streamOwner.control(action));
   const browserNodeStreams = await page.evaluate(async runtimeUrl => {
     const { runStreams } = await import("/streams.mjs");
@@ -311,7 +328,7 @@ try {
       globalThis.nodeStreamControl, "test:typescript-streams@1.0.0/node-worker");
   }, runtimeUrl);
   assert.deepEqual(browserNodeStreams, nodeOwnedStreams); assert.deepEqual(errors, []);
-  await runNodeStreamExtra(sdk, streamOwner, runtimeUrl, NATIVE_TOKEN, 2n);
+  await runNodeStreamExtra(sdk, streamOwner, runtimeUrl, NATIVE_TOKEN, 2n, generated);
   await streamHostControl("stream-node-verify", "2"); assert.deepEqual(streamOwner.failures, []);
   console.log(`Browser to Node stream implementations: ${browserNodeStreams.checks} assertions; Rust caller verified`);
   await streamOwner.close(); streamOwner = undefined;
