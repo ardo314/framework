@@ -1,11 +1,14 @@
 import { Client, Capability, LifecycleAction, RemoteError } from "@framework/world-sdk";
 import type { World, ComponentSnapshot } from "@framework/world-sdk";
 import { formatComponent, parseComponent, TEXT_LIMIT } from "./values.js";
+import { SchemaPanel } from "./schema-ui.js";
 
 function el<T extends HTMLElement>(id: string): T { const node = document.getElementById(id); if (!node) throw new Error(`Missing UI element: ${id}`); return node as T; }
 const endpoint = el<HTMLInputElement>("endpoint"), credential = el<HTMLInputElement>("credential"), readOnly = el<HTMLInputElement>("readonly");
 const worlds = el<HTMLSelectElement>("world"), component = el<HTMLSelectElement>("component"), editor = el<HTMLTextAreaElement>("editor");
 const save = el<HTMLButtonElement>("save"), reload = el<HTMLButtonElement>("reload"), filter = el<HTMLInputElement>("filter");
+const allowInstall = el<HTMLInputElement>("allow-install");
+const schemaPanel = new SchemaPanel(current => { if (current === world) renderSchemas(current); });
 editor.maxLength = TEXT_LIMIT;
 let client: Client | undefined, world: World | undefined, epoch = 0, selection = 0, entityId: bigint | undefined;
 let snapshot: ComponentSnapshot | undefined, canWrite = false, busy = false, baseText = "", entityIds: bigint[] = [];
@@ -31,8 +34,9 @@ function fail(error: unknown): void { message(error instanceof RemoteError ? `Fr
 function controls(): void { const ready = !!snapshot && !!world && !client?.closed && !busy; save.disabled = !ready || !canWrite; reload.disabled = !ready; editor.disabled = !ready || !canWrite; }
 function closeFeed(feed: Feed | undefined): void { if (feed) void feed.close().catch(() => {}); }
 function clearSelection(): void { selection++; componentRequest?.abort(); componentRequest = undefined; closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; entityId = undefined; busy = false; editor.value = ""; component.disabled = true; el("entity-title").textContent = "Select an entity"; el("edit-status").textContent = ""; controls(); }
-function clearWorld(): void { epoch++; worldRequest?.abort(); worldRequest = undefined; clearSelection(); feeds.forEach(closeFeed); feeds = []; world = undefined; el("workspace").hidden = true; }
-function disconnect(): void { clearWorld(); client?.close(); client = undefined; el("status").textContent = "Disconnected"; el<HTMLButtonElement>("disconnect").disabled = true; el<HTMLButtonElement>("connect").disabled = false; message("Disconnected. Connect again to obtain fresh state."); }
+function clearWorld(): void { epoch++; worldRequest?.abort(); worldRequest = undefined; clearSelection(); feeds.forEach(closeFeed); feeds = []; world = undefined; schemaPanel.bind(undefined, false); el("workspace").hidden = true; }
+function connectionOptions(locked: boolean): void { readOnly.disabled = locked; allowInstall.disabled = locked || readOnly.checked; }
+function disconnect(): void { clearWorld(); client?.close(); client = undefined; connectionOptions(false); el("status").textContent = "Disconnected"; el<HTMLButtonElement>("disconnect").disabled = true; el<HTMLButtonElement>("connect").disabled = false; message("Disconnected. Connect again to obtain fresh state."); }
 async function consume<T>(feed: AsyncIterable<T> & Feed, valid: () => boolean, update: (value: T) => void): Promise<void> {
   try { for await (const value of feed) { if (!valid()) break; update(value); } if (valid()) throw new Error("Live observation ended. Reconnect for fresh state."); }
   catch (error) { if (valid()) { clearWorld(); el("status").textContent = "Continuity lost"; fail(error); } }
@@ -87,7 +91,7 @@ async function chooseWorld(): Promise<void> {
   const request = new AbortController(); worldRequest = request;
   try {
     const current = await session.world(BigInt(worlds.value), { signal: request.signal }); if (generation !== epoch || session !== client) return;
-    world = current; el("workspace").hidden = false; renderSchemas(current);
+    world = current; el("workspace").hidden = false; renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema));
     const valid = (): boolean => generation === epoch && current === world;
     const entities = await subscribe(valid, () => current.subscribeQuery()); if (!valid() || !entities) { closeFeed(entities); return; } feeds.push(entities);
     const updateEntities = (): void => { entityIds = entities.current?.rows.map(r => r.entity.id) ?? []; if (entityId !== undefined && !entityIds.includes(entityId)) clearSelection(); renderEntities(); };
@@ -103,15 +107,18 @@ async function chooseWorld(): Promise<void> {
 }
 el<HTMLFormElement>("connect-form").onsubmit = async event => {
   event.preventDefault(); disconnect(); const token = credential.value; credential.value = ""; const generation = epoch;
-  el<HTMLButtonElement>("connect").disabled = true; message("Connecting…");
+  el<HTMLButtonElement>("connect").disabled = true; connectionOptions(true); message("Connecting…");
   try {
-    const session = await Client.connect(endpoint.value, token, { capabilities: readOnly.checked ? [Capability.Read] : [Capability.Read, Capability.Write] });
+    const capabilities: Capability[] = readOnly.checked ? [Capability.Read] : [Capability.Read, Capability.Write];
+    if (!readOnly.checked && allowInstall.checked) capabilities.push(Capability.InstallSchema);
+    const session = await Client.connect(endpoint.value, token, { capabilities });
     if (generation !== epoch) { session.close(); return; } client = session; canWrite = session.capabilities.includes(Capability.Write);
     worlds.replaceChildren(); for (const handle of session.worldHandles) { const option = document.createElement("option"); option.value = handle.toString(); option.textContent = `World ${handle}`; worlds.append(option); }
     el("status").textContent = canWrite ? "Connected · Read / Write" : "Connected · Read"; el<HTMLButtonElement>("disconnect").disabled = false;
     await chooseWorld();
-  } catch (error) { if (generation === epoch) { el<HTMLButtonElement>("connect").disabled = false; fail(error); } }
+  } catch (error) { if (generation === epoch) { el<HTMLButtonElement>("connect").disabled = false; connectionOptions(false); fail(error); } }
 };
+readOnly.onchange = () => { if (readOnly.checked) allowInstall.checked = false; allowInstall.disabled = readOnly.checked; };
 worlds.onchange = () => { void chooseWorld(); }; el("disconnect").onclick = disconnect; component.onchange = () => { void loadComponent(); }; filter.oninput = renderEntities;
 reload.onclick = () => { void loadComponent(); };
 editor.oninput = () => { el("edit-status").textContent = editor.value === baseText ? "Revision protected" : "Unsaved draft · revision protected"; };
