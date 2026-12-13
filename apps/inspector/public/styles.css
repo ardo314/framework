@@ -77,12 +77,18 @@
 #runtime-status.error {
   color:#a12727;
 }
-#invocation {
+#invocation, #events {
   min-width:0;
   padding:24px;
 }
 #invoke-origin, #invoke-status {
   overflow-wrap:anywhere;
+}
+#event-origin, #event-source, #event-status {
+  overflow-wrap:anywhere;
+}
+#event-status[data-kind=error] {
+  color:#a12727;
 }
 #invoke-status[data-kind=framework], #invoke-status[data-kind=client], #invoke-status[data-kind=input], #invoke-status[data-kind=display] {
   color:#a12727;

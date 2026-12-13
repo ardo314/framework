@@ -108,8 +108,44 @@ Late replies cannot replace another target or world's result. Requests are never
 replayed after reconnect; inspect state before retrying an uncertain outcome.
 
 Stream-bearing methods, including streams nested behind aliases/containers, are
-discovered and labeled but disabled in this finite invocation slice. Stream controls,
-application event inspection and final inspector acceptance remain tracked in #23.
+discovered and labeled but disabled in this finite invocation slice. Stream controls
+and final inspector acceptance remain tracked in #23.
+
+## Live application events
+
+Events discovers concrete service/behaviour targets and their inherited events from
+reflection, showing the declaring contract, concrete fingerprint and payload signature.
+Refresh exposes installed schemas without generated bindings or a rebuild. A service
+has no entity selector; a behaviour requires its positive 64-bit entity ID. Read-only
+sessions can subscribe, including to persistent instances with no available owner.
+No Invoke or Execute permission is requested for events, and the browser cannot publish.
+
+Subscribe explicitly to one selected event. The log shows the world, concrete address,
+contract/event and per-subscription sequence, with payloads in the lossless value
+notation below. Result error arms inside an event are application data; they are not
+framework failures. Event payloads and messages render as text. Stop closes the feed
+and leaves its displayed entries; changing target/event/entity/world/connection closes
+or drains the old feed and clears its log. Reconnect does not restore subscriptions.
+Same-target schema refresh preserves the active feed. Clear displayed events does not
+stop the feed or reset its sequence.
+
+Live instance observations use a verified reflection snapshot. Refresh after schema
+installation before creating instances of new types. If another client introduces
+unreflected instance types first and continuity is lost, reconnect for fresh reflection
+and explicitly subscribe again; the inspector does not silently recover or replay feeds.
+
+Events are live-only, with no history, replay or durable acknowledgement. An
+`event_gap` ends the feed and reports that missed events cannot be recovered; explicit
+resubscription starts a fresh feed. Framework subscription failures include their
+stable code. Runtime lifecycle/state observations remain separate from this log.
+
+The browser retains at most 100 entries and 256 KiB of UTF-8 payload text.
+It reports eviction of older displayed entries separately
+from delivery gaps. These are replaceable display limits, not event delivery policy.
+The existing value formatter also bounds traversal and expansion. An individual event
+that exceeds formatting/display bounds is reported as received but undisplayable and
+ends this subscription, retaining the previous visible entries. Stop, gaps, display
+failure and disconnected periods may lose events; no automatic retry hides the loss.
 
 ## Runtime declarations and lifecycle
 

@@ -67,7 +67,8 @@ server-enforced browser execution denial.
 
 The [browser inspector](docs/inspector.md) connects through that public SDK to browse
 authorized worlds, live entities, schemas and runtime availability, and edit components
-with revision checks. Build its assets and start its independent Rust static host:
+with revision checks. It also invokes finite reflected methods and observes typed
+application events in read-only sessions. Build its assets and start its independent Rust static host:
 
 ```sh
 npm ci --prefix sdks/typescript
