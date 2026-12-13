@@ -169,9 +169,15 @@ export async function register(world: World, target: string | ExecutableContract
   if (!driver) { driver = new NativeExecution(session); drivers.set(session, driver); }
   return await driver.register(world, concrete, handler, options);
 }
-export async function registerStreaming(world: World, concrete: string, handler: StreamHandler, options: RequestOptions = {}): Promise<Registration> {
+export function registerStreaming<I>(world: World, contract: ExecutableContract<I>, implementation: NoInfer<I>, options?: RequestOptions): Promise<Registration>;
+export function registerStreaming(world: World, concrete: string, handler: StreamHandler, options?: RequestOptions): Promise<Registration>;
+export async function registerStreaming(world: World, target: string | ExecutableContract<unknown>, implementation: unknown, options: RequestOptions = {}): Promise<Registration> {
   if (options.signal instanceof AbortSignal && options.signal.aborted) throw new CancelledError("registration cancelled before send");
-  if (typeof concrete !== "string" || typeof handler !== "function") throw new ValueError("expected a concrete ID and dynamic stream handler");
+  if (typeof target !== "string" && !(target instanceof ExecutableContract)) throw new ValueError("expected a concrete ID or generated contract");
+  if (target instanceof ExecutableContract) target.verify(world.codec);
+  const concrete = typeof target === "string" ? target : target.typeId;
+  const handler = typeof target === "string" ? implementation as StreamHandler : target.bindStreaming(implementation);
+  if (typeof handler !== "function") throw new ValueError("expected a stream handler");
   const session = sessionFor(world); let driver = drivers.get(session);
   if (!driver) { driver = new NativeExecution(session); drivers.set(session, driver); }
   return await driver.register(world, concrete, (context, method, arguments_) => handler(context as StreamCallContext, method, arguments_), options, true);

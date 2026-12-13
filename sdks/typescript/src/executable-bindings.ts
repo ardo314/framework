@@ -1,9 +1,11 @@
-/** Generated stateless contracts reuse the ordinary dynamic call and value codecs. */
+/** Generated stateless contracts reuse the checked ordinary and transient call boundaries. */
 import { Bindings } from "./bindings.js";
 import type { InvokeOptions, World } from "./client.js";
 import { ValueError } from "./errors.js";
-import { methods, signature } from "./invocation.js";
-import type { Handler } from "./invocation.js";
+import { methods, signature, transientSignature } from "./invocation.js";
+import type { Awaitable, CallContext, Handler } from "./invocation.js";
+import { GeneratedStreamCall, GeneratedStreamScope } from "./stream-bindings.js";
+import type { StreamScope } from "./streams.js";
 import type { Entity, ValueCodec } from "./values.js";
 export class ExecutableContract<I> {
   readonly typeId: string; readonly fingerprint: string; #bindings: Bindings; #names: ReadonlyMap<string, string>;
@@ -18,7 +20,11 @@ export class ExecutableContract<I> {
     this.#bindings.verifyContract(this.typeId, codec);
     if (codec.schemas.fingerprint(this.typeId) !== this.fingerprint) throw new ValueError("generated executable fingerprint mismatch");
   }
-  bind(implementation: I): Handler {
+  bind(implementation: I): Handler { return this.#bind(implementation, false); }
+  bindStreaming(implementation: I): (context: CallContext & { readonly streams: StreamScope | undefined }, method: string, arguments_: readonly unknown[]) => Awaitable<unknown> {
+    return this.#bind(implementation, true);
+  }
+  #bind(implementation: I, streaming: boolean): Handler {
     if (!implementation || typeof implementation !== "object" || Object.getPrototypeOf(implementation) !== Object.prototype
       || Object.keys(implementation).sort().join("\0") !== [...this.#names.values()].sort().join("\0")) throw new ValueError("expected exact stateless implementation methods");
     const functions = new Map<string, (...args: unknown[]) => unknown>();
@@ -28,11 +34,31 @@ export class ExecutableContract<I> {
     }
     return async (context, method, arguments_) => {
       this.verify(context.codec); const fn = functions.get(method); if (!fn) throw new ValueError("unknown implementation method");
-      const shape = signature(context.codec.schemas, this.typeId, method);
+      const member = methods(context.codec.schemas, this.typeId).get(method)!;
+      const shape = streaming ? transientSignature(context.codec.schemas, member) : signature(context.codec.schemas, this.typeId, method);
+      if (streaming && "streaming" in shape && shape.streaming) {
+        const scope = (context as CallContext & { streams?: StreamScope }).streams;
+        if (!scope) throw new ValueError("streaming implementation has no admitted scope");
+        const typed = this.#bindings.fromCallValue(shape.parameters, arguments_, context.codec) as unknown[];
+        const value = await fn(Object.freeze({ ...context, streams: new GeneratedStreamScope(scope, this.#bindings) }), ...typed);
+        return member.result === null ? [] : this.#bindings.toCallValue(shape.result, value, context.codec);
+      }
       const typed = this.#bindings.fromValue(shape.parameters, arguments_, context.codec) as unknown[];
       const value = await fn(context, ...typed);
       return methods(context.codec.schemas, this.typeId).get(method)!.result === null ? [] : this.#bindings.toValue(value);
     };
+  }
+  start<T>(world: World, entity: Entity | undefined, method: string, arguments_: readonly unknown[], options: InvokeOptions): GeneratedStreamCall<T> {
+    const codec = world.codec; this.verify(codec); const member = methods(codec.schemas, this.typeId).get(method);
+    if (!member) throw new ValueError("unknown concrete method");
+    const shape = transientSignature(codec.schemas, member);
+    if (!shape.streaming) throw new ValueError("use invoke for ordinary methods");
+    const dynamic = this.#bindings.toCallValue(shape.parameters, arguments_, codec) as readonly unknown[];
+    const call = world.callable(this.typeId, entity).start(method, dynamic, options);
+    return new GeneratedStreamCall<T>(call, this.#bindings, value => {
+      try { return (member.result === null ? undefined : this.#bindings.fromCallValue(shape.result, value, codec)) as T; }
+      catch (error) { void call.cancel().catch(() => {}); throw error; }
+    });
   }
   async invoke(world: World, entity: Entity | undefined, method: string, arguments_: readonly unknown[], options: InvokeOptions): Promise<unknown> {
     const codec = world.codec; this.verify(codec); const shape = signature(codec.schemas, this.typeId, method);
@@ -46,6 +72,9 @@ export class GeneratedCallable {
   constructor(world: World, contract: ExecutableContract<unknown>, entity?: Entity) {
     contract.verify(world.codec); world.callable(contract.typeId, entity);
     this.#world = world; this.#entity = entity; this.#contract = contract; Object.freeze(this);
+  }
+  protected _start<T>(method: string, arguments_: readonly unknown[], options: InvokeOptions): GeneratedStreamCall<T> {
+    return this.#contract.start<T>(this.#world, this.#entity, method, arguments_, options);
   }
   protected async _invoke(method: string, arguments_: readonly unknown[], options: InvokeOptions): Promise<unknown> {
     return await this.#contract.invoke(this.#world, this.#entity, method, arguments_, options);

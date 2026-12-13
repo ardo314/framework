@@ -41,6 +41,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             text: include_str!("../../../conformance/schemas/typescript/events.framework"),
         },
         SchemaSource {
+            name: "stream-values.framework",
+            text: include_str!("../../../conformance/schemas/typescript/stream-values.framework"),
+        },
+        SchemaSource {
             name: "streams.framework",
             text: include_str!("../../../conformance/schemas/typescript/streams.framework"),
         },

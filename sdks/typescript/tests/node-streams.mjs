@@ -1,5 +1,6 @@
+import { generatedStreamImplementation } from "./generated-streams.mjs";
 const PREFIX = "test:typescript-streams@1.0.0/", CONCRETE = PREFIX + "node-worker";
-export async function startStreamOwner(sdk, native, url, token, handle) {
+export async function startStreamOwner(sdk, native, url, token, handle, generated) {
   const owners = [], tasks = new Set(), failures = [], state = { progress: 0n, signals: [], behaviours: 0 };
   let current;
   const detached = (context, work) => {
@@ -48,10 +49,44 @@ export async function startStreamOwner(sdk, native, url, token, handle) {
   const connect = async () => {
     const client = await sdk.Client.connect(url, token, { capabilities: [0, 1, 3, 4, 5] }), world = await client.world(handle);
     await world.declareService(CONCRETE);
-    const registration = await native.registerStreaming(world, CONCRETE, implementation);
+    const registration = generated
+      ? await native.registerStreaming(world, generated.test_typescript_streams_v1_0_0.node_worker.CONTRACT, generatedStreamImplementation(sdk, generated, state, detached))
+      : await native.registerStreaming(world, CONCRETE, implementation);
+    let linked;
+    if (generated) {
+      const schema = generated.test_typescript_streams_v1_0_0, values = generated.test_typescript_stream_values_v1_0_0.values;
+      await world.declareService(schema.generated_worker.TYPE_ID);
+      linked = await native.registerStreaming(world, schema.generated_worker.CONTRACT, {
+        echo: (context, packet) => {
+          if (!(packet instanceof values.Packet) || !context.streams) throw Error("linked generated packet context missing");
+          const relays = [];
+          const channel = value => {
+            if (!(value instanceof values.Channel)) throw Error("linked alias missing");
+            const result = new sdk.Stream(value.value.id);
+            relays.push([value.value, result]); return new values.Channel({ value: result });
+          };
+          const channels = packet.channels.map(([optional, result]) => [optional === null ? null : new sdk.Some(channel(optional.value)),
+            result.ok ? new sdk.Result(true, new values.Selection({ value: result.value.value.case === "absent" ? { case: "absent", value: null }
+              : { case: "active", value: channel(result.value.value.value) } })) : result]);
+          detached(context, async () => {
+            await Promise.all(relays.map(async ([input, output]) => {
+              const sender = await context.streams.sender(output);
+              for await (const reading of await context.streams.receiver(input)) {
+                if (!(reading instanceof values.Reading) || !(reading.value instanceof values.Count)) throw Error("linked item conversion missing");
+                await sender.send(new values.Reading({ value: new values.Count({ value: reading.value.value + 1n }), owner: reading.owner }));
+              }
+              await sender.close();
+            }));
+          });
+          return new values.Packet({ channels });
+        },
+      });
+    }
     const entity = await world.createEntity(); await world.attachBehaviour(entity, PREFIX + "device");
-    const behaviour = await native.registerStreaming(world, PREFIX + "device", implementation);
-    const watcher = world.observeLifecycle(), owner = { client, world, registration, behaviour, entity, watcher };
+    const behaviour = generated
+      ? await native.registerStreaming(world, generated.test_typescript_streams_v1_0_0.device.CONTRACT, generatedStreamImplementation(sdk, generated, state, detached))
+      : await native.registerStreaming(world, PREFIX + "device", implementation);
+    const watcher = world.observeLifecycle(), owner = { client, world, registration, behaviour, linked, entity, watcher };
     owners.push(owner);
     const watch = (async () => {
       // An execution participant can retain lifecycle reporting after unregistering,
@@ -68,7 +103,7 @@ export async function startStreamOwner(sdk, native, url, token, handle) {
     state, failures,
     get entityId() { return current.entity.id; },
     async control(action) {
-      if (action === "stream-unregister") { await current.registration.unregister(); await current.behaviour.unregister(); }
+      if (action === "stream-unregister") { await current.registration.unregister(); await current.behaviour.unregister(); if (current.linked) await current.linked.unregister(); }
       else if (action === "stream-register") current = await connect();
       else throw Error("unknown Node stream control");
     },
@@ -84,7 +119,7 @@ export async function startStreamOwner(sdk, native, url, token, handle) {
     },
   };
 }
-export async function runNodeStreamExtra(sdk, owner, url, token, handle) {
+export async function runNodeStreamExtra(sdk, owner, url, token, handle, generated) {
   let checks = 0;
   const check = (v, message = "Node stream owner assertion failed") => { checks++; if (!v) throw Error(message); };
   await owner.start(); const client = await sdk.Client.connect(url, token, { capabilities: [0, 5] });
@@ -101,6 +136,12 @@ export async function runNodeStreamExtra(sdk, owner, url, token, handle) {
     const call = behaviour.start("input", [1n]), scope = await call.streams(), sender = await scope.sender(1n);
     await sender.send(19n); await sender.close();
     check(await call.result === 19n && await scope.ended() === "completed" && owner.state.behaviours > 0);
+    if (generated) {
+      const target = new generated.test_typescript_streams_v1_0_0.device.Client(world, world.entity(owner.entityId));
+      const input = new sdk.Stream(2n), call = target.input(input), scope = await call.streams(), sender = await scope.sender(input);
+      await sender.send(23n); await sender.close();
+      check(await call.result === 23n && await scope.ended() === "completed", "generated behaviour client/implementation");
+    }
     check(owner.state.signals.length > 0, "callee cancellation signals remain live after handler return");
     check(owner.failures.length === 0, owner.failures.join("; ")); return { checks };
   } finally { client.close(); }

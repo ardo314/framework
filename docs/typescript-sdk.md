@@ -10,8 +10,8 @@ generated/dynamic ordinary values, persistent declarations, lifecycle targets an
 instance diagnostics, lifecycle observation, query/instance subscriptions, schema control,
 ordinary invocation, typed application events and Node implementation registration/dispatch.
 An explicit transient call-value codec and live dynamic stream callers are available
-in Node and browsers, with dynamic stream implementation authoring in Node.
-Generated stream adapters, HTTP transfer and blob-access APIs remain in
+in Node and browsers, with dynamic and generated stream implementation authoring in Node.
+HTTP transfer and blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
 Build and pack the local distribution:
@@ -205,8 +205,8 @@ register channels or validate invocation-wide uniqueness, producer roles, retire
 or session ownership. Those checks belong to stream routing. Encoded handle bits do
 not establish authority or make a channel portable. Each decode is independent.
 
-Live dynamic caller and implementation scopes are described below. Generated stream
-bindings remain unfinished on #22; generated stream fields remain `never`.
+Live dynamic and generated caller/implementation scopes are described below.
+Generated stream fields use typed `Stream<T>` handles through the transient call API.
 Ordinary `call()` and Node `register()` retain stream-bearing signature/contract rejection;
 native stream implementations opt in through `registerStreaming()`.
 The ordinary value/component/event codec is separate and continues rejecting live
@@ -284,9 +284,46 @@ control or a missing cancellation terminal after five seconds closes the session
 Wire scope/key/role/sequence/credit violations fail closed. Invalid typed item decoding
 cancels its invocation. There is no reconnect, stream resume or automatic readiness.
 
-Browsers use the shared caller API and cannot obtain execution authority. Generated stream
-implementation/client adapters remain unfinished; use dynamic Named wrappers and schema
-types for these APIs. HTTP/blob surfaces remain separate work on #22.
+Browsers use the shared dynamic/generated caller APIs and cannot obtain execution
+authority. Dynamic calls use Named wrappers and schema types; generated adapters
+convert typed models as described below. HTTP/blob surfaces remain separate work on #22.
+
+## Generated stream calls and implementations
+
+Generated stream methods preserve their schema method names and return a call
+object. Construct an outbound `Stream<T>` with a nonzero producer-local u64 ID;
+construction grants no authority until that handle is introduced by an admitted call,
+result or stream item. The element type is invariant in installed declarations.
+
+```typescript
+import { Stream } from "@framework/world-sdk";
+const call = new schema.worker.Client(world).input(new Stream<bigint>(1n));
+const scope = await call.streams();
+const sender = await scope.sender(new Stream<bigint>(1n));
+await sender.send(7n);
+await sender.close();
+console.log(await call.result);
+console.log(await scope.ended());
+```
+
+A generated output method's `call.result` contains `Stream<T>` (possibly inside
+nominal models or containers). Pass that handle to `scope.receiver(handle)`; async
+iteration yields generated nominal models and scoped references. Nested stream
+items introduce further typed handles on the same invocation scope. Senders reject
+foreign generated-module models and invalid world references before transport.
+The wrapper uses the dynamic transport's credit window, limits and terminal rules.
+Breaking receiver iteration cancels its invocation; it does not drain or replay it.
+
+Node's `registerStreaming(world, schema.worker.CONTRACT, implementation)` validates
+the exact stateless generated `Implementation` object. A stream-bearing method's
+context has a required typed `streams` scope; ordinary members retain `CallContext`.
+Arguments, results and stream items convert through the captured generated binding
+table, including linked/inherited contracts and nested aliases, options/results and
+variants. Return introduced output handles before awaiting their senders, and observe
+all detached producer work. No-return implementations return `void`; dynamic routing
+still uses the empty tuple. Cancellation signals and scope lifetime survive replies.
+The generated module imports only the shared entry point; execution registration
+remains Node-only and server capability checks continue to enforce that boundary.
 
 ## Native stream implementations
 
@@ -657,13 +694,12 @@ Package namespace collisions and coexisting versions are resolved the same way.
 receives a suffix. Builtin names such as `Uint8Array` remain valid schema class names
 because generated code qualifies SDK types/helpers explicitly.
 
-Stream-bearing declarations are emitted with `never` at stream positions. Their
-ordinary codec helpers reject the entire stream-bearing schema, including an empty
-container with no handles; generated stream adapters remain unfinished.
+Stream-bearing declarations use `Stream<T>` at stream positions. Their ordinary
+codec helpers reject the entire stream-bearing schema, including an empty container
+with no handles. Use these classes through generated stream calls.
 Concrete executable namespaces export stateless `Implementation` contracts and a
-verified `CONTRACT`; behaviours/services also export ordinary callable `Client`
-classes. Generated Events metadata supports the event API above; stream adapters
-remain a subsequent #22 slice. The SDK's
+verified `CONTRACT`; behaviours/services also export callable `Client` classes.
+Generated Events metadata supports the event API above. The SDK's
 `Bindings` table registers value conversions locally; it does not register execution
 or create persistent instances.
 
@@ -776,8 +812,10 @@ the empty tuple `[]`. IDL `Result` values remain ordinary values; framework fail
 reject with `RemoteError`. For example, an implementation returning
 `result<u64,string>` can return `new Result<bigint,string>(false, "domain")`.
 Function names that collide with `constructor` or Promise's `then` get deterministic
-suffixes, preserving natural suffixed names. Stream positions remain `never`; the
-ordinary client rejects an entire stream-bearing signature, including empty containers.
+suffixes, preserving natural suffixed names. Stream-bearing methods return a
+`GeneratedStreamCall<T>` immediately, with a separate typed `result` promise and
+`streams()` admission promise. Stream discovery follows named aliases, records,
+variants and containers, including empty containers with no actual handles.
 
 Dynamic callers use `world.callable(concreteId, entity?).call(method, arguments?,
 options?)`. A behaviour requires an entity from this world/session; a service has
@@ -829,8 +867,9 @@ its immutable registration table to 64 entries per session and active dispatches
 overflow, malformed dispatch/cancellation or an undeliverable completion closes the
 session. Oversized ordinary results fail the call when a bounded error fits. These
 are replaceable SDK resource policies. `register()` rejects contracts containing
-stream-bearing methods; use the explicit dynamic `registerStreaming()` API described
-above for those contracts. HTTP transfer remains separate work.
+stream-bearing methods; use `registerStreaming(world, CONTRACT, implementation)`
+for generated stream contracts, or the dynamic overload described above.
+HTTP transfer remains separate work.
 
 ## Reflection and value encoding
 

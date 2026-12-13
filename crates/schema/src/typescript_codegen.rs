@@ -2,10 +2,10 @@ use std::{collections::BTreeMap, fmt::Write};
 
 use crate::{CompiledPackages, DeclarationKind, MemberKind, ValueType, rust_names};
 
-/// Generates a TypeScript ESM module of typed ordinary values and exact local contracts.
+/// Generates a TypeScript ESM module of typed values and exact local contracts.
 ///
 /// The complete linked input becomes one module. Its top-level await verifies canonical
-/// reflection before exposing value, component and ordinary callable contracts.
+/// reflection before exposing value, component and callable contracts.
 pub fn generate_typescript(packages: &CompiledPackages) -> String {
     let graph: BTreeMap<_, _> = packages
         .packages()
@@ -323,7 +323,7 @@ fn emit_executable(
                 format!("{}{}", pascal[..1].to_ascii_lowercase(), &pascal[1..]),
             )
         }),
-        &["constructor", "then"],
+        &["constructor", "then", "_invoke", "_start"],
         true,
     );
     if functions.is_empty() {
@@ -347,7 +347,12 @@ fn emit_executable(
         } else {
             format!(", {arguments}")
         };
-        writeln!(output, "      readonly {}: (this: void, context: _fw.CallContext{arguments}) => _fw.Awaitable<{}>;", names[name],
+        let context = if method_streaming(member, graph) {
+            "GeneratedStreamCallContext"
+        } else {
+            "CallContext"
+        };
+        writeln!(output, "      readonly {}: (this: void, context: _fw.{context}{arguments}) => _fw.Awaitable<{}>;", names[name],
             result.as_ref().map_or_else(|| "void".into(), |r| annotation(r, paths))).unwrap();
     }
     if !functions.is_empty() {
@@ -385,7 +390,11 @@ fn emit_executable(
         let result = result
             .as_ref()
             .map_or_else(|| "void".into(), |r| annotation(r, paths));
-        writeln!(output, "      async {}({prefix}options: _fw.InvokeOptions = {{}}): Promise<{result}> {{ return await this._invoke({}, [{values}], options) as {result}; }}", names[name], literal(name)).unwrap();
+        if method_streaming(member, graph) {
+            writeln!(output, "      {}({prefix}options: _fw.InvokeOptions = {{}}): _fw.GeneratedStreamCall<{result}> {{ return this._start<{result}>({}, [{values}], options); }}", names[name], literal(name)).unwrap();
+        } else {
+            writeln!(output, "      async {}({prefix}options: _fw.InvokeOptions = {{}}): Promise<{result}> {{ return await this._invoke({}, [{values}], options) as {result}; }}", names[name], literal(name)).unwrap();
+        }
     }
     output.push_str("    }\n");
 }
@@ -464,6 +473,54 @@ fn annotation(ty: &ValueType, paths: &BTreeMap<String, String>) -> String {
         ),
         ValueType::BehaviourRef(_) => "_fw.Behaviour".into(),
         ValueType::ServiceRef(_) => "_fw.Service".into(),
-        ValueType::Stream(_) => "never".into(),
+        ValueType::Stream(inner) => format!("_fw.Stream<{}>", annotation(inner, paths)),
     }
+}
+
+// Follow named values as well as containers: an empty optional stream still selects
+// the transient call path. The compiled graph has already passed schema validation.
+fn method_streaming(
+    member: &crate::Member,
+    graph: &BTreeMap<String, crate::CanonicalDeclaration>,
+) -> bool {
+    let MemberKind::Function { parameters, result } = &member.definition else {
+        return false;
+    };
+    let mut pending: Vec<_> = parameters
+        .iter()
+        .map(|p| &p.value)
+        .chain(result.iter())
+        .collect();
+    let mut seen = std::collections::BTreeSet::new();
+    while let Some(ty) = pending.pop() {
+        match ty {
+            ValueType::Stream(_) => return true,
+            ValueType::Named(id) if seen.insert(id) => {
+                let (owner, name) = id.rsplit_once('/').expect("compiled named identity");
+                let definition = &graph[owner]
+                    .members
+                    .iter()
+                    .find(|m| m.name == name)
+                    .expect("compiled named member")
+                    .definition;
+                match definition {
+                    MemberKind::Alias { value } => pending.push(value),
+                    MemberKind::Record { fields } => {
+                        pending.extend(fields.iter().map(|f| &f.value))
+                    }
+                    MemberKind::Variant { cases } => {
+                        pending.extend(cases.iter().filter_map(|c| c.payload.as_ref()))
+                    }
+                    _ => {}
+                }
+            }
+            ValueType::List(inner) | ValueType::Option(inner) => pending.push(inner),
+            ValueType::Tuple(values) => pending.extend(values),
+            ValueType::Result { ok, error } => {
+                pending.extend(ok.iter().chain(error.iter()).map(Box::as_ref))
+            }
+            _ => {}
+        }
+    }
+    false
 }

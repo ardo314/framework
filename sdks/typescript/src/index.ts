@@ -19,5 +19,7 @@ export type { CanonicalSchema, Declaration, Definition, Field, Member, Primitive
 export { Behaviour, Blob, Entity, Named, Result, Scope, Service, Some, ValueCodec, CallValueCodec, Variant } from "./values.js";
 export type { CallValue, StreamValue } from "./values.js";
 export { StreamCall, StreamScope, StreamSender, StreamReceiver, StreamError } from "./streams.js";
-export { Bindings, ValueBinding, ComponentBinding, initializeValue } from "./bindings.js";
+export { GeneratedStreamCall, GeneratedStreamScope, GeneratedStreamSender, GeneratedStreamReceiver } from "./stream-bindings.js";
+export type { GeneratedStreamCallContext } from "./stream-bindings.js";
+export { Stream, Bindings, ValueBinding, ComponentBinding, initializeValue } from "./bindings.js";
 export type { BindingType, ComponentType, Bytes, ConstructorFields, EmptyFields, Flags, List } from "./bindings.js";

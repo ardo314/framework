@@ -17,3 +17,4 @@ interface operations {
 service worker implements operations;
 service node-worker implements operations;
 behaviour device implements operations;
+service generated-worker implements test:typescript-stream-values/diamond@1.0.0;

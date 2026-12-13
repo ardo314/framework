@@ -38,7 +38,7 @@ export async function runInvocation(sdk, generated, url, token, handle) {
     await rejects(() => world.callable(EXEC + "node-device"), sdk.ValueError);
     await rejects(() => world.callable("test:sdk@1.0.0/counter"), sdk.ValueError);
     await rejects(() => world.callable(EXEC + "node-worker").call("missing"), sdk.ValueError);
-    await rejects(() => new generated.test_sdk_v1_0_0.worker.Client(world).output(), sdk.ValueError);
+    await rejects(() => new generated.test_sdk_v1_0_0.worker.Client(world).input(1n), sdk.ValueError);
     const reader = await sdk.Client.connect(url, READ_TOKEN, { capabilities: [0, 5] }); clients.push(reader);
     const readWorld = await reader.world(1n);
     await rejects(() => new schema.rust_worker.Client(readWorld).read(), sdk.RemoteError, "forbidden");
