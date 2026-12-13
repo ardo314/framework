@@ -16,6 +16,8 @@ const READ: &str = "typescript-conformance-read-credential-00000001";
 const COUNTER: &str = "test:sdk@1.0.0/counter";
 const OWNED: &str = "test:typescript-world@1.0.0/owned";
 const OWNED_MARKER: &str = "test:typescript-world@1.0.0/owned-marker";
+#[path = "typescript_conformance/acceptance.rs"]
+mod acceptance;
 #[path = "typescript_conformance/streams.rs"]
 mod streams;
 #[path = "typescript_conformance/transfers.rs"]
@@ -50,6 +52,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         SchemaSource {
             name: "transfers.framework",
             text: include_str!("../../../conformance/schemas/typescript/transfers.framework"),
+        },
+        SchemaSource {
+            name: "shared-conformance.framework",
+            text: include_str!("../../../conformance/schemas/python/conformance.framework"),
         },
         SchemaSource {
             name: "streams.framework",
@@ -178,6 +184,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stream_drains = Vec::new();
     for handle in [1, 2] {
         let world = plugin.world(handle).await?;
+        world.declare_service(acceptance::CHECKER).await?;
+        registrations.push(
+            world
+                .register(acceptance::CHECKER, acceptance::verify)
+                .await?,
+        );
         world.declare_service(transfers::RUST).await?;
         registrations.push(world.register(transfers::RUST, transfers::handle).await?);
         world.declare_service(streams::WORKER).await?;
