@@ -359,6 +359,7 @@ fn cli_generates_native_sdk_adapters_without_overwriting_sources() {
     assert!(text.contains("framework_sdk::TypedCall"));
     assert!(text.contains("+ ::core::marker::Send"));
     assert!(text.contains("framework_sdk::TupleUnit"));
+    assert!(text.lines().all(|line| line == line.trim_end()));
     let before = fs::read(&input).unwrap();
     assert!(
         !command()

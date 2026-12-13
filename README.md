@@ -40,6 +40,10 @@ See [the compiler reference](docs/schema-compiler.md) and
 The [Rust binding reference](docs/rust-bindings.md) describes generated names and the
 SDK integration contract. Generated code needs only the Rust standard library.
 
+The [standard schema packages](docs/standard-schemas.md) live outside the core and
+are installed explicitly per world. The Name package includes a generated Rust SDK
+example for attaching ordinary display labels.
+
 ## Python SDK
 
 The native asynchronous Python client supports exact reflection, generated typed
