@@ -34,6 +34,13 @@
 #schema-status.error {
   color:#a12727;
 }
+.danger {
+  color:#a12727;
+}
+#entity-create {
+  width:100%;
+  margin-bottom:18px;
+}
 * {
   box-sizing:border-box;
 }

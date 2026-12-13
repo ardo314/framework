@@ -65,6 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Capability::Read,
                     Capability::Write,
                     Capability::InstallSchema,
+                    Capability::Execute,
                 ],
             )?,
         ],

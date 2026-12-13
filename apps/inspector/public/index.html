@@ -49,6 +49,7 @@
 </nav>
 <section id="entities" class="split">
 <aside>
+<button id="entity-create" disabled>Create entity</button>
 <label>Filter entity IDs<input id="filter" type="search" placeholder="Find an entity…">
 </label>
 <p id="entity-count" class="hint">
@@ -59,7 +60,7 @@
 <article>
 <div class="heading">
 <h2 id="entity-title">Select an entity</h2>
-<span class="tag">COMPONENTS</span>
+<button id="entity-delete" class="danger" disabled>Delete entity</button>
 </div>
 <label>Component type<select id="component" disabled>
 </select>
@@ -77,6 +78,7 @@
 <div class="actions">
 <button id="save" disabled>Save component</button>
 <button id="reload" disabled>Reload value</button>
+<button id="component-remove" class="danger" disabled>Remove component</button>
 <span id="edit-status" role="status">
 </span>
 </div>

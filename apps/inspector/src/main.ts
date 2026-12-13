@@ -8,10 +8,12 @@ const endpoint = el<HTMLInputElement>("endpoint"), credential = el<HTMLInputElem
 const worlds = el<HTMLSelectElement>("world"), component = el<HTMLSelectElement>("component"), editor = el<HTMLTextAreaElement>("editor");
 const save = el<HTMLButtonElement>("save"), reload = el<HTMLButtonElement>("reload"), filter = el<HTMLInputElement>("filter");
 const allowInstall = el<HTMLInputElement>("allow-install");
+const createEntity = el<HTMLButtonElement>("entity-create"), deleteEntity = el<HTMLButtonElement>("entity-delete"), removeComponent = el<HTMLButtonElement>("component-remove");
 const schemaPanel = new SchemaPanel(current => { if (current === world) renderSchemas(current); });
 editor.maxLength = TEXT_LIMIT;
 let client: Client | undefined, world: World | undefined, epoch = 0, selection = 0, entityId: bigint | undefined;
 let snapshot: ComponentSnapshot | undefined, canWrite = false, busy = false, baseText = "", entityIds: bigint[] = [];
+let creating = false;
 let worldRequest: AbortController | undefined, componentRequest: AbortController | undefined;
 type Feed = { close(): Promise<boolean> };
 let feeds: Feed[] = [], selectedFeed: Feed | undefined;
@@ -31,10 +33,16 @@ function subscribe<T extends Feed>(valid: () => boolean, open: () => Promise<T>)
 }
 function message(text: string, error = false): void { el("message").textContent = text; el("message").classList.toggle("error", error); }
 function fail(error: unknown): void { message(error instanceof RemoteError ? `Framework error (${error.code}): ${error.message}` : error instanceof Error ? error.message : String(error), true); }
-function controls(): void { const ready = !!snapshot && !!world && !client?.closed && !busy; save.disabled = !ready || !canWrite; reload.disabled = !ready; editor.disabled = !ready || !canWrite; }
+function controls(): void {
+  const connected = !!world && !!client && !client.closed, ready = !!snapshot && connected && !busy;
+  save.disabled = !ready || !canWrite; reload.disabled = !ready; editor.disabled = !ready || !canWrite;
+  createEntity.disabled = !connected || !canWrite || creating;
+  deleteEntity.disabled = !connected || !canWrite || entityId === undefined || busy;
+  removeComponent.disabled = !ready || !canWrite || snapshot?.value === null;
+}
 function closeFeed(feed: Feed | undefined): void { if (feed) void feed.close().catch(() => {}); }
-function clearSelection(): void { selection++; componentRequest?.abort(); componentRequest = undefined; closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; entityId = undefined; busy = false; editor.value = ""; component.disabled = true; el("entity-title").textContent = "Select an entity"; el("edit-status").textContent = ""; controls(); }
-function clearWorld(): void { epoch++; worldRequest?.abort(); worldRequest = undefined; clearSelection(); feeds.forEach(closeFeed); feeds = []; world = undefined; schemaPanel.bind(undefined, false); el("workspace").hidden = true; }
+function clearSelection(): void { selection++; componentRequest?.abort(); componentRequest = undefined; closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; entityId = undefined; busy = false; editor.value = ""; component.disabled = true; el("entity-title").textContent = "Select an entity"; el("edit-status").textContent = ""; el("fields").textContent = ""; el("presence").textContent = "Choose an entity and component to inspect its fields."; controls(); }
+function clearWorld(): void { epoch++; worldRequest?.abort(); worldRequest = undefined; creating = false; world = undefined; clearSelection(); entityIds = []; renderEntities(); feeds.forEach(closeFeed); feeds = []; schemaPanel.bind(undefined, false); el("workspace").hidden = true; }
 function connectionOptions(locked: boolean): void { readOnly.disabled = locked; allowInstall.disabled = locked || readOnly.checked; }
 function disconnect(): void { clearWorld(); client?.close(); client = undefined; connectionOptions(false); el("status").textContent = "Disconnected"; el<HTMLButtonElement>("disconnect").disabled = true; el<HTMLButtonElement>("connect").disabled = false; message("Disconnected. Connect again to obtain fresh state."); }
 async function consume<T>(feed: AsyncIterable<T> & Feed, valid: () => boolean, update: (value: T) => void): Promise<void> {
@@ -91,7 +99,7 @@ async function chooseWorld(): Promise<void> {
   const request = new AbortController(); worldRequest = request;
   try {
     const current = await session.world(BigInt(worlds.value), { signal: request.signal }); if (generation !== epoch || session !== client) return;
-    world = current; el("workspace").hidden = false; renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema));
+    world = current; el("workspace").hidden = false; renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema)); controls();
     const valid = (): boolean => generation === epoch && current === world;
     const entities = await subscribe(valid, () => current.subscribeQuery()); if (!valid() || !entities) { closeFeed(entities); return; } feeds.push(entities);
     const updateEntities = (): void => { entityIds = entities.current?.rows.map(r => r.entity.id) ?? []; if (entityId !== undefined && !entityIds.includes(entityId)) clearSelection(); renderEntities(); };
@@ -121,6 +129,45 @@ el<HTMLFormElement>("connect-form").onsubmit = async event => {
 readOnly.onchange = () => { if (readOnly.checked) allowInstall.checked = false; allowInstall.disabled = readOnly.checked; };
 worlds.onchange = () => { void chooseWorld(); }; el("disconnect").onclick = disconnect; component.onchange = () => { void loadComponent(); }; filter.oninput = renderEntities;
 reload.onclick = () => { void loadComponent(); };
+createEntity.onclick = async () => {
+  const current = world, generation = epoch, selected = selection;
+  if (!current || !canWrite || creating || client?.closed) return;
+  creating = true; controls();
+  try {
+    const entity = await current.createEntity(); if (generation !== epoch || world !== current) return;
+    if (!entityIds.includes(entity.id)) { entityIds.push(entity.id); entityIds.sort((a, b) => a < b ? -1 : a > b ? 1 : 0); }
+    if (selection === selected) { filter.value = ""; entityId = entity.id; renderEntities(); void loadComponent(); }
+    else renderEntities();
+    message(`Created entity ${entity.id} in world ${current.scope.world}.`);
+  } catch (error) { if (generation === epoch) fail(error); }
+  finally { if (generation === epoch) { creating = false; controls(); } }
+};
+deleteEntity.onclick = async () => {
+  const current = world, id = entityId, generation = epoch, selected = selection;
+  if (!current || id === undefined || !canWrite || busy || client?.closed) return;
+  if (!window.confirm(`Delete entity ${id} in world ${current.scope.world}? Its components, behaviour attachments and incident relationships will be removed. Other entities and their stored references remain unchanged. This cannot be undone.`)) return;
+  if (generation !== epoch || selected !== selection) return;
+  busy = true; controls();
+  try {
+    await current.deleteEntity(current.entity(id)); if (generation !== epoch || world !== current) return;
+    entityIds = entityIds.filter(value => value !== id);
+    if (entityId === id) clearSelection();
+    renderEntities(); message(`Deleted entity ${id} in world ${current.scope.world}.`);
+  } catch (error) { if (generation === epoch && selected === selection) { fail(error); el("edit-status").textContent = "Deletion failed or is unconfirmed. Draft preserved; inspect current state before retrying."; } }
+  finally { if (generation === epoch && selected === selection) { busy = false; controls(); } }
+};
+removeComponent.onclick = async () => {
+  const current = world, id = entityId, typeId = component.value, read = snapshot, generation = epoch, selected = selection;
+  if (!current || id === undefined || !read || read.value === null || !canWrite || busy || client?.closed) return;
+  if (!window.confirm(`Remove ${typeId} from entity ${id} in world ${current.scope.world}? The last-read revision will be checked. Any unsaved draft will be discarded after successful removal.`)) return;
+  if (generation !== epoch || selected !== selection) return;
+  busy = true; controls();
+  try {
+    const removed = await current.removeComponent(current.entity(id), typeId, read.revision);
+    if (generation === epoch && selected === selection) { message(removed ? "Component removed." : "Component already absent."); await loadComponent(); }
+  } catch (error) { if (generation === epoch && selected === selection) { fail(error); el("edit-status").textContent = "Removal failed or is unconfirmed. Draft preserved; reload before retrying."; } }
+  finally { if (generation === epoch && selected === selection) { busy = false; controls(); } }
+};
 editor.oninput = () => { el("edit-status").textContent = editor.value === baseText ? "Revision protected" : "Unsaved draft · revision protected"; };
 save.onclick = async () => {
   const current = world, id = entityId, typeId = component.value, read = snapshot, selected = selection, generation = epoch;
