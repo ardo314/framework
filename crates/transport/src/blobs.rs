@@ -662,7 +662,7 @@ mod tests {
             StatusCode::NOT_FOUND
         );
     }
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn staged_expiry_disconnect_cancel_and_invalid_inputs_release_storage() {
         let (_directory, mut host, session) = fixture();
         Arc::get_mut(&mut host).unwrap().config.transfer_ttl = Duration::from_millis(40);
@@ -680,7 +680,8 @@ mod tests {
                 .status(),
             StatusCode::CREATED
         );
-        tokio::time::sleep(Duration::from_millis(70)).await;
+        // Expire only when the test advances time, never during slow CI disk I/O.
+        tokio::time::advance(Duration::from_millis(70)).await;
         idle(&host).await;
         assert_eq!(
             finish(
@@ -754,7 +755,7 @@ mod tests {
             StatusCode::CREATED
         );
         host.state.lock().unwrap().disconnect(&session);
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        tokio::time::advance(Duration::from_millis(10)).await;
         idle(&host).await;
         assert_eq!(
             finish(

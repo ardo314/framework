@@ -28,6 +28,7 @@
 <label class="check">
 <input id="readonly" type="checkbox">Read only</label>
 <label class="check"><input id="allow-install" type="checkbox">Allow schema installation</label>
+<label class="check"><input id="allow-lifecycle" type="checkbox">Allow lifecycle changes</label>
 <button id="connect">Connect</button>
 <button id="disconnect" type="button" disabled>Disconnect</button>
 </form>
@@ -128,7 +129,17 @@
 <span class="tag">LIVE</span>
 </div>
 <p class="hint">Persistent instance presence and transient implementation availability are separate.</p>
-<pre id="instances">Loading…</pre>
+<h3 id="runtime-state">Loading lifecycle…</h3>
+<p id="runtime-permission" class="hint"></p>
+<div class="actions"><button id="runtime-start" disabled>Start</button><button id="runtime-pause" disabled>Pause</button><button id="runtime-stop" class="danger" disabled>Stop</button></div>
+<p class="hint">Start/resume is immediate, without a global readiness barrier. Pause blocks new admissions; stop requests cooperative cancellation and preserves world data. Reports are plugin assertions, not proof of device state.</p>
+<h3>Declared instances</h3>
+<div class="relationship-form"><label>Instance kind<select id="runtime-kind" disabled><option value="behaviour">Behaviour attachment</option><option value="service">Service declaration</option><option value="system">System declaration</option></select></label><label>Concrete type<select id="runtime-type" disabled></select></label><label>Entity ID (behaviour only)<input id="runtime-entity" inputmode="numeric" maxlength="20" list="runtime-entities" disabled></label><button id="runtime-declare" disabled>Declare instance</button></div>
+<datalist id="runtime-entities"></datalist>
+<p id="runtime-status" role="status" aria-live="polite"></p>
+<div id="runtime-instances" class="relationship-list"></div>
+<h3>Cooperative plugin reports</h3><div id="runtime-reports"></div>
+<details><summary>Raw instance snapshot</summary><pre id="instances">Loading…</pre></details>
 </section>
 </section>
 </main>
