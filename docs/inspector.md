@@ -35,6 +35,26 @@ changes it, the draft remains visible and the runtime rejects a stale write with
 a revision conflict. Reload explicitly replaces the draft with current state.
 Changing entity, component, world or connection discards the previous draft.
 
+“Create entity” creates an empty entity in the selected world and selects it unless
+you changed selection while waiting. The ID filter clears when the new entity is
+selected. “Remove component” confirms the exact type/entity/world and uses the
+last-read component revision. Canceling keeps the draft; a conflict preserves both
+the draft and the peer's current value. Successful removal reloads the absent
+component; the entity remains available for reattachment.
+
+“Delete entity” confirms its world and ID. This deletes its current components,
+behaviour attachments and incident relationships. It has no entity revision check
+or undo operation. The runtime rejects deletion while an attached behaviour has a
+registered implementation; rejection leaves data and editor drafts intact. Other
+entities and their stored references remain unchanged, including references to the
+now-missing entity. The live entity query clears selection on successful or peer
+deletion. Read-only sessions disable all three mutation controls.
+
+Create, remove and delete requests keep their captured world/entity even if you
+change selection. Late replies cannot retarget mutations or repaint another world.
+Already-sent mutations are never canceled or replayed after disconnect. If the
+outcome is uncertain, reconnect and inspect the state before trying again.
+
 The schema view renders verified reflection as text. “Refresh schemas” loads the
 current snapshot without rebuilding the app; it preserves the selected component
 draft and revision. Runtime shows lifecycle state, declared instances, availability
