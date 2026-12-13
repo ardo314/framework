@@ -1,6 +1,7 @@
 /** Persistent declarations and cooperative lifecycle control; never execution ownership. */
 import { LifecycleAction, RemoteError, ValueError, WorldState } from "@framework/world-sdk";
 import type { Instances, LifecycleStatus, World } from "@framework/world-sdk";
+import { EntityDraft } from "./entity-draft.js";
 function node<T extends HTMLElement>(id: string): T {
   const found = document.getElementById(id); if (!found) throw new Error(`Missing runtime UI: ${id}`); return found as T;
 }
@@ -12,6 +13,7 @@ export class RuntimePanel {
   #world: World | undefined; #epoch = 0; #write = false; #lifecycle = false; #busy = false;
   #status: LifecycleStatus | undefined;
   #kind = node<HTMLSelectElement>("runtime-kind"); #type = node<HTMLSelectElement>("runtime-type"); #entity = node<HTMLInputElement>("runtime-entity");
+  #entityDraft = new EntityDraft(this.#entity);
   constructor() {
     this.#kind.onchange = () => this.schemas(); this.#entity.oninput = () => this.#controls();
     node("runtime-declare").onclick = () => { void this.#declare(); };
@@ -20,7 +22,7 @@ export class RuntimePanel {
   }
   bind(world: World | undefined, write: boolean, lifecycle: boolean): void {
     this.#epoch++; this.#world = world; this.#write = write; this.#lifecycle = lifecycle; this.#busy = false; this.#status = undefined;
-    this.#kind.value = "behaviour"; this.#entity.value = ""; this.#type.replaceChildren(); node("runtime-entities").replaceChildren();
+    this.#kind.value = "behaviour"; this.#entityDraft.reset(); this.#type.replaceChildren(); node("runtime-entities").replaceChildren();
     node("runtime-state").textContent = "Loading lifecycle…"; node("lifecycle").textContent = "Loading lifecycle…";
     node("runtime-instances").replaceChildren(); node("runtime-reports").replaceChildren(); node("instances").textContent = "Loading…"; this.#say("");
     node("runtime-permission").textContent = lifecycle ? "Lifecycle granted for this session. Instance declarations use Write; no execution registration is requested." : "Lifecycle inspection only. Reconnect with Allow lifecycle changes and a credential granting Lifecycle to change state.";
@@ -38,7 +40,7 @@ export class RuntimePanel {
   }
   entities(ids: readonly bigint[]): void {
     const list = node("runtime-entities"); list.replaceChildren(); for (const id of ids) { const option = document.createElement("option"); option.value = id.toString(); list.append(option); }
-    if (!this.#entity.value && ids[0] !== undefined) this.#entity.value = ids[0].toString(); this.#controls();
+    this.#entityDraft.suggest(ids[0]); this.#controls();
   }
   status(status: LifecycleStatus): void {
     if (status.scope !== this.#world?.scope || (this.#status && status.generation < this.#status.generation)) return;

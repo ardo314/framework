@@ -149,6 +149,10 @@ direction. Outgoing lists `anchor → neighbour`; incoming lists `neighbour → 
 The entity fields suggest IDs from live entity discovery and accept positive 64-bit
 decimal IDs without converting through JavaScript numbers. After another client
 installs a relationship schema, use Refresh schemas to expose the new type.
+Live discovery may supply an initial ID only while an entity field is untouched.
+Focusing or editing a relationship, runtime or invocation entity field makes its
+draft user-owned until the world/connection changes. Discovery keeps suggestions
+current without refilling a focused or user-cleared field, including after blur.
 
 Browse neighbours starts one public structural query subscription. It follows one
 reverse step from potential neighbours to the fixed anchor, so additions, removals

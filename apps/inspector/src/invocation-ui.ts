@@ -2,6 +2,7 @@
 import { CancelledError, Named, RemoteError, Result, TimeoutError, ValueError } from "@framework/world-sdk";
 import type { Definition, Member, ValueType, World } from "@framework/world-sdk";
 import { formatValue, parseValue, TEXT_LIMIT } from "./values.js";
+import { EntityDraft } from "./entity-draft.js";
 type Method = Extract<Member, { kind: "function" }>;
 interface ReflectedMethod { readonly member: Method; readonly origin: string; readonly finite: boolean; }
 function node<T extends HTMLElement>(id: string): T {
@@ -51,6 +52,7 @@ export class InvocationPanel {
   #pending: AbortController | undefined; #methods: ReadonlyMap<string, ReflectedMethod> = new Map();
   #target = node<HTMLSelectElement>("invoke-target"); #method = node<HTMLSelectElement>("invoke-method");
   #entity = node<HTMLInputElement>("invoke-entity"); #arguments = node<HTMLTextAreaElement>("invoke-arguments"); #deadline = node<HTMLInputElement>("invoke-deadline");
+  #entityDraft = new EntityDraft(this.#entity);
   constructor() {
     this.#arguments.maxLength = TEXT_LIMIT;
     this.#target.onchange = () => this.#discover(); this.#method.onchange = () => this.#select();
@@ -62,14 +64,14 @@ export class InvocationPanel {
   #say(text: string, kind = "info"): void { node("invoke-status").textContent = text; node("invoke-status").dataset.kind = kind; }
   #abandon(): void { this.#selection++; this.#pending?.abort(); this.#pending = undefined; node("invoke-result").textContent = ""; this.#say(""); }
   bind(world: World | undefined, invoke: boolean): void {
-    this.#epoch++; this.#abandon(); this.#world = world; this.#invoke = invoke; this.#entity.value = "";
+    this.#epoch++; this.#abandon(); this.#world = world; this.#invoke = invoke; this.#entityDraft.reset();
     this.#target.replaceChildren(); node("invoke-entities").replaceChildren();
     node("invoke-permission").textContent = invoke ? "Invoke granted for this session. Calls execute on native implementation owners." : "Invocation unavailable. Reconnect with Allow invocation and a credential granting Invoke. Reflection remains browsable.";
     this.schemas();
   }
   entities(ids: readonly bigint[]): void {
     const list = node("invoke-entities"); list.replaceChildren(); for (const id of ids) { const option = document.createElement("option"); option.value = id.toString(); list.append(option); }
-    if (!this.#entity.value && ids[0] !== undefined) this.#entity.value = ids[0].toString(); this.#controls();
+    this.#entityDraft.suggest(ids[0]); this.#controls();
   }
   schemas(): void {
     const previous = this.#target.value; this.#target.replaceChildren();
