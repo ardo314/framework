@@ -1,4 +1,4 @@
-/** Authenticated inline sessions shared by native Node and browser WebSockets. */
+/** Authenticated sessions shared by native Node and browser WebSockets. */
 import { decode, encode, limits } from "./cbor.js";
 import type { Limits, Wire } from "./cbor.js";
 import { BusyError, CancelledError, ClosedError, ProtocolError, RemoteError, TimeoutError, ValueError } from "./errors.js";
@@ -19,6 +19,7 @@ import { Callable } from "./invocation.js";
 import { Observations } from "./subscriptions.js";
 import type { InstanceSubscription, LifecycleObservation, QuerySubscription } from "./subscriptions.js";
 import { Streams } from "./streams.js";
+import { BULK, HTTP_PROFILE, Transfers } from "./transfers.js";
 
 export const Capability = Object.freeze({ Read: 0, Write: 1, InstallSchema: 2, Execute: 3, Lifecycle: 4, Invoke: 5 } as const);
 export type Capability = typeof Capability[keyof typeof Capability];
@@ -27,12 +28,15 @@ export interface InvokeOptions extends RequestOptions { readonly deadlineMs?: nu
 export interface ClientOptions extends RequestOptions {
   readonly capabilities?: readonly Capability[];
   readonly maxPending?: number;
+  readonly httpTransfers?: boolean;
+  readonly maxBulkBytes?: number;
+  readonly maxTransfers?: number;
   readonly limits?: Partial<Limits>;
 }
 interface Pending {
   world: bigint | null; operation: number;
   resolve: (value: Wire) => void; reject: (error: Error) => void; cleanup: () => void; validate: ReplyValidator;
-  received: boolean; abandoned: Error | undefined; deadline: number;
+  download: AbortController | undefined; received: boolean; abandoned: Error | undefined; deadline: number;
   abandon: (error: Error) => void;
   control: boolean | "stream";
 }
@@ -45,6 +49,13 @@ function timeout(value: number | undefined, fallback = 10000): number {
 function signal(value: AbortSignal | undefined): void {
   if (value !== undefined && !(value instanceof AbortSignal)) throw new ValueError("invalid abort signal");
   if (value?.aborted) throw new CancelledError("request cancelled");
+}
+function transferOptions(options: ClientOptions): void {
+  if ((options.httpTransfers !== undefined && typeof options.httpTransfers !== "boolean")
+    || !Number.isSafeInteger(options.maxBulkBytes ?? 64 * 1024 * 1024) || (options.maxBulkBytes ?? 64 * 1024 * 1024) < (options.limits?.maxBytes ?? 1024 * 1024)
+    || (options.maxBulkBytes ?? 64 * 1024 * 1024) > 2 ** 31
+    || !Number.isSafeInteger(options.maxTransfers ?? 8) || (options.maxTransfers ?? 8) < 1 || (options.maxTransfers ?? 8) > 256)
+    throw new ValueError("invalid HTTP transfer bounds");
 }
 function validateReply(operation: number, body: Wire): void {
   // Validate even abandoned requests before releasing their admission slot.
@@ -70,18 +81,19 @@ export class Client {
   #worlds = new Map<bigint, World>();
   #execution: ExecutionDriver | undefined; #controls = 0; #session: SessionControl;
   #observations: Observations;
-  #streams: Streams; #streamRequests = 0;
+  #streams: Streams; #streamRequests = 0; #http: Transfers | undefined; #callLimits: Limits;
   private constructor(socket: WebSocket, options: ClientOptions) {
     this.#socket = socket; this.#limits = limits(options.limits); this.#timeout = timeout(options.timeoutMs);
-    this.#maxPending = options.maxPending ?? 32;
+    this.#maxPending = options.maxPending ?? 32; this.#callLimits = this.#limits;
     const owner = this;
     this.#session = {
       get observations() { return owner.#observations; },
       get streams() { return owner.#streams; },
+      callCodec: codec => new ValueCodec(codec.schemas, codec.scope, this.#callLimits),
       get closed() { return owner.#closed; }, get capabilities() { return owner.#caps; },
       close: () => this.close(), setExecution: driver => { if (this.#execution) throw new ValueError("execution driver already installed"); this.#execution = driver; },
       request: (world, operation, body, requestOptions, validate, control, abandon, sent) => this.#request(world, operation, body, requestOptions, validate, control, abandon, sent),
-      respond: (id, world, kind, body) => this.#send([1n, BigInt(kind), id, [world], 22n, encode(body, this.#limits)]),
+      respond: (id, world, kind, body, requestOptions) => this.#respond(id, world, kind, body, requestOptions),
     };
     this.#observations = new Observations(this.#session);
     this.#streams = new Streams(this.#session);
@@ -105,7 +117,7 @@ export class Client {
     const caps = [...(options.capabilities ?? [Capability.Read, Capability.Write])];
     if (caps.length > 6 || new Set(caps).size !== caps.length || caps.some(c => !Number.isInteger(c) || c < 0 || c > 5))
       throw new ValueError("invalid capabilities");
-    limits(options.limits); timeout(options.timeoutMs); signal(options.signal);
+    limits(options.limits); timeout(options.timeoutMs); signal(options.signal); transferOptions(options);
     if (!Number.isSafeInteger(options.maxPending ?? 32) || (options.maxPending ?? 32) < 1 || (options.maxPending ?? 32) > 65535)
       throw new ValueError("invalid pending request limit");
     let socket: WebSocket;
@@ -124,15 +136,20 @@ export class Client {
         socket.addEventListener("open", open); socket.addEventListener("close", closed); socket.addEventListener("error", closed);
         options.signal?.addEventListener("abort", cancelled, { once: true });
       });
-      const hello = array(await client.#request(null, 0, [token, [1n], [PROFILE], new Uint8Array(caps)], options), 6);
+      const hello = array(await client.#request(null, 0, [token, [1n], options.httpTransfers === false ? [PROFILE] : [PROFILE, HTTP_PROFILE], new Uint8Array(caps)], options), 6);
       check(bytes(hello[0]).length === 24);
       const granted = [...bytes(hello[1])]; check(new Set(granted).size === granted.length && granted.every(c => caps.includes(c as Capability)));
       const handles = array(hello[2]).map(v => uint(v, MAX_ID, true)); check(new Set(handles).size === handles.length);
       const maxBytes = Number(uint(hello[3], 0xffffffffn, true)), pending = Number(uint(hello[4], 65535n, true));
-      check(hello[5] === PROFILE);
+      check(hello[5] === PROFILE || (options.httpTransfers !== false && hello[5] === HTTP_PROFILE));
       client.#caps = Object.freeze(granted as Capability[]); client.#handles = Object.freeze(handles);
       client.#limits = limits({ ...client.#limits, maxBytes: Math.min(client.#limits.maxBytes, maxBytes) });
-      client.#maxPending = Math.min(client.#maxPending, pending); client.#ready = true;
+      client.#maxPending = Math.min(client.#maxPending, pending);
+      if (hello[5] === HTTP_PROFILE) {
+        client.#callLimits = limits({ ...client.#limits, maxBytes: options.maxBulkBytes ?? 64 * 1024 * 1024 });
+        client.#http = new Transfers(address.href, bytes(hello[0]), client.#timeout, client.#callLimits.maxBytes, options.maxTransfers ?? 8);
+      } else client.#callLimits = client.#limits;
+      client.#ready = true;
       return client;
     } catch (error) { client.#fail(error instanceof Error ? error : new ProtocolError("handshake failed")); throw error; }
   }
@@ -161,10 +178,11 @@ export class Client {
   }
   #fail(error: Error): void {
     if (this.#closed) return; this.#closed = true;
+    this.#http?.close();
     this.#execution?.close();
     this.#observations.close(error);
     this.#streams.close();
-    for (const pending of this.#pending.values()) { pending.cleanup(); pending.reject(error); }
+    for (const pending of this.#pending.values()) { pending.download?.abort(error); pending.cleanup(); pending.reject(error); }
     this.#pending.clear(); this.#worlds.clear(); this.#controls = 0; this.#streamRequests = 0;
     try { this.#socket.close(); } catch { /* A connecting/failed socket may already be closing. */ }
   }
@@ -179,30 +197,84 @@ export class Client {
     onAbandon?: (id: bigint) => void, onSent?: (id: bigint) => void): Promise<Wire> {
     const duration = timeout(options.timeoutMs, this.#timeout); signal(options.signal);
     if (this.#closed || this.#socket.readyState !== WebSocket.OPEN) throw new ClosedError("connection closed");
+    const encoded = encode(body, operation === 20 && this.#http ? this.#callLimits : this.#limits);
+    if (this.#http && operation === 20 && world !== null && encoded.length > Math.floor(this.#limits.maxBytes / 2)) {
+      const deadline = performance.now() + duration;
+      const prepared = await this.#http.prepare(world, operation, 0, encoded, options);
+      let result: Promise<Wire>;
+      try {
+        signal(options.signal); const remaining = Math.ceil(deadline - performance.now());
+        if (remaining <= 0) throw new TimeoutError("request timed out during upload");
+        result = this.#sendRequest(world, operation, prepared.operation, prepared.body, { ...options, timeoutMs: remaining }, validate, control, onAbandon, onSent);
+      } catch (error) { this.#http.withdraw(prepared.token); throw error; }
+      return await result;
+    }
+    return await this.#sendRequest(world, operation, operation, encoded, options, validate, control, onAbandon, onSent);
+  }
+  #sendRequest(world: bigint | null, operation: number, wireOperation: number, body: Uint8Array, options: RequestOptions,
+    validate: ReplyValidator, control: boolean | "stream", onAbandon?: (id: bigint) => void, onSent?: (id: bigint) => void): Promise<Wire> {
+    const duration = timeout(options.timeoutMs, this.#timeout); signal(options.signal);
+    if (this.#closed || this.#socket.readyState !== WebSocket.OPEN) throw new ClosedError("connection closed");
     if (control === "stream" ? this.#streamRequests >= 8 : control ? this.#controls >= 8 :
       this.#pending.size - this.#controls - this.#streamRequests >= this.#maxPending) throw new BusyError("pending request limit");
     if (this.#next > MAX_ID) { this.close(); throw new ClosedError("request ID space exhausted"); }
     const id = this.#next;
-    const frame = encode([1n, 0n, id, world === null ? [] : [world], BigInt(operation), encode(body, this.#limits)], this.#limits);
+    const frame = encode([1n, 0n, id, world === null ? [] : [world], BigInt(wireOperation), body], this.#limits);
     if (this.#socket.bufferedAmount > this.#limits.maxBytes - frame.length) throw new BusyError("outgoing socket byte limit");
     this.#next++;
-    return await new Promise<Wire>((resolve, reject) => {
+    return new Promise<Wire>((resolve, reject) => {
       // Cancellation stops the caller's wait, not an already-sent mutation. Keep the
       // correlation/admission slot until the actual reply or disconnect; never replay.
       const abandon = (error: Error): void => {
         if (pending.abandoned) return;
-        pending.abandoned = error; cleanup(); reject(error); onAbandon?.(id);
+        pending.abandoned = error; pending.download?.abort(error); cleanup(); reject(error); onAbandon?.(id);
       };
       const cancelled = (): void => abandon(new CancelledError("request cancelled"));
       const timer = setTimeout(() => abandon(new TimeoutError("request timed out")), duration);
       const cleanup = (): void => { clearTimeout(timer); options.signal?.removeEventListener("abort", cancelled); };
-      const pending: Pending = { world, operation, resolve, reject, cleanup, validate, received: false, abandoned: undefined,
+      const pending: Pending = { world, operation, resolve, reject, cleanup, validate, download: undefined, received: false, abandoned: undefined,
         deadline: performance.now() + duration, control, abandon };
       if (control === "stream") this.#streamRequests++; else if (control) this.#controls++;
       this.#pending.set(id, pending);
       options.signal?.addEventListener("abort", cancelled, { once: true });
       try { onSent?.(id); this.#socket.send(new Uint8Array(frame).buffer); } catch { this.#fail(new ClosedError("send failed")); }
     });
+  }
+  async #respond(id: bigint, world: bigint, kind: 1 | 2, body: Wire, options: RequestOptions = {}): Promise<void> {
+    const data = encode(body, kind === 1 && this.#http ? this.#callLimits : this.#limits);
+    if (kind === 1 && this.#http && data.length > Math.floor(this.#limits.maxBytes / 2)) {
+      const prepared = await this.#http.prepare(world, 22, kind, data, options);
+      try { signal(options.signal); this.#send([1n, BigInt(kind), id, [world], BigInt(prepared.operation), prepared.body]); }
+      catch (error) { this.#http.withdraw(prepared.token); throw error; }
+    } else this.#send([1n, BigInt(kind), id, [world], 22n, data]);
+  }
+  #download(world: bigint | null, operation: number, kind: bigint, id: bigint, descriptor: Wire): void {
+    check(this.#ready && this.#http && world !== null && this.#handles.includes(world) && id > 0n
+      && ((kind === 0n && operation === 22) || (kind === 1n && operation === 20)), "invalid HTTP reference context");
+    this.#http.descriptor(descriptor);
+    if (kind === 0n) {
+      check(this.#execution, "HTTP dispatch has no execution driver"); const execution = this.#execution;
+      const abort = execution.reserve(id, world);
+      void this.#http.download(world, operation, Number(kind), id, descriptor, this.#callLimits, { signal: abort }).then(body => {
+        if (!this.#closed) execution.dispatch(id, world, body, true);
+      }).catch(async error => {
+        if (this.#closed) return;
+        execution.discard(id, world);
+        await this.#respond(id, world, 2, [error instanceof CancelledError ? "cancelled" : "transfer_failed", "HTTP dispatch preparation failed"]);
+      }).catch(() => this.#fail(new ProtocolError("HTTP dispatch failed")));
+    } else {
+      const pending = this.#pending.get(id);
+      check(pending && !pending.received && pending.world === world && pending.operation === operation, "HTTP reply correlation mismatch");
+      pending.received = true; pending.download = new AbortController();
+      if (pending.abandoned) pending.download.abort(pending.abandoned);
+      const duration = Math.max(1, Math.ceil(pending.deadline - performance.now()));
+      void this.#http.download(world, operation, Number(kind), id, descriptor, this.#callLimits, { signal: pending.download.signal, timeoutMs: duration }).then(body => {
+        if (!this.#closed) this.#reply(pending, id, kind, body);
+      }).catch(error => {
+        if (this.#closed) return;
+        this.#finish(pending, id, descriptor, error instanceof Error ? error : new ProtocolError("HTTP download failed"));
+      });
+    }
   }
   #receive(data: unknown): void {
     if (this.#closed) return;
@@ -211,7 +283,8 @@ export class Client {
     check(envelope[0] === 1n); const kind = uint(envelope[1], 3n), id = uint(envelope[2]);
     const worlds = array(envelope[3]); check(worlds.length <= 1);
     const world = worlds.length ? uint(worlds[0], MAX_ID, true) : null;
-    const operation = Number(uint(envelope[4], 65535n)), body = decode(bytes(envelope[5]), this.#limits);
+    const wireOperation = Number(uint(envelope[4], 65535n)), operation = wireOperation & ~BULK, body = decode(bytes(envelope[5]), this.#limits);
+    if (wireOperation & BULK) { this.#download(world, operation, kind, id, body); return; }
     if (kind === 0n) {
       check(this.#ready && world !== null && this.#handles.includes(world) && operation === 22 && this.#execution);
       this.#execution.dispatch(id, world, body); return;
@@ -227,12 +300,16 @@ export class Client {
     const pending = this.#pending.get(id);
     check(pending && !pending.received && pending.world === world && pending.operation === operation, "reply correlation mismatch");
     pending.received = true;
-    const finish = (error?: Error): void => {
-      if (this.#pending.get(id) !== pending) return;
-      this.#pending.delete(id); pending.cleanup();
-      if (pending.control === "stream") this.#streamRequests--; else if (pending.control) this.#controls--;
-      if (error) pending.reject(error); else pending.resolve(body);
-    };
+    this.#reply(pending, id, kind, body);
+  }
+  #finish(pending: Pending, id: bigint, body: Wire, error?: Error): void {
+    if (this.#pending.get(id) !== pending) return;
+    this.#pending.delete(id); pending.cleanup();
+    if (pending.control === "stream") this.#streamRequests--; else if (pending.control) this.#controls--;
+    if (error) pending.reject(error); else pending.resolve(body);
+  }
+  #reply(pending: Pending, id: bigint, kind: bigint, body: Wire): void {
+    const finish = (error?: Error): void => this.#finish(pending, id, body, error);
     // Validate errors before removing their pending entry so malformed replies also reject it.
     let error: RemoteError | undefined;
     if (kind === 2n) {

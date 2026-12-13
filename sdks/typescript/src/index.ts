@@ -1,4 +1,4 @@
-export { FrameworkError, ProtocolError, ValueError, ClosedError, BusyError, TimeoutError, CancelledError, RemoteError } from "./errors.js";
+export { FrameworkError, HttpError, ProtocolError, ValueError, ClosedError, BusyError, TimeoutError, CancelledError, RemoteError } from "./errors.js";
 export { Capability, Client, World, Revision } from "./client.js";
 export type { ClientOptions, RequestOptions, InvokeOptions, ComponentSnapshot } from "./client.js";
 export { Callable } from "./invocation.js";

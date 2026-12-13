@@ -6,6 +6,7 @@ import { methods, signature, transientSignature } from "./invocation.js";
 import type { Awaitable, CallContext, Handler } from "./invocation.js";
 import { GeneratedStreamCall, GeneratedStreamScope } from "./stream-bindings.js";
 import type { StreamScope } from "./streams.js";
+import { sessionFor } from "./session-control.js";
 import type { Entity, ValueCodec } from "./values.js";
 export class ExecutableContract<I> {
   readonly typeId: string; readonly fingerprint: string; #bindings: Bindings; #names: ReadonlyMap<string, string>;
@@ -49,7 +50,7 @@ export class ExecutableContract<I> {
     };
   }
   start<T>(world: World, entity: Entity | undefined, method: string, arguments_: readonly unknown[], options: InvokeOptions): GeneratedStreamCall<T> {
-    const codec = world.codec; this.verify(codec); const member = methods(codec.schemas, this.typeId).get(method);
+    const codec = sessionFor(world).callCodec(world.codec); this.verify(codec); const member = methods(codec.schemas, this.typeId).get(method);
     if (!member) throw new ValueError("unknown concrete method");
     const shape = transientSignature(codec.schemas, member);
     if (!shape.streaming) throw new ValueError("use invoke for ordinary methods");
@@ -61,7 +62,7 @@ export class ExecutableContract<I> {
     });
   }
   async invoke(world: World, entity: Entity | undefined, method: string, arguments_: readonly unknown[], options: InvokeOptions): Promise<unknown> {
-    const codec = world.codec; this.verify(codec); const shape = signature(codec.schemas, this.typeId, method);
+    const codec = sessionFor(world).callCodec(world.codec); this.verify(codec); const shape = signature(codec.schemas, this.typeId, method);
     const dynamic = this.#bindings.toValue(arguments_) as readonly unknown[];
     const value = await world.callable(this.typeId, entity).call(method, dynamic, options);
     return methods(codec.schemas, this.typeId).get(method)!.result === null ? undefined : this.#bindings.fromValue(shape.result, value, codec);

@@ -5,13 +5,14 @@ BigInt, Web Crypto, structuredClone, TextEncoder/TextDecoder and DataView suppor
 It has no runtime dependencies. The shared entry point has no Node-specific imports;
 `@framework/world-sdk/node` is a separate Node-only entry point in the same package.
 It implements authenticated
-inline WebSocket sessions, component state, structural queries, relationships,
+WebSocket sessions, component state, structural queries, relationships,
 generated/dynamic ordinary values, persistent declarations, lifecycle targets and
 instance diagnostics, lifecycle observation, query/instance subscriptions, schema control,
 ordinary invocation, typed application events and Node implementation registration/dispatch.
 An explicit transient call-value codec and live dynamic stream callers are available
 in Node and browsers, with dynamic and generated stream implementation authoring in Node.
-HTTP transfer and blob-access APIs remain in
+Finite invocation bodies transfer over HTTP when negotiated. Incremental durable
+blob-access APIs remain in
 [issue #22](https://github.com/ardo314/framework/issues/22).
 
 Build and pack the local distribution:
@@ -92,8 +93,11 @@ admission or buffered output, `TimeoutError`/`CancelledError` report abandoned w
 data. Disconnect rejects pending callers. Each session has an independent bounded
 pending table; negotiated host limits can only narrow client limits.
 
-Only `framework-value-cbor-v1` is offered, so values must fit negotiated inline
-frame limits, including envelope overhead. No HTTP transfer profile is advertised.
+The client offers `framework-value-cbor-v1` and, by default, the optional
+`framework-value-cbor-v1+http-v1` profile. A legacy server can select the base profile;
+`httpTransfers: false` offers only that profile. Inline-only calls must fit the
+negotiated frame limit including envelope overhead. HTTP transfers use the same
+schema-directed value encoding, with the finite call byte budget described below.
 Codec `limits` also bound reflection, envelopes and ordinary values (default 1 MiB).
 Session secrets are not exposed. Lifecycle broadcasts are valid without an observer;
 query/instance notifications require an established feed. Unexpected notification/dispatch
@@ -286,7 +290,66 @@ cancels its invocation. There is no reconnect, stream resume or automatic readin
 
 Browsers use the shared dynamic/generated caller APIs and cannot obtain execution
 authority. Dynamic calls use Named wrappers and schema types; generated adapters
-convert typed models as described below. HTTP/blob surfaces remain separate work on #22.
+convert typed models as described below. Incremental durable blob APIs remain separate work on #22.
+
+## Finite HTTP invocation bodies
+
+Dynamic/generated Node/browser callers and Node implementations transparently use
+HTTP for Invoke/Dispatch arguments and results whose encoded operation bodies exceed
+half the negotiated WebSocket frame limit. Smaller bodies stay inline. HTTP transports
+the entire finite operation body with its normal metadata and schema value bytes.
+This preserves IDL types, generated nominal classes, bigint and scoped references.
+Finite arguments/results of stream-bearing methods can use HTTP too; individual
+stream items retain their existing frame/item limits.
+
+```typescript
+const client = await Client.connect(runtimeUrl, credential, {
+  httpTransfers: true,         // default; falls back when the server selects the base profile
+  maxBulkBytes: 64 * 1024 * 1024,
+  maxTransfers: 8,
+});
+const world = await client.world(1n);
+const result = await new schema.worker.Client(world).echo(new Uint8Array(2 * 1024 * 1024));
+```
+
+`maxBulkBytes` defaults to 64 MiB, must be at least the configured frame byte limit
+and cannot exceed 2 GiB. It bounds encoded finite operation bodies, so allow room
+for metadata and value wrappers. `maxTransfers` defaults to eight and accepts 1?256;
+active uploads, downloads and best-effort withdrawals share this fail-fast capacity.
+Other codec depth/item/array/string bounds still apply. The session's ordinary
+`world.codec` and world operations retain their inline bounds; only invocation
+encoding/decoding uses the larger captured call budget. Components, queries, schemas,
+events and stream-item frames do not gain HTTP transport from this option.
+
+Uploads finish before a client request ID is allocated. A cancelled, timed-out or
+unadmitted preparation attempts withdrawal; server expiry bounds unreachable cleanup.
+Uploading alone cannot admit application execution. `timeoutMs` covers preparation,
+request waiting and result download; `deadlineMs` is the server invocation deadline
+starting after preparation/admission. Cancelling an admitted call sends its original
+request ID and aborts any active result download. Closing the client aborts HTTP I/O.
+No redirect, automatic retry, request replay or reconnect resume occurs.
+
+The HTTP authority comes only from the WebSocket URL (`ws`?`http`, `wss`?`https`),
+without its path/query. Each request carries the negotiated session credential in a
+header; grant credentials stay in Hello. Single-use transfer references are checked
+for world, direction, operation, nonzero ID, token size and bounded body length before
+HTTP I/O. Downloads verify exact length and SHA-256 before decoding/exposing values.
+The host's HTTP routes enforce the same browser Origin allowlist and capability and
+session checks. A digest or token alone grants no access. Browser Fetch supplies the
+PUT content length from its finite byte body; redirects cannot forward session headers.
+
+A failed HTTP operation raises `HttpError`, whose readonly `status` is the HTTP status
+or zero for a transport failure. Diagnostics omit URLs, credentials and response bodies.
+Malformed references fail the session; a failed correlated result download rejects
+that call. Node dispatch identities/admission slots are reserved on reference receipt,
+so later inline dispatches may finish first without rerouting or replay. Cancellation
+while a dispatch body downloads prevents handler execution; a failed download/result
+upload sends a bounded framework failure when the connection remains available.
+
+These are whole finite values: encoding, hashing, Fetch and decoding can retain
+multiple bounded copies. Transfer quotas are not a process-wide memory cap, and this
+API does not provide incremental durable blob access. See [the HTTP protocol](http-values.md)
+for host quotas, retirement and legacy-owner/caller behavior.
 
 ## Generated stream calls and implementations
 
@@ -869,7 +932,7 @@ session. Oversized ordinary results fail the call when a bounded error fits. The
 are replaceable SDK resource policies. `register()` rejects contracts containing
 stream-bearing methods; use `registerStreaming(world, CONTRACT, implementation)`
 for generated stream contracts, or the dynamic overload described above.
-HTTP transfer remains separate work.
+Finite invocation bodies use the HTTP transport described below.
 
 ## Reflection and value encoding
 
@@ -1081,3 +1144,12 @@ keyword/method/builtin collisions, linked and copied modules, discriminated vari
 stale fingerprints, malformed constructor/dynamic values, empty components, nested
 aliases/options/results, cyclic application input and the stream boundary. Metadata-only
 modules compile without an unused conversion table.
+
+Finite HTTP acceptance exercises 2 MiB ordinary/generated arguments and results,
+nominal references, nested Rust/Node calls, stream-bearing finite arguments, legacy
+owners/callers and independent Rust callers in both worlds. Shared Node/browser peer
+faults cover malformed/duplicate references, digest/length/encoding/status failures,
+redirect refusal, bounded admission, upload withdrawal before request-ID allocation,
+controls during slow downloads and abort/timeout/disconnect. Native peer tests reserve
+dispatch identity across overtaking inline work and fence cancellation during body
+preparation and result upload.

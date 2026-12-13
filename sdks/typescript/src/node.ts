@@ -3,7 +3,7 @@ import { versions } from "node:process";
 import { textBytes } from "./cbor.js";
 import type { Wire } from "./cbor.js";
 import type { RequestOptions, World } from "./client.js";
-import { BusyError, CancelledError, ProtocolError, RemoteError, ValueError } from "./errors.js";
+import { BusyError, CancelledError, HttpError, ProtocolError, RemoteError, TimeoutError, ValueError } from "./errors.js";
 import { functionSignature, methods, signature, transientSignature } from "./invocation.js";
 import type { Awaitable, CallContext, Handler } from "./invocation.js";
 import { array, bytes, check, uint } from "./protocol.js";
@@ -24,7 +24,7 @@ export async function publish<T>(source: EventSource<T>, payload: NoInfer<T>, op
 }
 if (!versions.node) throw new ValueError("native execution requires Node");
 interface Entry { world: World; concrete: string; handler: Handler; streaming: boolean; active: boolean; status: LifecycleStatus | undefined; }
-interface Incoming { world: bigint; abort: AbortController; streaming: boolean; finished: boolean; terminal: boolean; acknowledged: boolean; }
+interface Incoming { preparing: boolean; world: bigint; abort: AbortController; streaming: boolean; finished: boolean; terminal: boolean; acknowledged: boolean; }
 const KEY = Symbol("registration"), drivers = new WeakMap<SessionControl, NativeExecution>();
 export class Registration {
   #entry: Entry; #session: SessionControl; #unregistering: Promise<void> | undefined;
@@ -75,19 +75,28 @@ class NativeExecution implements ExecutionDriver {
       throw error;
     }
   }
-  dispatch(id: bigint, world: bigint, body: Wire): void {
+  reserve(id: bigint, world: bigint): AbortSignal {
     check(this.#session.capabilities.includes(3) && id > this.#last); this.#last = id;
     check(this.#incoming.size < 32, "incoming dispatch limit");
+    const incoming: Incoming = { preparing: true, world, abort: new AbortController(), streaming: false, finished: false, terminal: false, acknowledged: false };
+    this.#incoming.set(id, incoming); return incoming.abort.signal;
+  }
+  discard(id: bigint, world: bigint): void {
+    const incoming = this.#incoming.get(id); check(incoming && incoming.preparing && incoming.world === world);
+    this.#incoming.delete(id);
+  }
+  dispatch(id: bigint, world: bigint, body: Wire, reserved = false): void {
+    if (!reserved) this.reserve(id, world);
+    const incoming = this.#incoming.get(id); check(incoming && incoming.preparing && incoming.world === world);
+    incoming.preparing = false;
     const fields = array(body, 7), target = uint(fields[0], 1n), selected = array(fields[1]);
     check(selected.length === (target === 0n ? 1 : 0));
     check(typeof fields[2] === "string" && typeof fields[3] === "string" && typeof fields[4] === "string");
     const entry = this.#entries.get(`${world}/${fields[2]}`); check(entry, "dispatch has no immutable handler");
-    let codec = entry.world.codec; const expected = target === 0n ? "behaviour" : "service";
+    let codec = this.#session.callCodec(entry.world.codec); const expected = target === 0n ? "behaviour" : "service";
     check(codec.schemas.declaration(entry.concrete).kind === expected && codec.schemas.fingerprint(entry.concrete) === fields[3], "dispatch contract mismatch");
     const entity = selected.length ? new Entity(entry.world.scope, uint(selected[0], undefined, true)) : undefined;
-    const deadlineMs = Number(uint(fields[6], 0xffffffffn, true)), payload = bytes(fields[5]), abort = new AbortController();
-    const incoming: Incoming = { world, abort, streaming: false, finished: false, terminal: false, acknowledged: false };
-    this.#incoming.set(id, incoming);
+    const deadlineMs = Number(uint(fields[6], 0xffffffffn, true)), payload = bytes(fields[5]), abort = incoming.abort;
     let bridge: CalleeStreams | undefined;
     if (entry.streaming) {
       const member = methods(codec.schemas, entry.concrete).get(fields[4]); check(member, "unknown streaming dispatch method");
@@ -127,12 +136,13 @@ class NativeExecution implements ExecutionDriver {
     } catch { kind = 2; body = ["implementation_error", "implementation failed"]; }
     if (incoming.streaming && context.signal.aborted) { kind = 2; body = ["cancelled", "stream invocation cancelled"]; incoming.acknowledged = true; }
     bridge?.replied();
-    try { this.#session.respond(id, context.world.scope.world, kind, body); }
+    try { await this.#session.respond(id, context.world.scope.world, kind, body, kind === 1 ? { signal: context.signal } : {}); }
     catch (error) {
-      // Local frame preparation can reject a finite result that fits its codec
-      // budget but not the surrounding inline envelope. Fail that call safely.
-      if (kind === 1 && error instanceof ProtocolError && !this.#session.closed) {
-        try { this.#session.respond(id, context.world.scope.world, 2, ["implementation_error", "implementation result exceeds inline limits"]); }
+      // A result may fit its schema budget but fail finite transfer preparation.
+      // Report a bounded failure without replaying application work.
+      if (kind === 1 && (error instanceof ProtocolError || error instanceof HttpError || error instanceof BusyError
+        || error instanceof CancelledError || error instanceof TimeoutError) && !this.#session.closed) {
+        try { await this.#session.respond(id, context.world.scope.world, 2, ["implementation_error", "implementation result transfer failed"]); }
         catch { this.#session.close(); }
       } else this.#session.close();
     }
@@ -145,11 +155,11 @@ class NativeExecution implements ExecutionDriver {
     if (call) {
       check(call.world === world, "cancellation world mismatch"); if (!call.abort.signal.aborted) call.abort.abort(fields[1]);
       if (call.streaming && call.finished && !call.acknowledged) {
-        call.acknowledged = true; this.#session.respond(id, world, 2, ["cancelled", "stream invocation cancelled"]);
+        call.acknowledged = true; void this.#session.respond(id, world, 2, ["cancelled", "stream invocation cancelled"]).catch(() => this.#session.close());
       }
     } else if (retired) {
       check(retired.world === world, "retired stream cancellation world mismatch");
-      if (!retired.acknowledged) { retired.acknowledged = true; this.#session.respond(id, world, 2, ["cancelled", "stream invocation cancelled"]); }
+      if (!retired.acknowledged) { retired.acknowledged = true; void this.#session.respond(id, world, 2, ["cancelled", "stream invocation cancelled"]).catch(() => this.#session.close()); }
     }
   }
   close(): void {

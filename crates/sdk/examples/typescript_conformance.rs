@@ -17,6 +17,8 @@ const OWNED: &str = "test:typescript-world@1.0.0/owned";
 const OWNED_MARKER: &str = "test:typescript-world@1.0.0/owned-marker";
 #[path = "typescript_conformance/streams.rs"]
 mod streams;
+#[path = "typescript_conformance/transfers.rs"]
+mod transfers;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -43,6 +45,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         SchemaSource {
             name: "stream-values.framework",
             text: include_str!("../../../conformance/schemas/typescript/stream-values.framework"),
+        },
+        SchemaSource {
+            name: "transfers.framework",
+            text: include_str!("../../../conformance/schemas/typescript/transfers.framework"),
         },
         SchemaSource {
             name: "streams.framework",
@@ -155,6 +161,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut stream_drains = Vec::new();
     for handle in [1, 2] {
         let world = plugin.world(handle).await?;
+        world.declare_service(transfers::RUST).await?;
+        registrations.push(world.register(transfers::RUST, transfers::handle).await?);
         world.declare_service(streams::WORKER).await?;
         let progress = Arc::new(std::sync::atomic::AtomicU64::new(0));
         stream_progress.insert(handle, progress.clone());
@@ -245,6 +253,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await??;
         if line.trim() == "verify" || line.is_empty() {
             break;
+        }
+        if let Some(handle) = line.trim().strip_prefix("transfers ") {
+            let handle: u64 = handle.parse()?;
+            transfers::verify_node(plugin.world(handle).await?).await?;
+            println!("transfers-verified-{handle}");
+            std::io::stdout().flush()?;
+            continue;
         }
         if let Some((action, handle)) = line
             .trim()

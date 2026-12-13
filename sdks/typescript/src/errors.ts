@@ -17,3 +17,8 @@ export class RemoteError extends FrameworkError {
   readonly code: string;
   constructor(code: string, message: string) { super(message); this.code = code; }
 }
+
+/** HTTP status is exposed without server bodies, credentials or URLs. Zero means transport failure. */
+export class HttpError extends FrameworkError {
+  constructor(readonly status: number, message: string) { super(message); }
+}
