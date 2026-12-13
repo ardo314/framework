@@ -2,6 +2,8 @@
 mod generated {
     include!("fixtures/generated.rs");
 }
+#[path = "../examples/standard_geometry.rs"]
+mod standard_geometry;
 #[path = "../examples/standard_names.rs"]
 mod standard_names;
 use framework_sdk::{CallContext, Result, SdkHost, SdkValue};
@@ -201,10 +203,18 @@ impl Fixture {
         Self::with_schema(include_str!("fixtures/sdk.framework")).await
     }
     async fn with_schema(source: &str) -> Self {
-        let packages = framework_schema::compile_packages(&[framework_schema::SchemaSource {
-            name: "fixture",
-            text: source,
-        }])
+        Self::with_schemas(&[source]).await
+    }
+    async fn with_schemas(sources: &[&str]) -> Self {
+        let packages = framework_schema::compile_packages(
+            &sources
+                .iter()
+                .map(|text| framework_schema::SchemaSource {
+                    name: "fixture",
+                    text,
+                })
+                .collect::<Vec<_>>(),
+        )
         .unwrap();
         let mut store = framework_runtime_core::WorldStore::new().unwrap();
         let id = store.create_world().unwrap();
@@ -504,6 +514,149 @@ fn standard_name_example_uses_current_generated_bindings() {
         framework_schema::generate_rust_sdk(&packages),
         include_str!("../examples/standard/names_bindings.rs")
     );
+}
+
+const GEOMETRY_SOURCES: &[&str] = &[
+    include_str!("../../../schemas/standard/units.framework"),
+    include_str!("../../../schemas/standard/geometry.framework"),
+    include_str!("../../../examples/schemas/spatial-reading.framework"),
+];
+
+#[test]
+fn standard_geometry_example_uses_exact_linked_generated_bindings() {
+    let sources: Vec<_> = GEOMETRY_SOURCES
+        .iter()
+        .map(|text| framework_schema::SchemaSource {
+            name: "standard-geometry",
+            text,
+        })
+        .collect();
+    let packages = framework_schema::compile_packages(&sources).unwrap();
+    assert_eq!(
+        framework_schema::generate_rust_sdk(&packages),
+        include_str!("../examples/standard/geometry_bindings.rs")
+    );
+    assert!(framework_schema::compile_packages(&sources[1..]).is_err());
+    let wrong_version = GEOMETRY_SOURCES[0].replace("units@1.0.0", "units@2.0.0");
+    let mut stale = sources;
+    stale[0].text = &wrong_version;
+    assert!(framework_schema::compile_packages(&stale).is_err());
+}
+
+#[test]
+fn standard_geometry_rotation_vector_uses_radians_and_right_handed_axes() {
+    use standard_geometry::{
+        Millimetres as Mm, Position3, Radians as Rad, RotationVector3, rotate_position,
+    };
+    let point = |x, y, z| Position3 {
+        x: Mm(x),
+        y: Mm(y),
+        z: Mm(z),
+    };
+    let rotation = |x, y, z| RotationVector3 {
+        x: Rad(x),
+        y: Rad(y),
+        z: Rad(z),
+    };
+    let near = |value: &Position3, expected: [f64; 3]| {
+        for (actual, expected) in [value.x.0, value.y.0, value.z.0].into_iter().zip(expected) {
+            assert!((actual - expected).abs() < 1e-10, "{actual} != {expected}");
+        }
+    };
+    let angle = std::f64::consts::FRAC_PI_2;
+    near(
+        &rotate_position(&point(100.0, 0.0, 0.0), &rotation(0.0, 0.0, angle)).unwrap(),
+        [0.0, 100.0, 0.0],
+    );
+    near(
+        &rotate_position(&point(0.0, 100.0, 0.0), &rotation(angle, 0.0, 0.0)).unwrap(),
+        [0.0, 0.0, 100.0],
+    );
+    near(
+        &rotate_position(&point(100.0, 0.0, 0.0), &rotation(0.0, 0.0, -angle)).unwrap(),
+        [0.0, -100.0, 0.0],
+    );
+    let root2 = std::f64::consts::SQRT_2;
+    near(
+        &rotate_position(
+            &point(0.0, 0.0, 100.0),
+            &rotation(angle / root2, angle / root2, 0.0),
+        )
+        .unwrap(),
+        [100.0 / root2, -100.0 / root2, 0.0],
+    );
+    let original = point(-123.0, 2.5, 0.125);
+    assert_eq!(
+        rotate_position(&original, &rotation(0.0, 0.0, 0.0)).unwrap(),
+        original
+    );
+    assert!(rotate_position(&point(f64::NAN, 0.0, 0.0), &rotation(0.0, 0.0, 0.0)).is_err());
+    assert!(rotate_position(&point(1.0, 0.0, 0.0), &rotation(f64::INFINITY, 0.0, 0.0)).is_err());
+    assert!(rotate_position(&point(1.0, 0.0, 0.0), &rotation(f64::MAX, f64::MAX, 0.0)).is_err());
+}
+
+#[tokio::test]
+async fn standard_geometry_values_round_trip_with_nominal_units_and_world_isolation() {
+    use standard_geometry::bindings::demo_spatial_v1_0_0::sample::Value as Sample;
+    use standard_geometry::{Millimetres as Mm, Position3, Radians as Rad, RotationVector3};
+    let first = Fixture::with_schemas(GEOMETRY_SOURCES).await;
+    let second = Fixture::with_schemas(GEOMETRY_SOURCES).await;
+    let (a, _a_events) = first.client().await;
+    let (b, _b_events) = second.client().await;
+    let world = a.world(1).await.unwrap();
+    let other = b.world(1).await.unwrap();
+    let entity = world.create_entity().await.unwrap();
+    let foreign = other.create_entity().await.unwrap();
+    assert_eq!(entity.id(), foreign.id());
+    let sample = Sample {
+        frame: "application-selected-frame".into(),
+        position: Position3 {
+            x: Mm(125.5),
+            y: Mm(-250.0),
+            z: Mm(0.0),
+        },
+        rotation: RotationVector3 {
+            x: Rad(0.0),
+            y: Rad(0.0),
+            z: Rad(std::f64::consts::FRAC_PI_2),
+        },
+    };
+    world.set(entity, &sample).await.unwrap();
+    assert_eq!(
+        world.get::<Sample>(entity).await.unwrap().value,
+        Some(sample.clone())
+    );
+    assert!(other.get::<Sample>(foreign).await.unwrap().value.is_none());
+    assert!(matches!(
+        other.set(entity, &sample).await,
+        Err(framework_sdk::Error::Context)
+    ));
+    let mut malformed = sample.to_value();
+    let framework_sdk::Value::Record(fields) = &mut malformed else {
+        panic!("expected component record")
+    };
+    let framework_sdk::Value::Named { value, .. } = fields.get_mut("position").unwrap() else {
+        panic!("expected nominal position")
+    };
+    let framework_sdk::Value::Record(position) = value.as_mut() else {
+        panic!("expected position record")
+    };
+    position.insert(
+        "x".into(),
+        framework_sdk::Value::named(Rad::TYPE_ID, framework_sdk::Value::F64(125.5)),
+    );
+    assert!(matches!(
+        world
+            .set_dynamic(entity, Sample::TYPE_ID, &malformed, None)
+            .await,
+        Err(framework_sdk::Error::Encoding(_))
+    ));
+    assert_eq!(
+        world.get::<Sample>(entity).await.unwrap().value,
+        Some(sample)
+    );
+    a.close().await;
+    b.close().await;
 }
 
 #[tokio::test]

@@ -35,7 +35,57 @@ world that needs it. The canonical package identity/fingerprint follows the same
 exact-version rules as application packages. Future contract changes use a new
 package version; no built-in package registry or automatic installation is required.
 
-## Rust SDK example
+## Geometry and units
+
+`framework:units@1.0.0/scalars` defines nominal `millimetres` and `radians` types,
+both represented by `f64`. They remain distinct named types through generated
+bindings and the ordinary value codec. A radian value cannot be substituted for
+a millimetre field simply because both contain an `f64`.
+
+`framework:geometry@1.0.0/types` imports those exact unit definitions and provides:
+
+| Record | Fields | Meaning |
+| --- | --- | --- |
+| `position3` | `x`, `y`, `z`: millimetres | Coordinates in an application-selected right-handed frame |
+| `rotation-vector3` | `x`, `y`, `z`: radians | Direction is the rotation axis; Euclidean length is the rotation angle |
+
+The zero rotation vector is identity. Positive rotation follows the right-hand
+rule; for example, `(0, 0, pi/2)` takes positive X toward positive Y. No up or
+forward axis is selected by these records. The vector is not Euler angles or a
+unit axis with a separately stored angle. Stored values use the ordinary `f64`
+profile; applications performing geometry calculations check numerical validity
+for their operation. There is no implicit unit conversion or angle normalization.
+
+The application example `demo:spatial@1.0.0/sample` stores a frame label, position
+and rotation using these linked types. Its frame label is application data. The
+standard records introduce no intrinsic world coordinate frame or runtime fields.
+
+Supply the complete dependency graph explicitly:
+
+```sh
+cargo run -p framework-schema -- link schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output out/standard-geometry.json
+cargo run -p framework-schema -- generate-rust-sdk schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output crates/sdk/examples/standard/geometry_bindings.rs
+cargo run -p framework-schema -- generate-python schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output out/standard_geometry.py
+cargo run -p framework-schema -- generate-typescript schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output out/standard-geometry.ts
+```
+
+The Rust `standard_geometry` example applies the rotation vector to a position
+with Rodrigues' formula, preserving millimetres. It runs locally without a server:
+
+```sh
+cargo run -p framework-sdk --example standard_geometry
+cargo test -p framework-sdk --test integration standard_geometry
+```
+
+The example rotates `(100, 0, 0)` mm by `(0, 0, pi/2)` radians and prints approximately
+`(0, 100, 0)` mm. Its computational helper rejects non-finite inputs, angle magnitudes
+and results with a typed error. This guard belongs to the example operation; it does
+not change the stored-value codec. Tests cover principal/diagonal axes, sign, identity,
+nominal-unit rejection, exact dependencies, generated-binding freshness and runtime
+roundtrips across independently hosted worlds. It defines no parent/child transform
+composition policy.
+
+## Name Rust SDK example
 
 The `standard_names` example connects to a configured runtime, creates an entity and
 sets its Name using generated Rust SDK bindings. The selected world must already

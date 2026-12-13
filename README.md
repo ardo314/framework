@@ -41,8 +41,8 @@ The [Rust binding reference](docs/rust-bindings.md) describes generated names an
 SDK integration contract. Generated code needs only the Rust standard library.
 
 The [standard schema packages](docs/standard-schemas.md) live outside the core and
-are installed explicitly per world. The Name package includes a generated Rust SDK
-example for attaching ordinary display labels.
+are installed explicitly per world. Generated Rust SDK examples demonstrate Name
+components and right-handed f64 geometry using millimetres, radians and rotation vectors.
 
 ## Python SDK
 
