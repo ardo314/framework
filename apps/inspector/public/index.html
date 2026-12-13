@@ -54,6 +54,7 @@
 <button data-view="schemas" aria-pressed="false">Schemas</button>
 <button data-view="runtime" aria-pressed="false">Runtime</button>
 <button data-view="invocation" aria-pressed="false">Invoke</button>
+<button data-view="events" aria-pressed="false">Events</button>
 </nav>
 <section id="entities" class="split">
 <aside>
@@ -139,6 +140,17 @@
 <label class="editor-label">Arguments JSON (positional array)<textarea id="invoke-arguments" spellcheck="false" disabled>[]</textarea></label>
 <div class="actions"><label>Deadline in milliseconds (1–60000)<input id="invoke-deadline" type="number" min="1" max="60000" value="30000" disabled></label><button id="invoke-call" disabled>Invoke method</button><button id="invoke-cancel" disabled>Cancel call</button></div>
 <p id="invoke-status" role="status" aria-live="polite"></p><pre id="invoke-result"></pre>
+</section>
+<section id="events" hidden>
+<div class="heading"><h2>Application events</h2><span class="tag">LIVE ONLY</span></div>
+<p class="hint">Read permission is enough to observe events, including unavailable instances. Events are distinct from state notifications and application result errors. There is no history or replay: stopping, disconnecting or an event gap can lose events.</p>
+<div class="relationship-form"><label>Concrete target<select id="event-target" disabled></select></label><label>Behaviour entity ID<input id="event-entity" inputmode="numeric" maxlength="20" list="event-entities" disabled></label><label>Event<select id="event-name" disabled></select></label></div>
+<datalist id="event-entities"></datalist>
+<p id="event-origin" class="hint"></p><details><summary>Reflected payload signature</summary><pre id="event-signature"></pre></details>
+<div class="actions"><button id="event-subscribe" disabled>Subscribe to event</button><button id="event-stop" disabled>Stop subscription</button><button id="event-clear" disabled>Clear displayed events</button></div>
+<p id="event-status" role="status" aria-live="polite"></p><p id="event-source" class="hint"></p>
+<p class="hint">Display keeps at most 100 events and 256 KiB of payload text. Older displayed entries are removed; this does not indicate a delivery gap. An individual payload that cannot be displayed stops this subscription.</p>
+<p id="event-count" class="hint"></p><div id="event-log"></div>
 </section>
 <section id="runtime" hidden>
 <div class="heading">

@@ -12,6 +12,7 @@ import { runEntityActions } from "./entity-actions.mjs";
 import { runRelationships } from "./relationships.mjs";
 import { runRuntimeControls } from "./runtime-controls.mjs";
 import { runInvocation } from "./invocation.mjs";
+import { runEvents } from "./events.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const executable = name => path.join(root, "target/debug", name + (process.platform === "win32" ? ".exe" : ""));
@@ -104,6 +105,7 @@ try {
   await runRelationships({ page, world, other, connect, waitText });
   await runRuntimeControls({ page, world, other, url, connect, waitText });
   await runInvocation({ page, world, other, url, connect, waitText });
+  await runEvents({ page, world, other, url, connect, waitText });
   // An abrupt runtime loss must invalidate retained state and disable all editing.
   children[1].kill(); await waitText("#status", "Continuity lost"); assert.equal(await page.locator("#workspace").isVisible(), false); assert.equal(await page.locator("#save").isEnabled(), false);
   assert.deepEqual(errors, []); console.log("Inspector: lossless values, browser editing/conflicts, live discovery, world isolation, reflection refresh, read-only access, disconnect and responsive layout passed.");

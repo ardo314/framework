@@ -5,6 +5,7 @@ import { SchemaPanel } from "./schema-ui.js";
 import { RelationshipPanel } from "./relationship-ui.js";
 import { RuntimePanel } from "./runtime-ui.js";
 import { InvocationPanel } from "./invocation-ui.js";
+import { EventPanel } from "./event-ui.js";
 
 function el<T extends HTMLElement>(id: string): T { const node = document.getElementById(id); if (!node) throw new Error(`Missing UI element: ${id}`); return node as T; }
 const endpoint = el<HTMLInputElement>("endpoint"), credential = el<HTMLInputElement>("credential"), readOnly = el<HTMLInputElement>("readonly");
@@ -18,6 +19,7 @@ const schemaPanel = new SchemaPanel(current => { if (current === world) { const 
 const relationshipPanel = new RelationshipPanel(subscribe, error => { clearWorld(); el("status").textContent = "Continuity lost"; fail(error); });
 const runtimePanel = new RuntimePanel();
 const invocationPanel = new InvocationPanel();
+const eventPanel = new EventPanel(subscribe);
 editor.maxLength = TEXT_LIMIT;
 let client: Client | undefined, world: World | undefined, epoch = 0, selection = 0, entityId: bigint | undefined;
 let snapshot: ComponentSnapshot | undefined, canWrite = false, busy = false, baseText = "", entityIds: bigint[] = [];
@@ -51,7 +53,7 @@ function controls(): void {
 }
 function closeFeed(feed: Feed | undefined): void { if (feed) void feed.close().catch(() => {}); }
 function clearSelection(): void { selection++; componentRequest?.abort(); componentRequest = undefined; closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; entityId = undefined; busy = false; editor.value = ""; component.disabled = true; el("entity-title").textContent = "Select an entity"; el("edit-status").textContent = ""; el("fields").textContent = ""; el("presence").textContent = "Choose an entity and component to inspect its fields."; controls(); }
-function clearWorld(): void { epoch++; instanceGeneration++; closeFeed(instanceFeed); instanceFeed = undefined; worldRequest?.abort(); worldRequest = undefined; creating = false; world = undefined; clearSelection(); entityIds = []; renderEntities(); feeds.forEach(closeFeed); feeds = []; schemaPanel.bind(undefined, false); relationshipPanel.bind(undefined, false); runtimePanel.bind(undefined, false, false); invocationPanel.bind(undefined, false); el("workspace").hidden = true; }
+function clearWorld(): void { epoch++; instanceGeneration++; closeFeed(instanceFeed); instanceFeed = undefined; worldRequest?.abort(); worldRequest = undefined; creating = false; world = undefined; clearSelection(); entityIds = []; renderEntities(); feeds.forEach(closeFeed); feeds = []; schemaPanel.bind(undefined, false); relationshipPanel.bind(undefined, false); runtimePanel.bind(undefined, false, false); invocationPanel.bind(undefined, false); eventPanel.bind(undefined); el("workspace").hidden = true; }
 function connectionOptions(locked: boolean): void { readOnly.disabled = locked; allowInstall.disabled = allowLifecycle.disabled = allowInvoke.disabled = locked || readOnly.checked; }
 function disconnect(): void { clearWorld(); client?.close(); client = undefined; connectionOptions(false); el("status").textContent = "Disconnected"; el<HTMLButtonElement>("disconnect").disabled = true; el<HTMLButtonElement>("connect").disabled = false; message("Disconnected. Connect again to obtain fresh state."); }
 async function consume<T>(feed: AsyncIterable<T> & Feed, valid: () => boolean, update: (value: T) => void): Promise<void> {
@@ -71,6 +73,7 @@ function renderSchemas(current: World): void {
   relationshipPanel.schemas();
   runtimePanel.schemas();
   invocationPanel.schemas();
+  eventPanel.schemas();
   const declarations = current.schemas.packages.flatMap(p => p.declarations);
   const previous = component.value; component.replaceChildren();
   for (const d of declarations.filter(d => d.kind === "component")) { const option = document.createElement("option"); option.value = d.id; option.textContent = d.id; component.append(option); }
@@ -111,10 +114,10 @@ async function chooseWorld(): Promise<void> {
   const request = new AbortController(); worldRequest = request;
   try {
     const current = await session.world(BigInt(worlds.value), { signal: request.signal }); if (generation !== epoch || session !== client) return;
-    world = current; el("workspace").hidden = false; renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema)); relationshipPanel.bind(current, canWrite); runtimePanel.bind(current, canWrite, session.capabilities.includes(Capability.Lifecycle)); invocationPanel.bind(current, session.capabilities.includes(Capability.Invoke)); controls();
+    world = current; el("workspace").hidden = false; renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema)); relationshipPanel.bind(current, canWrite); runtimePanel.bind(current, canWrite, session.capabilities.includes(Capability.Lifecycle)); invocationPanel.bind(current, session.capabilities.includes(Capability.Invoke)); eventPanel.bind(current); controls();
     const valid = (): boolean => generation === epoch && current === world;
     const entities = await subscribe(valid, () => current.subscribeQuery()); if (!valid() || !entities) { closeFeed(entities); return; } feeds.push(entities);
-    const updateEntities = (): void => { entityIds = entities.current?.rows.map(r => r.entity.id) ?? []; if (entityId !== undefined && !entityIds.includes(entityId)) clearSelection(); renderEntities(); relationshipPanel.entities(entityIds); runtimePanel.entities(entityIds); invocationPanel.entities(entityIds); };
+    const updateEntities = (): void => { entityIds = entities.current?.rows.map(r => r.entity.id) ?? []; if (entityId !== undefined && !entityIds.includes(entityId)) clearSelection(); renderEntities(); relationshipPanel.entities(entityIds); runtimePanel.entities(entityIds); invocationPanel.entities(entityIds); eventPanel.entities(entityIds); };
     updateEntities(); void consume(entities, valid, updateEntities);
     const lifecycle = current.observeLifecycle(); feeds.push(lifecycle);
     const showLifecycle = (status: LifecycleStatus): void => runtimePanel.status(status);
