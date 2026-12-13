@@ -70,7 +70,7 @@ impl Generator {
                 ""
             }
         );
-        writeln!(out,"impl ::framework_sdk::SdkValue for {ty} {{ fn validate_schema(__world: &::framework_sdk::RemoteWorld) -> ::framework_sdk::Result<()> {{ __world.check_type(Self::TYPE_ID, Self::PACKAGE_FINGERPRINT) }} fn value_type() -> ::framework_sdk::ValueType {{ ::framework_sdk::ValueType::Named({id:?}.into()) }} fn to_value(&self) -> ::framework_sdk::Value {{ ").expect("string write");
+        writeln!(out,"impl ::framework_sdk::SdkValue for {ty} {{ fn validate_schema(__world: &::framework_sdk::RemoteWorld) -> ::framework_sdk::Result<()> {{ __world.check_type(Self::TYPE_ID, Self::PACKAGE_FINGERPRINT) }} fn value_type() -> ::framework_sdk::ValueType {{ ::framework_sdk::ValueType::Named({id:?}.into()) }} fn to_value(&self) -> ::framework_sdk::Value {{").expect("string write");
         if component.is_none() {
             write!(out, "::framework_sdk::Value::named({id:?}, ").expect("string write");
         }

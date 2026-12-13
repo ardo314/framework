@@ -1,0 +1,5 @@
+package framework:names@1.0.0;
+
+component name {
+    value: string,
+}

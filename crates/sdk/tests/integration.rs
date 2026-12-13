@@ -2,6 +2,8 @@
 mod generated {
     include!("fixtures/generated.rs");
 }
+#[path = "../examples/standard_names.rs"]
+mod standard_names;
 use framework_sdk::{CallContext, Result, SdkHost, SdkValue};
 use generated::test_sdk_v1_0_0 as schema;
 struct Implementation;
@@ -489,6 +491,144 @@ fn sdk_generation_fixture_is_current() {
         framework_schema::generate_rust_sdk(&packages),
         include_str!("fixtures/generated.rs")
     );
+}
+
+#[test]
+fn standard_name_example_uses_current_generated_bindings() {
+    let packages = framework_schema::compile_packages(&[framework_schema::SchemaSource {
+        name: "names.framework",
+        text: include_str!("../../../schemas/standard/names.framework"),
+    }])
+    .unwrap();
+    assert_eq!(
+        framework_schema::generate_rust_sdk(&packages),
+        include_str!("../examples/standard/names_bindings.rs")
+    );
+}
+
+#[tokio::test]
+async fn standard_names_are_optional_editable_labels_with_world_local_state() {
+    use standard_names::{Name, create_named};
+    let source = include_str!("../../../schemas/standard/names.framework");
+    let first = Fixture::with_schema(source).await;
+    let second = Fixture::with_schema(source).await;
+    let (a, _a_events) = first.client().await;
+    let (b, _b_events) = second.client().await;
+    let world = a.world(1).await.unwrap();
+    let other = b.world(1).await.unwrap();
+    let text = "工具 <img src=x>";
+    let entity = create_named(&world, text.into()).await.unwrap();
+    let foreign = create_named(&other, "Other world".into()).await.unwrap();
+    assert_eq!(entity.id(), foreign.id());
+    let duplicate = create_named(&world, text.into()).await.unwrap();
+    assert_ne!(entity.id(), duplicate.id());
+    let unnamed = world.create_entity().await.unwrap();
+    assert!(world.get::<Name>(unnamed).await.unwrap().value.is_none());
+    let original = world.get::<Name>(entity).await.unwrap();
+    assert_eq!(original.value.unwrap().value, text);
+    world
+        .compare_set(
+            entity,
+            &Name {
+                value: "Renamed".into(),
+            },
+            &original.revision,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        world
+            .get::<Name>(entity)
+            .await
+            .unwrap()
+            .value
+            .unwrap()
+            .value,
+        "Renamed"
+    );
+    assert_eq!(
+        world
+            .get::<Name>(duplicate)
+            .await
+            .unwrap()
+            .value
+            .unwrap()
+            .value,
+        text
+    );
+    assert!(matches!(
+        world
+            .set(
+                foreign,
+                &Name {
+                    value: "Wrong world".into()
+                }
+            )
+            .await,
+        Err(framework_sdk::Error::Context)
+    ));
+    assert_eq!(
+        other
+            .get::<Name>(foreign)
+            .await
+            .unwrap()
+            .value
+            .unwrap()
+            .value,
+        "Other world"
+    );
+    world
+        .set(
+            entity,
+            &Name {
+                value: String::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        world
+            .get::<Name>(entity)
+            .await
+            .unwrap()
+            .value
+            .unwrap()
+            .value,
+        ""
+    );
+    assert!(world.remove::<Name>(entity, None).await.unwrap());
+    assert!(world.get::<Name>(entity).await.unwrap().value.is_none());
+    assert!(!world.remove::<Name>(entity, None).await.unwrap());
+    let invalid = framework_sdk::Value::Record(std::collections::BTreeMap::from([(
+        "value".into(),
+        framework_sdk::Value::U64(7),
+    )]));
+    assert!(matches!(
+        world
+            .set_dynamic(entity, Name::TYPE_ID, &invalid, None)
+            .await,
+        Err(framework_sdk::Error::Encoding(_))
+    ));
+    assert!(world.get::<Name>(entity).await.unwrap().value.is_none());
+    a.close().await;
+    b.close().await;
+}
+
+#[tokio::test]
+async fn standard_name_package_is_installed_explicitly_not_intrinsic_to_entities() {
+    let fixture = Fixture::new().await;
+    let (client, _events) = fixture.client().await;
+    let world = client.world(1).await.unwrap();
+    let entity = world.create_entity().await.unwrap();
+    assert!(matches!(
+        world.get::<standard_names::Name>(entity).await,
+        Err(framework_sdk::Error::Schema(_))
+    ));
+    assert!(matches!(
+        standard_names::create_named(&world, "Missing package".into()).await,
+        Err(framework_sdk::Error::Schema(_))
+    ));
+    client.close().await;
 }
 
 #[tokio::test]
