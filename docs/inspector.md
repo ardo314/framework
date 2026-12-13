@@ -23,7 +23,8 @@ origin**, including scheme and port. Supply a Browser credential scoped to the
 worlds you want to inspect. The inspector requests Read and Write, or just Read
 when “Read only” is checked. “Allow schema installation” additionally requests
 InstallSchema at connection time; “Allow lifecycle changes” requests Lifecycle.
-The credential must grant each requested capability. Read only clears both options.
+“Allow invocation” requests Invoke. The credential must grant each requested
+capability. Read only clears all three options.
 Connection options stay fixed until disconnect. The inspector never requests Execute, registers implementations,
 or uses the Node SDK entry point. The credential field clears when connecting;
 credentials are not written to browser storage or URLs. Use `wss://` for remote
@@ -64,6 +65,51 @@ and cooperative reports through live observations. Framework errors include thei
 stable code. If a live feed loses continuity or the connection closes, the inspector
 invalidates retained state and disables editing. Reconnect for a fresh snapshot;
 pending writes are never replayed.
+
+## Reflected finite invocation
+
+Invoke discovers concrete service and behaviour targets and their inherited methods
+from public schema reflection. Systems and interfaces are not concrete call targets.
+The signature shows the declaring interface/type, positional parameter order, result
+shape and concrete fingerprint. Refresh schemas after new packages are installed;
+no generated bindings or rebuild are needed. Same-target argument drafts survive
+reflection refresh because installed exact versions are immutable.
+
+Connect with “Allow invocation” and a Browser credential granting Invoke. Read-only
+sessions can browse reflection but cannot call, including apparent getters; method
+names do not imply absence of effects. Browser Execute is never requested. A native
+owner must register the concrete implementation and independently report Ready in a
+Running world. Framework errors such as unavailable owners or disabled worlds are
+shown separately from application return values.
+
+Enter arguments as a positional JSON array using the lossless value notation below.
+For example, a single `u64` parameter uses `["18446744073709551615"]`. Named values
+use their underlying shape. References bind to the selected world/session. Service
+calls omit the entity; behaviour calls require a positive 64-bit entity ID. Arguments
+are checked with the public SDK before a request is sent. The editor uses a 2 MiB
+text/formatting budget, depth 32, bounded metadata/value traversal and at most 4096
+items per ordinary list; SDK ordinary-codec byte limits also apply. Packed bytes and
+expanded field/case names count toward display bounds. If a valid returned value
+exceeds display bounds, the UI reports that the call completed but display failed.
+
+Results render as text in the same notation. A top-level `result` (including named
+aliases) is labeled as an application `ok` or `error` arm; an error arm is a completed
+call, not a framework exception. Nested result fields retain their explicit JSON
+arms without declaring an overall outcome. Void methods display `[]`. Framework
+failures include their stable code, while input, client, transport and display
+failures have separate labels. Inputs remain available after failures.
+
+Deadlines are configurable from 1 to 60000 ms (default 30000); transport waits add
+2000 ms. Cancel asks the SDK to cancel cooperatively and stops the local wait. It
+cannot undo effects that have occurred. Changing target/method resets arguments and
+results and cancels an outstanding call; changing a behaviour entity preserves its
+argument draft while canceling old work. World/connection changes discard drafts.
+Late replies cannot replace another target or world's result. Requests are never
+replayed after reconnect; inspect state before retrying an uncertain outcome.
+
+Stream-bearing methods, including streams nested behind aliases/containers, are
+discovered and labeled but disabled in this finite invocation slice. Stream controls,
+application event inspection and final inspector acceptance remain tracked in #23.
 
 ## Runtime declarations and lifecycle
 
