@@ -162,8 +162,16 @@ restrictions, stale handles, fingerprint rejection and all 58 shared value vecto
 ## Tests and generated binding migration
 
 Run `cargo test -p framework-sdk` for the SDK's scripted-peer tests and all
-58 shared encoding vectors. Runtime-backed acceptance runs with:
-`cargo test -p framework-conformance --test integration`.
+58 shared encoding vectors. From the repository root, acceptance against the
+standalone runtime executable runs with:
+
+```sh
+cargo build -p framework-runtime --bin framework-runtime --locked
+cargo test -p framework-conformance --test integration --locked
+```
+
+See [SDK integration](../../docs/sdk-integration.md) for process supervision,
+restart coverage and the Python/TypeScript suites.
 
 Generated SDK bindings now expose `SCHEMA_ROWS: &[SchemaRow]`, containing canonical
 JSON and fingerprints, in place of `SCHEMA_SOURCES`. Regenerate older SDK bindings

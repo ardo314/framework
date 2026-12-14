@@ -169,8 +169,9 @@ try {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  execFileSync("cargo", ["build", "--quiet", "-p", "framework-conformance", "--example", "typescript_conformance"], { cwd: root, stdio: "inherit" });
-  host = spawn("cargo", ["run", "--quiet", "-p", "framework-conformance", "--example", "typescript_conformance", "--", origin, path.join(directory, "blob-content")],
+  execFileSync("cargo", ["build", "--locked", "-p", "framework-runtime", "--bin", "framework-runtime"], { cwd: root, stdio: "inherit" });
+  execFileSync("cargo", ["build", "--locked", "--quiet", "-p", "framework-conformance", "--example", "typescript_conformance"], { cwd: root, stdio: "inherit" });
+  host = spawn(path.join(root, "target/debug/examples", process.platform === "win32" ? "typescript_conformance.exe" : "typescript_conformance"), [origin],
     { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
   let hostOutput = "";
   host.stderr.on("data", data => { hostError = (hostError + data).slice(-65536); });

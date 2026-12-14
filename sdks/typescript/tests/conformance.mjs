@@ -74,7 +74,15 @@ export async function runConformance(sdk, generated, url, token, handle, control
       unavailable = change.value.snapshot.services.some(s => s.typeId === schema.worker.TYPE_ID && s.availability === sdk.Availability.Unavailable);
     }
     check((await schema.asset_state.Value.get(world, world.entity(entity.id))).value.edition === 3n);
-    check((await world.blobs.readRange(new sdk.Blob(world.scope, blob.key), 0n, 1)).data[0] === payload[0]);
+    await until(async () => {
+      try {
+        check((await world.blobs.readRange(new sdk.Blob(world.scope, blob.key), 0n, 1)).data[0] === payload[0]);
+        return true;
+      } catch (error) {
+        if (error instanceof sdk.HttpError && error.status === 429) return false;
+        throw error;
+      }
+    });
     await rejects(() => target.process(asset(4n)).result, sdk.RemoteError, "implementation_unavailable");
     await control("spawn"); await rejects(() => target.process(asset(4n)).result, sdk.RemoteError, "plugin_not_ready");
     await control("ready");

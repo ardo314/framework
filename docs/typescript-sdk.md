@@ -1112,8 +1112,10 @@ snapshots and detached byte/metadata outputs. Node adds Buffer-specific copy che
 Select an installed Edge/Chrome with `FRAMEWORK_BROWSER_CHANNEL=msedge` or `chrome`.
 CI runs Node 22/24 and Chromium on Windows/Linux.
 
-A loopback Rust runtime with independent native, browser and read-only grants tests
-real authenticated sessions and entity/component writes in Node and browsers. The
+A standalone `framework-runtime` executable with independent native, browser and
+read-only grants tests real authenticated sessions and entity/component writes in
+Node and browsers. The runner builds the executable and launches it as a separate
+process; see [SDK integration](sdk-integration.md) for the setup. The
 Rust SDK independently verifies both clients' u64 maximum writes. Acceptance covers
 concurrent reflection scope identity, absent/present revision conflicts, read-only
 denial, local cross-world/session/revision rejection and disconnect/reconnect contexts.
@@ -1237,7 +1239,8 @@ tests cover staged offsets, atomic commit, session-bound tokens, quota admission
 withdrawal during a stalled chunk and disconnect cleanup alongside the original PUT route.
 
 Combined SDK acceptance reuses `conformance/schemas/python/conformance.framework`
-in fresh TypeScript bindings and the independent Rust host. It launches
+in fresh TypeScript bindings and an independent Rust SDK plugin connected to the
+standalone runtime. It launches
 `plugin-process.mjs` from the temporary installed npm package, sharing only schema
 contracts. Node/browser callers send 2 MiB nominal assets whose entity/blob references
 are checked against persisted state by Rust. The Node owner reads the complete blob,

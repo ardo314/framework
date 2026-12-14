@@ -1,11 +1,8 @@
 //! Loopback-only test host used by the installed Node/browser SDK acceptance suite.
-use framework_runtime::network::{CredentialGrant, ParticipantKind, Server, ServerConfig};
-use framework_runtime::{BlobLimits, BlobStore, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use framework_sdk::Capability;
 use framework_sdk::Value;
 use framework_sdk::{Client, LifecycleAction, protocol};
-use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write,
@@ -26,7 +23,7 @@ mod streams;
 mod transfers;
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let origin = std::env::args()
         .nth(1)
         .ok_or("expected test browser Origin")?;
@@ -64,26 +61,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             text: include_str!("../../../conformance/schemas/typescript/streams.framework"),
         },
     ])?;
-    let mut store = WorldStore::new()?;
-    let first = store.create_world()?;
-    let second = store.create_world()?;
-    for id in [first, second] {
-        let world = store.world_mut(id)?;
-        world.install_packages(&packages)?;
-        let entity = world.create_entity()?;
-        let component = world.component_type(COUNTER)?;
-        world.set_component(
-            entity,
-            &component,
-            framework_runtime::Value::Record(BTreeMap::from([(
-                "value".into(),
-                framework_runtime::Value::U64(42),
-            )])),
-        )?;
-        // Persistent presence remains queryable without an execution registration.
-        world.attach_behaviour(entity, "test:typescript-world@1.0.0/marker")?;
-        world.attach_behaviour(entity, OWNED_MARKER)?;
-    }
     let caps = [
         Capability::Read,
         Capability::Write,
@@ -92,63 +69,51 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Capability::Lifecycle,
         Capability::Invoke,
     ];
-    let mut blobs = BlobStore::open(
-        std::env::args()
-            .nth(2)
-            .ok_or("expected blob test directory")?,
-        BlobLimits::default(),
-    )?;
-    let content: Vec<u8> = (0u8..251).cycle().take(2 * 1024 * 1024).collect();
-    let digest: [u8; 32] = Sha256::digest(&content).into();
-    for id in [first, second] {
-        let mut upload = blobs.begin_upload(id, content.len() as u64, digest)?;
-        for chunk in content.chunks(65536) {
-            upload.write_chunk(chunk)?;
-        }
-        upload.finish()?;
-    }
-    let server = Server::with_blobs(
-        store,
-        blobs,
+    let sources: Vec<_> = packages
+        .packages()
+        .iter()
+        .map(|p| p.reflection_source())
+        .collect();
+    let mut runtime = framework_conformance::runtime::Runtime::start(
+        &sources,
+        2,
         vec![
-            CredentialGrant::new(
-                TOKEN,
-                ParticipantKind::Native,
-                [first, second],
-                caps.map(framework_conformance::server_capability),
-            )?,
-            CredentialGrant::new(
+            framework_conformance::runtime::grant(TOKEN, "native", &[1, 2], &caps),
+            framework_conformance::runtime::grant(
                 BROWSER,
-                ParticipantKind::Browser,
-                [first, second],
-                [
+                "browser",
+                &[1, 2],
+                &[
                     Capability::Read,
                     Capability::Write,
                     Capability::InstallSchema,
                     Capability::Lifecycle,
                     Capability::Invoke,
-                ]
-                .map(framework_conformance::server_capability),
-            )?,
-            CredentialGrant::new(
-                READ,
-                ParticipantKind::Native,
-                [first],
-                [framework_runtime::network::Capability::Read],
-            )?,
+                ],
+            ),
+            framework_conformance::runtime::grant(READ, "native", &[1], &[Capability::Read]),
         ],
-        ServerConfig {
-            allowed_origins: vec![origin],
-            ..Default::default()
-        },
-    )?;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("ws://{}/v1/ws", listener.local_addr()?);
-    let router = server.router();
-    let task = tokio::spawn(async move { axum::serve(listener, router).await });
+        serde_json::json!({"allowed_origins":[origin]}),
+    )
+    .await?;
+    let url = runtime.url.clone();
     // Independent execution ownership lets both TypeScript clients inspect availability
     // and cooperative reports without implementing/registering any TypeScript provider.
     let (plugin, mut events) = Client::connect(&url, TOKEN, &caps, Default::default()).await?;
+    let content: Vec<u8> = (0u8..251).cycle().take(2 * 1024 * 1024).collect();
+    for handle in [1, 2] {
+        let world = plugin.world(handle).await?;
+        let entity = world.create_entity().await?;
+        world
+            .set_dynamic(entity, COUNTER, &counter(42), None)
+            .await?;
+        world
+            .attach(entity, "test:typescript-world@1.0.0/marker")
+            .await?;
+        world.attach(entity, OWNED_MARKER).await?;
+        framework_conformance::runtime::upload_blob(&url, plugin.session_id(), handle, &content)
+            .await?;
+    }
     let enabled = Arc::new(Mutex::new(BTreeSet::new()));
     let received_events = Arc::new(Mutex::new(BTreeSet::new()));
     let observed_events = received_events.clone();
@@ -417,8 +382,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         drain.abort();
     }
     drain.abort();
-    server.shutdown();
-    task.abort();
+    runtime.stop().await?;
     println!("Rust SDK verified Node/browser u64 writes");
     println!("Rust SDK verified Node event u64 payloads in both worlds");
     Ok(())
