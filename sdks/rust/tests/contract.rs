@@ -173,3 +173,39 @@ fn canonical_contracts_validate_inherited_calls_and_transitive_stream_rules() {
     bad["declarations"][0]["implements"] = serde_json::json!(["test:api@1.0.0/api"]);
     assert!(load(&bad).is_err());
 }
+
+#[test]
+fn protocol_envelopes_conform_to_pinned_wire_bytes_without_a_runtime() {
+    use framework_sdk::protocol::{Kind, Protocol, op, tuple, types};
+    let protocol = Protocol::new(4096).unwrap();
+    // Contract: [version=1, request=0, id=1, world=some(1), create-entity=4, body=h'80'].
+    let bytes = [0x86, 1, 0, 1, 0x81, 1, 4, 0x41, 0x80];
+    let request = protocol
+        .request(
+            1,
+            Some(1),
+            op::CREATE_ENTITY,
+            &types(vec![]),
+            &tuple(vec![]),
+        )
+        .unwrap();
+    assert_eq!(protocol.encode(&request).unwrap(), bytes);
+    let decoded = protocol.decode(&bytes).unwrap();
+    assert_eq!(
+        (
+            decoded.version,
+            decoded.kind,
+            decoded.id,
+            decoded.world,
+            decoded.operation
+        ),
+        (1, Kind::Request, 1, Some(1), 4)
+    );
+    assert_eq!(decoded.body, [0x80]);
+    for end in 0..bytes.len() {
+        assert!(protocol.decode(&bytes[..end]).is_err());
+    }
+    let mut trailing = bytes.to_vec();
+    trailing.push(0);
+    assert!(protocol.decode(&trailing).is_err());
+}

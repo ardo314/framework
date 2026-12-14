@@ -28,8 +28,8 @@ Standalone runtime configuration belongs to #25; no new CLI command is claimed.
 Example startup/recovery, executed inside an existing Tokio runtime:
 
 ```no_run
-use framework_runtime_core::{BlobLimits, BlobStore, CheckpointStore, SnapshotLimits, WorldStore};
-use framework_transport::{Capability, CredentialGrant, ParticipantKind, Server, ServerConfig};
+use framework_runtime::{BlobLimits, BlobStore, CheckpointStore, SnapshotLimits, WorldStore};
+use framework_runtime::network::{Capability, CredentialGrant, ParticipantKind, Server, ServerConfig};
 use std::time::Duration;
 # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 let checkpoints = CheckpointStore::open("runtime/checkpoints", SnapshotLimits::default())?;

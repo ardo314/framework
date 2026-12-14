@@ -63,7 +63,7 @@ typed errors; otherwise disabled worlds return `WorldExecutionDisabled` and unre
 owners return `PluginNotReady`. Registering a type never starts execution.
 
 ```rust
-use framework_runtime_core::{ExecutionDirective, PluginLifecycleStatus, WorldState, WorldStore};
+use framework_runtime::{ExecutionDirective, PluginLifecycleStatus, WorldState, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {

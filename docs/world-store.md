@@ -1,6 +1,6 @@
 # Local world store
 
-`framework-runtime-core` implements isolated in-memory worlds, identity-only entities,
+`framework-runtime` implements isolated in-memory worlds, identity-only entities,
 per-world schema installation, validated whole-component replacement, persistent
 executable declarations, typed relationships, reference resolution and transient
 registration availability. It is an internal runtime engine with
@@ -9,7 +9,7 @@ application and public SDKs remain separate milestone issues.
 
 ```rust
 use std::collections::BTreeMap;
-use framework_runtime_core::{Value, WorldStore};
+use framework_runtime::{Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -155,7 +155,7 @@ the implementation (or disconnect its owner) first. Repeating a removal returns 
 when the declaration is already absent.
 
 ```rust
-use framework_runtime_core::{InstanceStatus, WorldStore};
+use framework_runtime::{InstanceStatus, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -249,7 +249,7 @@ and exact type identities permit explicit reconstruction in another world, but a
 old world's handles cannot be reused there. Export/clone/remapping APIs remain #19.
 
 ```rust
-use framework_runtime_core::{Error, WorldStore};
+use framework_runtime::{Error, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {

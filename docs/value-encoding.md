@@ -11,7 +11,7 @@ remain application values inside a separate protocol envelope.
 The codec is part of the local engine, with a borrowed schema/reference context:
 
 ```rust
-use framework_runtime_core::{EncodingLimits, Value, WorldStore};
+use framework_runtime::{EncodingLimits, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use std::collections::BTreeMap;
 
@@ -153,7 +153,7 @@ notation, not the wire format. The JSON definitions provide field/case order to 
 independent reference checks; Rust tests use the actual compiled schema.
 
 ```sh
-cargo test -p framework-runtime-core --test encoding
+cargo test -p framework-runtime --test encoding
 python conformance/encoding/check.py
 node conformance/encoding/check.ts
 ```

@@ -8,8 +8,7 @@ publish = false
 [dependencies]
 framework-sdk = { path = "../../sdks/rust" }
 framework-schema = { path = "../../crates/schema" }
-framework-runtime-core = { path = "../../crates/runtime-core" }
-framework-transport = { path = "../../crates/transport" }
+framework-runtime = { path = "../../apps/runtime" }
 tokio = { version = "1.48", features = ["net", "rt-multi-thread", "macros", "sync", "time", "io-util"] }
 axum = { version = "0.8.9", default-features = false, features = ["ws", "http1", "tokio"] }
 sha2.workspace = true

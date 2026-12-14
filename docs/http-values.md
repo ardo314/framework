@@ -122,7 +122,7 @@ slow upload admission, cancellation, expiry, disconnect, quota retention and leg
 owners. The memory-intensive 1 GiB acceptance test is explicit:
 
 ```sh
-cargo test --release -p framework-transport --test invocations bulk::one_gib -- --ignored --nocapture
+cargo test --release -p framework-runtime --test network invocations::bulk::one_gib -- --ignored --nocapture
 ```
 
 It configures roughly 1 GiB plus wrapper allowance per body and two body capacities

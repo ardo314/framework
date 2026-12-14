@@ -19,6 +19,10 @@ not start an authoritative world runtime. `--listen IP:port` changes its binding
 Files are snapshotted at startup; rebuild and restart to apply changes. Pass host
 options after `--`, for example `npm start --prefix apps/inspector -- --listen 127.0.0.1:8082`.
 
+Start the separate [standalone runtime](runtime.md), then enter its printed WebSocket
+endpoint and the generated browser credential from `runtime.local.json`. The default
+runtime configuration allows this inspector's `http://127.0.0.1:8080` origin.
+
 Configure the runtime's `ServerConfig.allowed_origins` with the page's **exact
 origin**, including scheme and port. Supply a Browser credential scoped to the
 worlds you want to inspect. The inspector requests Read and Write, or just Read
@@ -302,8 +306,10 @@ npm test --prefix apps/inspector
 
 Install Playwright Chromium first (`npx --prefix apps/inspector playwright install
 chromium`), or set `FRAMEWORK_BROWSER_CHANNEL=msedge` to use installed Edge. The
-suite starts the app's Node backend and a separate real runtime fixture from
-`conformance/rust` with two worlds, then
+suite builds and starts the actual `framework-runtime` executable from `apps/runtime`
+with isolated temporary configuration/storage and two worlds, alongside the inspector's
+Node backend. Test state is seeded through the public SDK; no Rust fixture host or
+runtime internals are imported. It then
 checks browser edits, conflicting writes, live discovery, schema refresh, read-only
 access, connection loss, lossless notation, reflected finite/streamed calls, typed
 events and desktop/mobile layout. No external

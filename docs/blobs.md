@@ -1,6 +1,6 @@
 # Durable binary content
 
-`BlobStore` in `framework-runtime-core` stores immutable SHA-256-addressed content
+`BlobStore` in `framework-runtime` stores immutable SHA-256-addressed content
 in a host-owned directory. A schema `blob` remains a reference, distinct from
 ordinary `list<u8>`, temporary HTTP value transfers and transient typed streams.
 The reference's 32-byte key is the SHA-256 digest; the existing value codec encodes

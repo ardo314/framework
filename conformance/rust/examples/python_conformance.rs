@@ -1,9 +1,9 @@
 //! Loopback-only test host used by sdks/python/tests/run_conformance.py.
-use framework_runtime_core::{BlobLimits, BlobStore, WorldStore};
+use framework_runtime::network::{CredentialGrant, ParticipantKind, Server, ServerConfig};
+use framework_runtime::{BlobLimits, BlobStore, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use framework_sdk::Value;
 use framework_sdk::{Capability, Client};
-use framework_transport::{CredentialGrant, ParticipantKind, Server, ServerConfig};
 use std::{collections::BTreeMap, io::Write};
 
 const TOKEN: &str = "python-conformance-native-credential-000001";
@@ -53,9 +53,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         world.set_component(
             entity,
             &component,
-            framework_runtime_core::Value::Record(BTreeMap::from([(
+            framework_runtime::Value::Record(BTreeMap::from([(
                 "value".into(),
-                framework_runtime_core::Value::U64(42),
+                framework_runtime::Value::U64(42),
             )])),
         )?;
     }
@@ -85,7 +85,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 READ_TOKEN,
                 ParticipantKind::Native,
                 [first],
-                [framework_transport::Capability::Read],
+                [framework_runtime::network::Capability::Read],
             )?,
         ],
         ServerConfig::default(),
