@@ -1,4 +1,4 @@
-//! Authoritative local world state, independent of transport and execution.
+//! Authoritative world state and its bounded public network runtime.
 //!
 //! Schemas are installed from validated compiler objects. Versioned checkpoints
 //! preserve persistent world state; immutable blob bytes use a separate content
@@ -33,3 +33,6 @@ pub use world::{
     RelationshipStep, StreamValue, ValueCodec, World, WorldLimits, WorldState, WorldStore,
 };
 pub use world::{PersistenceError, SnapshotLimits};
+
+/// Public network host implementation; SDKs implement the wire contract independently.
+pub mod network;

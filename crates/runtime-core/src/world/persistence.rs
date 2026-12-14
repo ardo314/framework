@@ -14,7 +14,8 @@ const MAGIC: &[u8; 8] = b"FWSNAP01";
 const HEADER: usize = 8 + 8 + 32;
 
 /// Bounds both snapshot construction and untrusted recovery input.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct SnapshotLimits {
     pub max_bytes: usize,
     pub max_worlds: usize,

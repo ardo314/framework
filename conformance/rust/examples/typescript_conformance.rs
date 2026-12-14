@@ -1,10 +1,10 @@
 //! Loopback-only test host used by the installed Node/browser SDK acceptance suite.
+use framework_runtime_core::network::{CredentialGrant, ParticipantKind, Server, ServerConfig};
 use framework_runtime_core::{BlobLimits, BlobStore, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use framework_sdk::Capability;
 use framework_sdk::Value;
 use framework_sdk::{Client, LifecycleAction, protocol};
-use framework_transport::{CredentialGrant, ParticipantKind, Server, ServerConfig};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -134,7 +134,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 READ,
                 ParticipantKind::Native,
                 [first],
-                [framework_transport::Capability::Read],
+                [framework_runtime_core::network::Capability::Read],
             )?,
         ],
         ServerConfig {

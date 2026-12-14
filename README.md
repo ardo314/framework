@@ -7,6 +7,20 @@ handoff is tracked in [Milestone 1](https://github.com/ardo314/framework/issues/
 Each feature issue records its dependencies, acceptance criteria and continuation
 state. See [AGENTS.md](AGENTS.md) before resuming development.
 
+## Start the runtime
+
+```sh
+cargo run -p framework-runtime-core --bin framework-runtime -- init
+cargo run -p framework-runtime-core --bin framework-runtime -- serve
+```
+
+Setup writes `runtime.local.json` with fresh native/browser credentials. The runtime
+listens at `ws://127.0.0.1:7760/v1/ws`, stores worlds and blobs in `framework-data`,
+and reports health at `http://127.0.0.1:7760/health`. SDKs and the inspector connect
+to this independent process. Ctrl+C checkpoints state and stops it. See
+[runtime configuration and operations](docs/runtime.md) for credentials, schemas,
+quotas, recovery and browser origins.
+
 ## Schema compiler
 
 The compiler parses and validates extended IDL, links explicitly supplied versioned
@@ -107,7 +121,7 @@ The [lifecycle reference](docs/lifecycle.md) explains inactive worlds, immediate
 per-plugin readiness and cooperative pause/stop behavior.
 The [value encoding reference](docs/value-encoding.md) specifies schema-directed CBOR,
 resource limits and shared Rust/Python/TypeScript conformance vectors.
-`framework-transport` exposes an authenticated `/v1/ws` adapter for schema reflection,
+`framework-runtime-core::network` exposes an authenticated `/v1/ws` adapter for schema reflection,
 world state, structural queries and subscriptions, typed application events, registration,
 lifecycle messages and bounded behaviour/service invocation with typed duplex streams. The low-level Rust `Peer` supports duplex and nested calls.
 See [the protocol reference](docs/protocol.md) for embedding, wire layouts and limits.

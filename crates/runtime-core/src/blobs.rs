@@ -13,7 +13,8 @@ use std::{
 type Key = [u8; 32];
 
 /// Resource policy for local content, independent of schema identity.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct BlobLimits {
     /// Bounds object and world-grant metadata independently of content bytes.
     pub max_objects: usize,

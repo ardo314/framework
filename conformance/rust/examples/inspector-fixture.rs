@@ -1,7 +1,9 @@
 //! Real runtime used only by the browser inspector acceptance suite.
+use framework_runtime_core::network::{
+    Capability, CredentialGrant, ParticipantKind, Server, ServerConfig,
+};
 use framework_runtime_core::{Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
-use framework_transport::{Capability, CredentialGrant, ParticipantKind, Server, ServerConfig};
 use std::{collections::BTreeMap, io::Write};
 
 #[tokio::main]

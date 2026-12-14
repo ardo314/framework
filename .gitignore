@@ -1,5 +1,7 @@
 /target/
 /out/
+/runtime.local.json
+/framework-data/
 *.tmp
 .venv/
 __pycache__/

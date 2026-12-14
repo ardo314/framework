@@ -9,7 +9,8 @@ use crate::{ComponentType, Error, Value, ValueError, WorldLimits, validate};
 use framework_schema::{Member, MemberKind, ValueType};
 
 /// Resource bounds for the restricted framework-value-cbor-v1 profile.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(default, deny_unknown_fields)]
 pub struct EncodingLimits {
     /// Maximum encoded input/output length; default 16 MiB.
     pub max_bytes: usize,

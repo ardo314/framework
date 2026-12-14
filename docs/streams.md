@@ -144,7 +144,7 @@ no send side effect. A normal channel EOF leaves sibling/nested channels open.
 ```rust,no_run
 use framework_runtime_core::{EncodingLimits, Value, World};
 use framework_schema::ValueType;
-use framework_transport::{Invocation, MethodSchema, Peer};
+use framework_runtime_core::network::{Invocation, MethodSchema, Peer};
 
 async fn send_numbers(peer: &Peer, world_handle: u64, schema_world: &World,
     invocation: &Invocation) -> Result<(), Box<dyn std::error::Error>> {

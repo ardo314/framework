@@ -40,6 +40,11 @@ No mandatory message broker, database server or orchestrator is introduced.
 Library and crate boundaries should follow demonstrated reuse rather than the
 illustrative directory tree in the handoff. C# is not an initial SDK target.
 
+The authoritative world engine and its network host share the runtime-core crate.
+Networking is an internal module boundary, not a separately versioned transport
+crate. The standalone runtime composes that engine with configured credentials,
+storage and process lifecycle; it can run without any SDK or frontend process.
+
 Rust, Python and TypeScript SDKs live together under `sdks/`. Each SDK owns its
 client values, scoped handles, reflection validation, value codec and protocol peer.
 SDK packages do not depend on runtime, transport-server or schema-compiler crates,

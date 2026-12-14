@@ -200,7 +200,7 @@ async fn local_contracts_support_execute_and_invoke_without_read() {
 }
 
 struct Fixture {
-    server: framework_transport::Server,
+    server: framework_runtime_core::network::Server,
     task: tokio::task::JoinHandle<()>,
     url: String,
 }
@@ -237,19 +237,19 @@ impl Fixture {
             .unwrap()
             .install_packages(&packages)
             .unwrap();
-        let grant = framework_transport::CredentialGrant::new(
+        let grant = framework_runtime_core::network::CredentialGrant::new(
             TOKEN,
-            framework_transport::ParticipantKind::Native,
+            framework_runtime_core::network::ParticipantKind::Native,
             [id],
             CAPS.iter()
                 .copied()
                 .map(framework_conformance::server_capability),
         )
         .unwrap();
-        let server = framework_transport::Server::new(
+        let server = framework_runtime_core::network::Server::new(
             store,
             vec![grant],
-            framework_transport::ServerConfig {
+            framework_runtime_core::network::ServerConfig {
                 max_message_bytes: 16384,
                 ..Default::default()
             },
