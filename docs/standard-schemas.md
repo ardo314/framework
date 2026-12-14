@@ -64,7 +64,7 @@ Supply the complete dependency graph explicitly:
 
 ```sh
 cargo run -p framework-schema -- link schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output out/standard-geometry.json
-cargo run -p framework-schema -- generate-rust-sdk schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output crates/sdk/examples/standard/geometry_bindings.rs
+cargo run -p framework-schema -- generate-rust-sdk schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output sdks/rust/examples/standard/geometry_bindings.rs
 cargo run -p framework-schema -- generate-python schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output out/standard_geometry.py
 cargo run -p framework-schema -- generate-typescript schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output out/standard-geometry.ts
 ```
@@ -74,7 +74,7 @@ with Rodrigues' formula, preserving millimetres. It runs locally without a serve
 
 ```sh
 cargo run -p framework-sdk --example standard_geometry
-cargo test -p framework-sdk --test integration standard_geometry
+cargo test -p framework-conformance --test integration standard_geometry
 ```
 
 The example rotates `(100, 0, 0)` mm by `(0, 0, pi/2)` radians and prints approximately
@@ -102,8 +102,8 @@ attaches the component through the ordinary SDK operations. The checked-in examp
 bindings are regenerated and compared in the SDK acceptance tests:
 
 ```sh
-cargo run -p framework-schema -- generate-rust-sdk schemas/standard/names.framework --output crates/sdk/examples/standard/names_bindings.rs
-cargo test -p framework-sdk --test integration standard_name
+cargo run -p framework-schema -- generate-rust-sdk schemas/standard/names.framework --output sdks/rust/examples/standard/names_bindings.rs
+cargo test -p framework-conformance --test integration standard_name
 ```
 
 The runtime tests also compile this example's helper and exercise explicit package

@@ -49,7 +49,7 @@ try {
     "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
     "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
     "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework", "conformance/schemas/typescript/call-values.framework", "conformance/schemas/typescript/streams.framework", "conformance/schemas/typescript/stream-values.framework", "conformance/schemas/typescript/transfers.framework",
-    "crates/sdk/tests/fixtures/sdk.framework", "conformance/schemas/python/conformance.framework"];
+    "conformance/rust/tests/fixtures/sdk.framework", "conformance/schemas/python/conformance.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
     "package foo:bar-baz@1.0.0; interface values { type count = u32; }",
@@ -72,9 +72,9 @@ try {
   await writeFile(stale, (await readFile(path.join(root, inputs[0]), "utf8")).replaceAll("z: u16", "z: u32"));
   generate("stale", [stale, ...inputs.slice(1)]);
   const staleSdk = path.join(directory, "stale-sdk.framework");
-  await writeFile(staleSdk, (await readFile(path.join(root, "crates/sdk/tests/fixtures/sdk.framework"), "utf8"))
+  await writeFile(staleSdk, (await readFile(path.join(root, "conformance/rust/tests/fixtures/sdk.framework"), "utf8"))
     .replace("component counter { value: u64,", "component counter { value: u32,"));
-  generate("stale-online", inputs.map(input => input === "crates/sdk/tests/fixtures/sdk.framework" ? staleSdk : input));
+  generate("stale-online", inputs.map(input => input === "conformance/rust/tests/fixtures/sdk.framework" ? staleSdk : input));
   const metadata = path.join(directory, "metadata.framework"); await writeFile(metadata, "package empty:metadata@1.0.0; system processing; relationship parent;");
   generate("metadata", [metadata]);
   await writeFile(path.join(directory, "consumer.ts"), await readFile(new URL("consumer.ts", import.meta.url)));
@@ -104,7 +104,7 @@ try {
   const eventEdges = await runEventEdges(sdk, cbor, bundle, generated, clone, staleOnline, native);
   console.log(`Node event boundaries: ${eventEdges.checks} shared; ${eventEdges.nativeChecks} native assertions`);
   const callValues = await runCallValues(sdk, cbor, bundle, fixtures);
-  const rustCalls = JSON.parse(execFileSync("cargo", ["run", "--quiet", "-p", "framework-sdk", "--example", "typescript_call_values"],
+  const rustCalls = JSON.parse(execFileSync("cargo", ["run", "--quiet", "-p", "framework-conformance", "--example", "typescript_call_values"],
     { cwd: root, encoding: "utf8", input: JSON.stringify(callValues.cases), maxBuffer: 4 * 1024 * 1024 }));
   assert.deepEqual(rustCalls, callValues.results);
   console.log(`Node transient call values: ${callValues.checks} assertions; ${rustCalls.length} Rust decode/re-encode cases`);
@@ -169,8 +169,8 @@ try {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  execFileSync("cargo", ["build", "--quiet", "-p", "framework-sdk", "--example", "typescript_conformance"], { cwd: root, stdio: "inherit" });
-  host = spawn("cargo", ["run", "--quiet", "-p", "framework-sdk", "--example", "typescript_conformance", "--", origin, path.join(directory, "blob-content")],
+  execFileSync("cargo", ["build", "--quiet", "-p", "framework-conformance", "--example", "typescript_conformance"], { cwd: root, stdio: "inherit" });
+  host = spawn("cargo", ["run", "--quiet", "-p", "framework-conformance", "--example", "typescript_conformance", "--", origin, path.join(directory, "blob-content")],
     { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
   let hostOutput = "";
   host.stderr.on("data", data => { hostError = (hostError + data).slice(-65536); });

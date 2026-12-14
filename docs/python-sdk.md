@@ -39,7 +39,7 @@ asyncio.run(main())
 Generate a Python module from the complete, explicitly supplied dependency set:
 
 ```sh
-cargo run -p framework-schema -- generate-python crates/sdk/tests/fixtures/sdk.framework --output bindings.py
+cargo run -p framework-schema -- generate-python conformance/rust/tests/fixtures/sdk.framework --output bindings.py
 ```
 
 Output is deterministic and uses LF on every platform. Without `--output`, source

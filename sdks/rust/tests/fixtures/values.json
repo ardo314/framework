@@ -1,0 +1,457 @@
+{
+  "format": "framework-schema-bundle-v0.1",
+  "packages": [
+    {
+      "fingerprint": "sha256:6eb39eb41e79b84932aa7ec5f19d28a652140bc148b3aff736abbe73feb3c4eb",
+      "schema": {
+        "declarations": [
+          {
+            "id": "t:e@1.0.0/device",
+            "implements": [
+              "t:e@1.0.0/sensor"
+            ],
+            "kind": "behaviour",
+            "members": [],
+            "name": "device"
+          },
+          {
+            "id": "t:e@1.0.0/ordered",
+            "implements": [],
+            "kind": "component",
+            "members": [
+              {
+                "kind": "field",
+                "name": "z",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u16"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "a",
+                "value": {
+                  "kind": "primitive",
+                  "value": "string"
+                }
+              }
+            ],
+            "name": "ordered"
+          },
+          {
+            "id": "t:e@1.0.0/other",
+            "implements": [],
+            "kind": "behaviour",
+            "members": [],
+            "name": "other"
+          },
+          {
+            "id": "t:e@1.0.0/other-worker",
+            "implements": [],
+            "kind": "service",
+            "members": [],
+            "name": "other-worker"
+          },
+          {
+            "id": "t:e@1.0.0/sensor",
+            "implements": [],
+            "kind": "interface",
+            "members": [],
+            "name": "sensor"
+          },
+          {
+            "id": "t:e@1.0.0/types",
+            "implements": [],
+            "kind": "interface",
+            "members": [
+              {
+                "cases": [
+                  "z",
+                  "a",
+                  "m"
+                ],
+                "kind": "flags",
+                "name": "access"
+              },
+              {
+                "kind": "alias",
+                "name": "count",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              },
+              {
+                "cases": [
+                  "off",
+                  "on"
+                ],
+                "kind": "enum",
+                "name": "mode"
+              },
+              {
+                "fields": [
+                  {
+                    "name": "z",
+                    "value": {
+                      "kind": "primitive",
+                      "value": "u16"
+                    }
+                  },
+                  {
+                    "name": "a",
+                    "value": {
+                      "kind": "primitive",
+                      "value": "string"
+                    }
+                  }
+                ],
+                "kind": "record",
+                "name": "pair"
+              },
+              {
+                "cases": [
+                  {
+                    "name": "empty",
+                    "payload": null
+                  },
+                  {
+                    "name": "number",
+                    "payload": {
+                      "kind": "primitive",
+                      "value": "u16"
+                    }
+                  }
+                ],
+                "kind": "variant",
+                "name": "payload"
+              }
+            ],
+            "name": "types"
+          },
+          {
+            "id": "t:e@1.0.0/vectors",
+            "implements": [],
+            "kind": "component",
+            "members": [
+              {
+                "kind": "field",
+                "name": "boolean",
+                "value": {
+                  "kind": "primitive",
+                  "value": "bool"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "u8-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u8"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "u16-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u16"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "u32-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u32"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "u64-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "s8-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "s8"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "s16-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "s16"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "s32-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "s32"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "s64-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "s64"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "f32-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "f32"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "f64-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "f64"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "char-value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "char"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "text",
+                "value": {
+                  "kind": "primitive",
+                  "value": "string"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "bytes",
+                "value": {
+                  "kind": "list",
+                  "value": {
+                    "kind": "primitive",
+                    "value": "u8"
+                  }
+                }
+              },
+              {
+                "kind": "field",
+                "name": "list",
+                "value": {
+                  "kind": "list",
+                  "value": {
+                    "kind": "primitive",
+                    "value": "u16"
+                  }
+                }
+              },
+              {
+                "kind": "field",
+                "name": "tuple",
+                "value": {
+                  "kind": "tuple",
+                  "value": [
+                    {
+                      "kind": "primitive",
+                      "value": "u8"
+                    },
+                    {
+                      "kind": "primitive",
+                      "value": "string"
+                    }
+                  ]
+                }
+              },
+              {
+                "kind": "field",
+                "name": "empty",
+                "value": {
+                  "kind": "tuple",
+                  "value": []
+                }
+              },
+              {
+                "kind": "field",
+                "name": "optional",
+                "value": {
+                  "kind": "option",
+                  "value": {
+                    "kind": "primitive",
+                    "value": "string"
+                  }
+                }
+              },
+              {
+                "kind": "field",
+                "name": "nested",
+                "value": {
+                  "kind": "option",
+                  "value": {
+                    "kind": "option",
+                    "value": {
+                      "kind": "primitive",
+                      "value": "string"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "field",
+                "name": "result",
+                "value": {
+                  "kind": "result",
+                  "value": {
+                    "error": {
+                      "kind": "primitive",
+                      "value": "string"
+                    },
+                    "ok": {
+                      "kind": "primitive",
+                      "value": "u16"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "field",
+                "name": "unit",
+                "value": {
+                  "kind": "result",
+                  "value": {
+                    "error": null,
+                    "ok": null
+                  }
+                }
+              },
+              {
+                "kind": "field",
+                "name": "optional-unit",
+                "value": {
+                  "kind": "option",
+                  "value": {
+                    "kind": "tuple",
+                    "value": []
+                  }
+                }
+              },
+              {
+                "kind": "field",
+                "name": "tuple-result",
+                "value": {
+                  "kind": "result",
+                  "value": {
+                    "error": null,
+                    "ok": {
+                      "kind": "tuple",
+                      "value": []
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "field",
+                "name": "mode",
+                "value": {
+                  "kind": "named",
+                  "value": "t:e@1.0.0/types/mode"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "access",
+                "value": {
+                  "kind": "named",
+                  "value": "t:e@1.0.0/types/access"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "payload",
+                "value": {
+                  "kind": "named",
+                  "value": "t:e@1.0.0/types/payload"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "pair",
+                "value": {
+                  "kind": "named",
+                  "value": "t:e@1.0.0/types/pair"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "count",
+                "value": {
+                  "kind": "named",
+                  "value": "t:e@1.0.0/types/count"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "entity",
+                "value": {
+                  "kind": "primitive",
+                  "value": "entity-ref"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "behaviour",
+                "value": {
+                  "kind": "behaviour-ref",
+                  "value": "t:e@1.0.0/sensor"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "service",
+                "value": {
+                  "kind": "service-ref",
+                  "value": "t:e@1.0.0/sensor"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "blob",
+                "value": {
+                  "kind": "primitive",
+                  "value": "blob"
+                }
+              }
+            ],
+            "name": "vectors"
+          },
+          {
+            "id": "t:e@1.0.0/worker",
+            "implements": [
+              "t:e@1.0.0/sensor"
+            ],
+            "kind": "service",
+            "members": [],
+            "name": "worker"
+          }
+        ],
+        "dependencies": [],
+        "format": "framework-schema-ir-v0.1",
+        "package": "t:e@1.0.0"
+      }
+    }
+  ]
+}

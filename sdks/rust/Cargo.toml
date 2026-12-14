@@ -1,0 +1,29 @@
+﻿[package]
+name = "framework-sdk"
+description = "Native Rust client SDK for Framework worlds"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+publish = false
+readme = "README.md"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.151"
+sha2 = "0.10.9"
+semver = "1.0.28"
+thiserror = "2.0.20"
+tokio = { version = "1.48", features = ["net", "rt-multi-thread", "macros", "sync", "time", "io-util"] }
+bytes = "1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+futures-util = { version = "0.3.31", default-features = false, features = ["sink", "std", "async-await"] }
+getrandom = "0.3.4"
+tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+correctness = "deny"

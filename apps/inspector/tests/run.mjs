@@ -17,7 +17,7 @@ import { runStreams } from "./streams.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const executable = name => path.join(root, "target/debug", name + (process.platform === "win32" ? ".exe" : ""));
-execFileSync("cargo", ["build", "--locked", "-p", "framework-inspector", "--bin", "framework-inspector", "--example", "fixture"], { cwd: root, stdio: "inherit" });
+execFileSync("cargo", ["build", "--locked", "-p", "framework-conformance", "--example", "inspector-fixture"], { cwd: root, stdio: "inherit" });
 const children = [];
 async function start(file, args) {
   const child = spawn(file, args, { cwd: root, stdio: ["pipe", "pipe", "inherit"] }); children.push(child);
@@ -30,8 +30,8 @@ async function start(file, args) {
 }
 let browser, client;
 try {
-  const origin = await start(executable("framework-inspector"), []);
-  const url = await start(executable("examples/fixture"), [origin]);
+  const origin = await start(process.execPath, [path.join(root, "apps/inspector/server.mjs"), "--listen", "127.0.0.1:0"]);
+  const url = await start(executable("examples/inspector-fixture"), [origin]);
   for (const route of ["/sdk/node.js", "/Cargo.toml", "/app/main.ts", "/sdk/client.js/extra", "/missing"]) assert.equal((await fetch(origin + route)).status, 404);
   const pageResponse = await fetch(origin); assert.equal(pageResponse.headers.get("cache-control"), "no-store");
   client = await Client.connect(url, "inspector-native-test-credential-00000001", { capabilities: [0, 1, 2, 3, 4, 5] });

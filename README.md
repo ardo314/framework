@@ -44,6 +44,14 @@ The [standard schema packages](docs/standard-schemas.md) live outside the core a
 are installed explicitly per world. Generated Rust SDK examples demonstrate Name
 components and right-handed f64 geometry using millimetres, radians and rotation vectors.
 
+## SDKs
+
+The independent clients live in `sdks/rust`, `sdks/python` and `sdks/typescript`.
+They communicate through the public protocol and canonical schema contracts. No SDK
+depends on the Rust core; another runtime language can implement the same contract.
+The [Rust SDK guide](docs/rust-sdk.md) covers generated and dynamic world APIs.
+Runtime-backed interoperability fixtures live in `conformance/rust`.
+
 ## Python SDK
 
 The native asynchronous Python client supports exact reflection, generated typed
@@ -72,14 +80,14 @@ server-enforced browser execution denial.
 The [browser inspector](docs/inspector.md) connects through that public SDK to browse
 authorized worlds, live entities, schemas and runtime availability, and edit components
 with revision checks. It also invokes reflected methods with explicit stream controls and observes typed
-application events in read-only sessions. Build its assets and start its independent Rust static host:
+application events in read-only sessions. Build its assets and start its Node backend:
 
 ```sh
 npm ci --prefix sdks/typescript
 npm run build --prefix sdks/typescript
 npm ci --prefix apps/inspector
 npm run build --prefix apps/inspector
-cargo run -p framework-inspector
+npm start --prefix apps/inspector
 ```
 
 ## Local world engine

@@ -36,8 +36,10 @@ state. Do not equate the first compiler slice with the whole milestone.
 
 ## Implementation
 
-- Framework/runtime/tooling are Rust. Native SDK targets are Rust, Python and Node
-  TypeScript; browser TypeScript cannot register implementations.
+- The current runtime/tooling are Rust implementations of a language-neutral public
+  contract. All SDKs live under `sdks/`; Rust, Python and TypeScript SDKs must remain
+  independent of runtime/server/compiler crates. Native SDK targets are Rust, Python
+  and Node TypeScript; browser TypeScript cannot register implementations.
 - Start with a small modular codebase. Split crates only for an actual boundary or
   reuse need. Avoid placeholder crates, public provider abstractions and domain
   concepts in the core.

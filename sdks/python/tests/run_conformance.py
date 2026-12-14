@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[3]
 
 async def run(generated):
     build = await asyncio.create_subprocess_exec(
-        "cargo", "build", "-p", "framework-sdk", "--example", "python_conformance", "--locked", cwd=ROOT)
+        "cargo", "build", "-p", "framework-conformance", "--example", "python_conformance", "--locked", cwd=ROOT)
     if await build.wait():
         raise RuntimeError("could not build Rust conformance host")
     compiler = await asyncio.create_subprocess_exec(
@@ -19,7 +19,7 @@ async def run(generated):
     if await compiler.wait():
         raise RuntimeError("could not build schema compiler")
     compiler_path = ROOT / "target/debug" / ("framework-schema.exe" if os.name == "nt" else "framework-schema")
-    inputs = ["crates/sdk/tests/fixtures/sdk.framework", "conformance/encoding/values.framework",
+    inputs = ["conformance/rust/tests/fixtures/sdk.framework", "conformance/encoding/values.framework",
               "conformance/schemas/rust/values.framework", "conformance/schemas/python/names.framework",
               "conformance/schemas/linked/types.framework", "conformance/schemas/linked/api.framework",
               "conformance/schemas/linked/device.framework", "conformance/schemas/python/world.framework",

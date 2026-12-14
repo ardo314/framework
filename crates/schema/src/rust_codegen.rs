@@ -189,9 +189,11 @@ impl Generator {
             include_str!("rust_support.rs.txt").to_owned()
         };
         if self.sdk {
-            out.push_str("pub const SCHEMA_SOURCES: &[&str] = &[\n");
+            out.push_str("pub const SCHEMA_ROWS: &[::framework_sdk::SchemaRow<'static>] = &[\n");
             for package in packages.packages() {
-                writeln!(out, "{:?},", package.reflection_source()).expect("string write");
+                let canonical = std::str::from_utf8(package.canonical_bytes())
+                    .expect("canonical JSON is UTF-8");
+                writeln!(out, "::framework_sdk::SchemaRow {{ package: {:?}, fingerprint: {:?}, canonical: {:?}.as_bytes() }},", package.schema().package, package.fingerprint(), canonical).expect("string write");
             }
             out.push_str("];\n");
         }
