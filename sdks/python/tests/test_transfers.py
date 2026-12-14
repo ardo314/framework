@@ -2,6 +2,7 @@
 
 import asyncio
 import hashlib
+from types import SimpleNamespace
 import unittest
 
 from framework_sdk import (Blob, Capability, Client, Config, HttpError, ProtocolError,
@@ -10,6 +11,56 @@ from test_generated import generated
 from test_runtime import TOKEN, READ_TOKEN, URL
 
 ROOT = "test:python-transfers@1.0.0/"
+
+
+async def retry_blob_read(action):
+    # Real runtime checkpoints can briefly reserve blob storage. Retry only
+    # immutable reads, leaving other errors and all mutations untouched.
+    deadline = asyncio.get_running_loop().time() + 5
+    while True:
+        try:
+            return await action()
+        except HttpError as error:
+            if error.status != 429 or asyncio.get_running_loop().time() >= deadline:
+                raise
+            await asyncio.sleep(.01)
+
+
+async def read_range(world, *args):
+    return await retry_blob_read(lambda: world.blobs.read_range(*args))
+
+
+async def read_chunks(world, blob):
+    async def consume():
+        return [chunk async for chunk in world.blobs.read(blob)]
+    return await retry_blob_read(consume)
+
+
+class BlobReadRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_checkpoint_contention_restarts_without_duplicate_chunks(self):
+        attempts = 0
+        async def read(_blob):
+            nonlocal attempts
+            attempts += 1
+            yield b"first"
+            if attempts == 1:
+                raise HttpError(429, "checkpoint in progress")
+            yield b"last"
+        world = SimpleNamespace(blobs=SimpleNamespace(read=read))
+        self.assertEqual(await read_chunks(world, None), [b"first", b"last"])
+        self.assertEqual(attempts, 2)
+
+    async def test_permanent_read_errors_are_not_retried(self):
+        attempts = 0
+        failure = HttpError(404, "no world grant")
+        async def read():
+            nonlocal attempts
+            attempts += 1
+            raise failure
+        with self.assertRaises(HttpError) as error:
+            await retry_blob_read(read)
+        self.assertIs(error.exception, failure)
+        self.assertEqual(attempts, 1)
 
 
 @unittest.skipUnless(generated and URL, "run tests/run_conformance.py for HTTP acceptance")
@@ -66,31 +117,31 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
                 await self.world.lifecycle()
                 yield chunk
         blob = await self.world.blobs.upload(source(), length=len(payload), sha256=hashlib.sha256(payload).digest())
-        result = await self.world.blobs.read_range(blob, 65530, 20)
+        result = await read_range(self.world, blob, 65530, 20)
         self.assertEqual((result.data, result.offset, result.total), (payload[65530:65550], 65530, len(payload)))
-        tail = await self.world.blobs.read_range(blob, len(payload) - 3)
+        tail = await read_range(self.world, blob, len(payload) - 3)
         self.assertEqual(tail.data, payload[-3:])
-        self.assertEqual(b"".join([c async for c in self.world.blobs.read(blob)]), payload)
-        self.assertTrue(all(len(c) <= 65536 for c in [c async for c in self.world.blobs.read(blob)]))
+        self.assertEqual(b"".join(await read_chunks(self.world, blob)), payload)
+        self.assertTrue(all(len(c) <= 65536 for c in await read_chunks(self.world, blob)))
         other = await self.client.world(1)
         with self.assertRaises(ValueError):
-            await other.blobs.read_range(blob, 0)
+            await read_range(other, blob, 0)
         with self.assertRaises(HttpError) as error:
-            await other.blobs.read_range(Blob(other._scope, blob.key), 0)
+            await read_range(other, Blob(other._scope, blob.key), 0)
         self.assertEqual(error.exception.status, 404)  # A digest alone grants no access.
         with self.assertRaises(HttpError) as error:
-            await self.world.blobs.read_range(blob, len(payload))
+            await read_range(self.world, blob, len(payload))
         self.assertEqual(error.exception.status, 416)
         fresh = await Client.connect(URL, TOKEN)
         self.addAsyncCleanup(fresh.close)
         rebound = await fresh.world(2)
         with self.assertRaises(ValueError):
-            await rebound.blobs.read_range(blob, 0)
-        self.assertEqual((await rebound.blobs.read_range(Blob(rebound._scope, blob.key), 0, 3)).data, payload[:3])
+            await read_range(rebound, blob, 0)
+        self.assertEqual((await read_range(rebound, Blob(rebound._scope, blob.key), 0, 3)).data, payload[:3])
 
     async def test_blob_empty_integrity_invalid_chunks_capabilities_and_disconnect(self):
         blob = await self.world.blobs.upload_bytes(b"")
-        self.assertEqual([c async for c in self.world.blobs.read(blob)], [])
+        self.assertEqual(await read_chunks(self.world, blob), [])
         async def wrong():
             yield b"bad"
         with self.assertRaises((ValueError, HttpError)):
