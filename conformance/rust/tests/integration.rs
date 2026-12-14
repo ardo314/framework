@@ -200,8 +200,7 @@ async fn local_contracts_support_execute_and_invoke_without_read() {
 }
 
 struct Fixture {
-    server: framework_runtime::network::Server,
-    task: tokio::task::JoinHandle<()>,
+    runtime: framework_conformance::runtime::Runtime,
     url: String,
 }
 const TOKEN: &str = "native-sdk-test-credential-not-a-secret-000001";
@@ -220,52 +219,21 @@ impl Fixture {
         Self::with_schemas(&[source]).await
     }
     async fn with_schemas(sources: &[&str]) -> Self {
-        let packages = framework_schema::compile_packages(
-            &sources
-                .iter()
-                .map(|text| framework_schema::SchemaSource {
-                    name: "fixture",
-                    text,
-                })
-                .collect::<Vec<_>>(),
+        let runtime = framework_conformance::runtime::Runtime::start(
+            sources,
+            1,
+            vec![framework_conformance::runtime::grant(
+                TOKEN,
+                "native",
+                &[1],
+                CAPS,
+            )],
+            serde_json::json!({"max_message_bytes":16384}),
         )
+        .await
         .unwrap();
-        let mut store = framework_runtime::WorldStore::new().unwrap();
-        let id = store.create_world().unwrap();
-        store
-            .world_mut(id)
-            .unwrap()
-            .install_packages(&packages)
-            .unwrap();
-        let grant = framework_runtime::network::CredentialGrant::new(
-            TOKEN,
-            framework_runtime::network::ParticipantKind::Native,
-            [id],
-            CAPS.iter()
-                .copied()
-                .map(framework_conformance::server_capability),
-        )
-        .unwrap();
-        let server = framework_runtime::network::Server::new(
-            store,
-            vec![grant],
-            framework_runtime::network::ServerConfig {
-                max_message_bytes: 16384,
-                ..Default::default()
-            },
-        )
-        .unwrap();
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let router = server.router();
-        let task = tokio::spawn(async move {
-            axum::serve(listener, router).await.unwrap();
-        });
-        Self {
-            server,
-            task,
-            url: format!("ws://{address}/v1/ws"),
-        }
+        let url = runtime.url.clone();
+        Self { runtime, url }
     }
     async fn client(
         &self,
@@ -286,11 +254,53 @@ impl Fixture {
         .unwrap()
     }
 }
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        self.server.shutdown();
-        self.task.abort();
-    }
+
+#[tokio::test]
+async fn standalone_runtime_restart_retains_values_but_fences_prior_client_contexts() {
+    let mut fixture = Fixture::new().await;
+    let (client, _events) = fixture.client().await;
+    let world = client.world(1).await.unwrap();
+    let entity = world.create_entity().await.unwrap();
+    world
+        .set(entity, &schema::counter::Value { value: 147 })
+        .await
+        .unwrap();
+    world
+        .lifecycle(framework_sdk::LifecycleAction::Start)
+        .await
+        .unwrap();
+    let session = client.session_id().to_vec();
+    fixture.runtime.restart().await.unwrap();
+    fixture.url = fixture.runtime.url.clone();
+    assert!(world.get::<schema::counter::Value>(entity).await.is_err());
+    let (fresh, _events) = fixture.client().await;
+    assert_ne!(fresh.session_id(), session);
+    let recovered = fresh.world(1).await.unwrap();
+    assert_eq!(
+        recovered
+            .lifecycle(framework_sdk::LifecycleAction::Inspect)
+            .await
+            .unwrap()
+            .state,
+        framework_sdk::WorldState::Inactive
+    );
+    assert!(matches!(
+        recovered.get::<schema::counter::Value>(entity).await,
+        Err(framework_sdk::Error::Context)
+    ));
+    let rebound = recovered.entity(entity.id().to_u64()).unwrap();
+    assert_eq!(
+        recovered
+            .get::<schema::counter::Value>(rebound)
+            .await
+            .unwrap()
+            .value
+            .unwrap()
+            .value,
+        147
+    );
+    fresh.close().await;
+    client.close().await;
 }
 #[tokio::test]
 async fn generated_and_dynamic_components_queries_stateless_nested_and_large_calls() {

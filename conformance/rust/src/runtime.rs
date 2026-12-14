@@ -1,0 +1,256 @@
+//! Launch the actual runtime application; use only its configuration and public endpoints.
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    path::{Path, PathBuf},
+    process::{Child, Command, Stdio},
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    time::timeout,
+};
+
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+
+pub fn capability(value: framework_sdk::Capability) -> &'static str {
+    use framework_sdk::Capability;
+    match value {
+        Capability::Read => "read",
+        Capability::Write => "write",
+        Capability::InstallSchema => "install-schema",
+        Capability::Execute => "execute",
+        Capability::Lifecycle => "lifecycle",
+        Capability::Invoke => "invoke",
+    }
+}
+pub fn grant(
+    token: &str,
+    kind: &str,
+    worlds: &[u64],
+    capabilities: &[framework_sdk::Capability],
+) -> Value {
+    json!({"token":token,"kind":kind,"worlds":worlds,"capabilities":capabilities.iter().copied().map(capability).collect::<Vec<_>>()})
+}
+fn find_executable(current: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "framework-runtime.exe"
+    } else {
+        "framework-runtime"
+    };
+    // Cargo may nest test executables below build/<package>/<hash>/out rather
+    // than deps/. Search enclosing directories instead of assuming two levels.
+    current
+        .ancestors()
+        .skip(1)
+        .map(|directory| directory.join(name))
+        .find(|path| path.is_file())
+}
+fn executable() -> Result<PathBuf, Error> {
+    if let Some(path) = std::env::var_os("FRAMEWORK_RUNTIME_BIN") {
+        return Ok(PathBuf::from(path));
+    }
+    find_executable(&std::env::current_exe()?).ok_or_else(|| {
+        "build the runtime first: cargo build -p framework-runtime --bin framework-runtime --locked (or set FRAMEWORK_RUNTIME_BIN)".into()
+    })
+}
+
+struct Directory(PathBuf);
+impl Drop for Directory {
+    fn drop(&mut self) {
+        if let (Ok(path), Ok(root)) = (
+            fs::canonicalize(&self.0),
+            fs::canonicalize(std::env::temp_dir()),
+        ) {
+            if path.parent() == Some(root.as_path())
+                && path
+                    .file_name()
+                    .is_some_and(|p| p.to_string_lossy().starts_with("framework-sdk-runtime-"))
+            {
+                let _ = fs::remove_dir_all(path);
+            }
+        }
+    }
+}
+
+pub struct Runtime {
+    child: Option<Child>,
+    directory: Directory,
+    binary: PathBuf,
+    pub url: String,
+}
+impl Runtime {
+    pub async fn start(
+        sources: &[&str],
+        worlds: usize,
+        credentials: Vec<Value>,
+        network: Value,
+    ) -> Result<Self, Error> {
+        let binary = executable()?;
+        let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "framework-sdk-runtime-{}-{timestamp}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        )));
+        fs::create_dir(&directory.0)?;
+        let mut schemas = Vec::new();
+        for (index, source) in sources.iter().enumerate() {
+            let name = format!("schema-{index}.framework");
+            fs::write(directory.0.join(&name), source)?;
+            schemas.push(name);
+        }
+        let config = json!({"version":1,"listen":"127.0.0.1:0","data_dir":"data","credentials":credentials,"network":network,"worlds":(0..worlds).map(|_|json!({"schemas":schemas})).collect::<Vec<_>>()});
+        fs::write(
+            directory.0.join("runtime.json"),
+            serde_json::to_vec(&config)?,
+        )?;
+        let mut runtime = Self {
+            child: None,
+            directory,
+            binary,
+            url: String::new(),
+        };
+        runtime.launch().await?;
+        Ok(runtime)
+    }
+    async fn launch(&mut self) -> Result<(), Error> {
+        let log = fs::File::create(self.directory.0.join("runtime.log"))?;
+        let mut child = Command::new(&self.binary)
+            .args(["serve", "--config"])
+            .arg(self.directory.0.join("runtime.json"))
+            .arg("--shutdown-stdin")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::from(log))
+            .spawn()?;
+        let output = child.stdout.take().ok_or("runtime stdout unavailable")?;
+        self.child = Some(child);
+        let url = timeout(
+            Duration::from_secs(30),
+            tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+                let mut url = String::new();
+                BufReader::new(output).read_line(&mut url)?;
+                Ok(url.trim().to_owned())
+            }),
+        )
+        .await???;
+        if !url.starts_with("ws://127.0.0.1:") {
+            return Err(format!(
+                "runtime startup failed: {}",
+                fs::read_to_string(self.directory.0.join("runtime.log"))?
+            )
+            .into());
+        }
+        self.url = url;
+        Ok(())
+    }
+    pub async fn stop(&mut self) -> Result<(), Error> {
+        if let Some(child) = &mut self.child {
+            if let Some(mut input) = child.stdin.take() {
+                writeln!(input, "stop")?;
+            }
+            let status = timeout(Duration::from_secs(15), async {
+                loop {
+                    if let Some(status) = child.try_wait()? {
+                        break Ok::<_, std::io::Error>(status);
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await??;
+            if !status.success() {
+                return Err(format!(
+                    "runtime shutdown failed: {}",
+                    fs::read_to_string(self.directory.0.join("runtime.log"))?
+                )
+                .into());
+            }
+        }
+        self.child = None;
+        Ok(())
+    }
+    pub async fn restart(&mut self) -> Result<(), Error> {
+        self.stop().await?;
+        self.launch().await
+    }
+}
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        if let Some(child) = &mut self.child {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+/// Seed durable bytes over the authenticated public HTTP API, without store access.
+pub async fn upload_blob(
+    url: &str,
+    session: &[u8],
+    world: u64,
+    content: &[u8],
+) -> Result<(), Error> {
+    use sha2::{Digest, Sha256};
+    fn hex(bytes: &[u8]) -> String {
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        bytes
+            .iter()
+            .flat_map(|b| {
+                [
+                    char::from(HEX[usize::from(b >> 4)]),
+                    char::from(HEX[usize::from(b & 15)]),
+                ]
+            })
+            .collect()
+    }
+    let address = url
+        .strip_prefix("ws://")
+        .and_then(|v| v.split('/').next())
+        .ok_or("expected loopback WebSocket endpoint")?;
+    timeout(Duration::from_secs(15),async {
+        let mut socket=tokio::net::TcpStream::connect(address).await?;
+        let request=format!("PUT /v1/blobs/{world}/{} HTTP/1.1\r\nHost: {address}\r\nx-framework-session: {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",hex(&Sha256::digest(content)),hex(session),content.len());
+        socket.write_all(request.as_bytes()).await?;
+        for chunk in content.chunks(65536) {socket.write_all(chunk).await?;}
+        let mut response=Vec::new();socket.take(4097).read_to_end(&mut response).await?;
+        if response.len()>4096 || !response.starts_with(b"HTTP/1.1 201 ") {return Err("public blob fixture upload failed".into());}
+        Ok::<_,Error>(())
+    }).await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locates_runtime_for_flat_and_nested_cargo_test_layouts() {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "framework-sdk-runtime-layout-{}-{timestamp}",
+            std::process::id()
+        )));
+        let profile = directory.0.join("debug");
+        fs::create_dir_all(&profile).unwrap();
+        let binary = profile.join(if cfg!(windows) {
+            "framework-runtime.exe"
+        } else {
+            "framework-runtime"
+        });
+        let nested = profile.join("build/framework-conformance/hash/out/integration");
+        assert!(find_executable(&nested).is_none());
+        fs::write(&binary, b"fixture executable").unwrap();
+        for test in [
+            profile.join("deps/integration"),
+            profile.join("examples/plugin"),
+            nested,
+        ] {
+            assert_eq!(find_executable(&test), Some(binary.clone()));
+        }
+    }
+}

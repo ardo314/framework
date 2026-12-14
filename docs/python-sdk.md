@@ -611,9 +611,11 @@ and [events](events.md) for runtime admission, payload bounds and lifecycle cont
 python sdks/python/tests/run_conformance.py
 ```
 
-The runner builds a loopback Rust test host and the Rust schema compiler, generates
-fresh Python bindings, runs the installed Python package's tests, and checks a
-Python-written `u64::MAX` with the Rust SDK. Tests cover all 58
+The runner builds and launches the standalone `framework-runtime` executable and
+an independent Rust SDK plugin, generates fresh Python bindings with the schema
+compiler, runs the installed Python package's tests, and checks a
+Python-written `u64::MAX` with the Rust SDK. See [SDK integration](sdk-integration.md)
+for the process boundary and reproducible commands. Tests cover all 58
 shared vectors using actual reflected schemas, truncated/malformed CBOR, exact
 nominal/world identities, component mutations, revision conflicts, capability
 restrictions, concurrency, reconnect, reply correlation, cancellation, timeout,

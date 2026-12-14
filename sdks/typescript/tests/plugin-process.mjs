@@ -1,5 +1,5 @@
 // Runs from the temporary installed package. Only schema contracts are shared.
-import { Client, Stream, StreamError, WorldState } from "@framework/world-sdk";
+import { Client, HttpError, Stream, StreamError, WorldState } from "@framework/world-sdk";
 import { registerStreaming, ready, publish } from "@framework/world-sdk/node";
 import { test_python_conformance_v1_0_0 as schema } from "./compiled/generated.js";
 const [url, token, handle] = process.argv.slice(2);
@@ -12,9 +12,20 @@ await registerStreaming(world, schema.worker.CONTRACT, {
     await new schema.asset_state.Value({ content: asset.content, edition: asset.edition }).set(context.world, asset.entity);
     const verified = await new schema.checker.Client(context.world).verify(asset);
     let offset = 0;
-    for await (const chunk of context.world.blobs.read(verified.content)) {
-      if (!chunk.every((value, i) => value === verified.payload[offset + i])) throw Error("blob and nominal payload differ");
-      offset += chunk.length;
+    const deadline = performance.now() + 5000;
+    while (true) {
+      try {
+        offset = 0;
+        for await (const chunk of context.world.blobs.read(verified.content)) {
+          if (!chunk.every((value, i) => value === verified.payload[offset + i])) throw Error("blob and nominal payload differ");
+          offset += chunk.length;
+        }
+        break;
+      } catch (error) {
+        // Checkpoint publication can reserve blob storage; this retries only a read.
+        if (!(error instanceof HttpError && error.status === 429) || performance.now() >= deadline) throw error;
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
     }
     if (offset !== verified.payload.length) throw Error("blob size mismatch");
     await publish(schema.worker.Events.Committed.source(context.world, schema.worker.TYPE_ID),

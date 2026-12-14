@@ -1,6 +1,6 @@
 //! Independent Rust transient-codec oracle for the installed TypeScript acceptance suite.
-use framework_runtime::{EncodingLimits, WorldStore};
-use framework_schema::{SchemaSource, ValueType, compile_packages};
+use framework_schema::{SchemaSource, compile_packages};
+use framework_sdk::{EncodingLimits, SchemaContext, SchemaRow, ValueType, schema::from_rows};
 use serde_json::{Value as Json, json};
 use std::io::Read;
 
@@ -15,11 +15,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             text: include_str!("../../../conformance/schemas/typescript/call-values.framework"),
         },
     ])?;
-    let mut store = WorldStore::new()?;
-    let id = store.create_world()?;
-    let world = store.world_mut(id)?;
-    world.install_packages(&packages)?;
-    world.create_entity()?;
+    let mut world = SchemaContext::new()?;
+    let rows: Vec<_> = packages
+        .packages()
+        .iter()
+        .map(|p| SchemaRow {
+            package: &p.schema().package,
+            fingerprint: p.fingerprint(),
+            canonical: p.canonical_bytes(),
+        })
+        .collect();
+    world.install_packages(&from_rows(&rows)?)?;
     let mut input = Vec::new();
     std::io::stdin()
         .take(4 * 1024 * 1024 + 1)

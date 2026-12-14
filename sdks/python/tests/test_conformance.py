@@ -6,7 +6,7 @@ import sys
 import unittest
 
 from framework_sdk import (Availability, Blob, BusyError, Capability, Client, ClosedError, Config,
-                           EntityFilter, LifecycleAction, PluginState, RemoteError,
+                           EntityFilter, HttpError, LifecycleAction, PluginState, RemoteError,
                            StreamError, SubscriptionEnded, ValueError)
 from test_generated import generated
 from test_runtime import TOKEN, URL
@@ -49,9 +49,19 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
             await self.types.asset_state.Value(content=asset.content, edition=asset.edition).set(ctx.world, asset.entity)
             if rust:
                 asset = await self.types.checker.Client(ctx.world).verify(asset=asset)
-            size = 0
-            async for chunk in ctx.world.blobs.read(asset.content):
-                size += len(chunk)
+            deadline = asyncio.get_running_loop().time() + 5
+            while True:
+                try:
+                    size = 0
+                    async for chunk in ctx.world.blobs.read(asset.content):
+                        size += len(chunk)
+                    break
+                except HttpError as error:
+                    # Checkpoints can briefly reserve blob storage. This retries
+                    # only an immutable read, never the surrounding mutation/call.
+                    if error.status != 429 or asyncio.get_running_loop().time() >= deadline:
+                        raise
+                    await asyncio.sleep(.01)
             if size != len(asset.payload):
                 raise ValueError("asset size mismatch")
             await self.types.worker.Committed.source(ctx.world, ROOT + "worker").publish(

@@ -1,4 +1,4 @@
-"""Build a real Rust host, run the Python suite, then verify its write in Rust."""
+"""Run the standalone runtime, Python SDK suite and an independent Rust SDK plugin."""
 
 import asyncio
 import os
@@ -10,6 +10,10 @@ ROOT = Path(__file__).resolve().parents[3]
 
 
 async def run(generated):
+    runtime = await asyncio.create_subprocess_exec(
+        "cargo", "build", "-p", "framework-runtime", "--bin", "framework-runtime", "--locked", cwd=ROOT)
+    if await runtime.wait():
+        raise RuntimeError("could not build standalone runtime")
     build = await asyncio.create_subprocess_exec(
         "cargo", "build", "-p", "framework-conformance", "--example", "python_conformance", "--locked", cwd=ROOT)
     if await build.wait():
@@ -37,7 +41,7 @@ async def run(generated):
         raise RuntimeError("could not generate stale contract fixture")
     target = ROOT / "target/debug/examples" / ("python_conformance.exe" if os.name == "nt" else "python_conformance")
     host = await asyncio.create_subprocess_exec(
-        str(target), str(Path(generated) / "blobs"), cwd=ROOT,
+        str(target), cwd=ROOT,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
     try:
         url = (await asyncio.wait_for(host.stdout.readline(), 15)).decode().strip()

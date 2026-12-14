@@ -1,6 +1,4 @@
 //! Loopback-only test host used by sdks/python/tests/run_conformance.py.
-use framework_runtime::network::{CredentialGrant, ParticipantKind, Server, ServerConfig};
-use framework_runtime::{BlobLimits, BlobStore, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use framework_sdk::Value;
 use framework_sdk::{Capability, Client};
@@ -11,7 +9,7 @@ const READ_TOKEN: &str = "python-conformance-read-credential-0000001";
 const COUNTER: &str = "test:sdk@1.0.0/counter";
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let packages = compile_packages(&[
         SchemaSource {
             name: "sdk.framework",
@@ -42,23 +40,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             text: include_str!("../../../conformance/schemas/python/conformance.framework"),
         },
     ])?;
-    let mut store = WorldStore::new()?;
-    let first = store.create_world()?;
-    let second = store.create_world()?;
-    for id in [first, second] {
-        let world = store.world_mut(id)?;
-        world.install_packages(&packages)?;
-        let entity = world.create_entity()?;
-        let component = world.component_type(COUNTER)?;
-        world.set_component(
-            entity,
-            &component,
-            framework_runtime::Value::Record(BTreeMap::from([(
-                "value".into(),
-                framework_runtime::Value::U64(42),
-            )])),
-        )?;
-    }
     let caps = [
         Capability::Read,
         Capability::Write,
@@ -67,36 +48,37 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         Capability::Execute,
         Capability::Invoke,
     ];
-    let blob_path = std::env::args()
-        .nth(1)
-        .ok_or("expected blob test directory")?;
-    let blobs = BlobStore::open(blob_path, BlobLimits::default())?;
-    let server = Server::with_blobs(
-        store,
-        blobs,
+    let sources: Vec<_> = packages
+        .packages()
+        .iter()
+        .map(|p| p.reflection_source())
+        .collect();
+    let mut runtime = framework_conformance::runtime::Runtime::start(
+        &sources,
+        2,
         vec![
-            CredentialGrant::new(
-                TOKEN,
-                ParticipantKind::Native,
-                [first, second],
-                caps.map(framework_conformance::server_capability),
-            )?,
-            CredentialGrant::new(
-                READ_TOKEN,
-                ParticipantKind::Native,
-                [first],
-                [framework_runtime::network::Capability::Read],
-            )?,
+            framework_conformance::runtime::grant(TOKEN, "native", &[1, 2], &caps),
+            framework_conformance::runtime::grant(READ_TOKEN, "native", &[1], &[Capability::Read]),
         ],
-        ServerConfig::default(),
-    )?;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
-    let url = format!("ws://{}/v1/ws", listener.local_addr()?);
-    let router = server.router();
-    let task = tokio::spawn(async move { axum::serve(listener, router).await });
+        serde_json::json!({}),
+    )
+    .await?;
+    let url = runtime.url.clone();
     // An independent Rust implementation remains connected while Python tests run.
     let (rust_plugin, mut rust_events) =
         Client::connect(&url, TOKEN, &caps, Default::default()).await?;
+    for handle in [1, 2] {
+        let world = rust_plugin.world(handle).await?;
+        let entity = world.create_entity().await?;
+        world
+            .set_dynamic(
+                entity,
+                COUNTER,
+                &Value::Record(BTreeMap::from([("value".into(), Value::U64(42))])),
+                None,
+            )
+            .await?;
+    }
     let rust_world = rust_plugin.world(2).await?;
     let rust_type = "test:python-execution@1.0.0/rust-worker";
     rust_world.declare_service(rust_type).await?;
@@ -274,8 +256,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("Rust SDK observed Python event");
     client.close().await;
     rust_plugin.close().await;
-    server.shutdown();
-    task.abort();
+    runtime.stop().await?;
     println!("Rust SDK observed Python-written u64 maximum");
     Ok(())
 }

@@ -64,7 +64,8 @@ The independent clients live in `sdks/rust`, `sdks/python` and `sdks/typescript`
 They communicate through the public protocol and canonical schema contracts. No SDK
 depends on the Rust core; another runtime language can implement the same contract.
 The [Rust SDK guide](docs/rust-sdk.md) covers generated and dynamic world APIs.
-Runtime-backed interoperability fixtures live in `conformance/rust`.
+Interoperability fixtures in `conformance/rust` launch the standalone runtime
+executable. See [SDK integration](docs/sdk-integration.md) for all SDK test commands.
 
 ## Python SDK
 
@@ -153,6 +154,7 @@ dependency-free contract generator.
 ```sh
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
+cargo build -p framework-runtime --bin framework-runtime --locked
 cargo test --workspace
 ```
 
