@@ -18,9 +18,10 @@ npm test --prefix sdks/typescript
 ```
 
 The Python and TypeScript runners build the runtime executable themselves. Rust
-workspace tests require the explicit build first; CI includes that step. The Rust
-launcher normally finds the executable next to Cargo's `deps` and `examples`
-directories. Set `FRAMEWORK_RUNTIME_BIN` to an absolute executable path to test a
+workspace tests require the explicit build first; CI records the executable path
+from Cargo's JSON build output in `FRAMEWORK_RUNTIME_BIN`. The Rust launcher also
+searches enclosing directories to support Cargo's flat and nested test layouts.
+Set `FRAMEWORK_RUNTIME_BIN` to an absolute executable path to test a
 different build of the app.
 
 Each fixture writes a temporary versioned configuration, explicit schema files and

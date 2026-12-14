@@ -33,24 +33,27 @@ pub fn grant(
 ) -> Value {
     json!({"token":token,"kind":kind,"worlds":worlds,"capabilities":capabilities.iter().copied().map(capability).collect::<Vec<_>>()})
 }
+fn find_executable(current: &Path) -> Option<PathBuf> {
+    let name = if cfg!(windows) {
+        "framework-runtime.exe"
+    } else {
+        "framework-runtime"
+    };
+    // Cargo may nest test executables below build/<package>/<hash>/out rather
+    // than deps/. Search enclosing directories instead of assuming two levels.
+    current
+        .ancestors()
+        .skip(1)
+        .map(|directory| directory.join(name))
+        .find(|path| path.is_file())
+}
 fn executable() -> Result<PathBuf, Error> {
     if let Some(path) = std::env::var_os("FRAMEWORK_RUNTIME_BIN") {
         return Ok(PathBuf::from(path));
     }
-    let current = std::env::current_exe()?;
-    let directory = current
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("cannot locate build directory")?;
-    let path = directory.join(if cfg!(windows) {
-        "framework-runtime.exe"
-    } else {
-        "framework-runtime"
-    });
-    if !path.is_file() {
-        return Err("build the runtime first: cargo build -p framework-runtime --bin framework-runtime --locked (or set FRAMEWORK_RUNTIME_BIN)".into());
-    }
-    Ok(path)
+    find_executable(&std::env::current_exe()?).ok_or_else(|| {
+        "build the runtime first: cargo build -p framework-runtime --bin framework-runtime --locked (or set FRAMEWORK_RUNTIME_BIN)".into()
+    })
 }
 
 struct Directory(PathBuf);
@@ -70,6 +73,7 @@ impl Drop for Directory {
         }
     }
 }
+
 pub struct Runtime {
     child: Option<Child>,
     directory: Directory,
@@ -215,4 +219,38 @@ pub async fn upload_blob(
         if response.len()>4096 || !response.starts_with(b"HTTP/1.1 201 ") {return Err("public blob fixture upload failed".into());}
         Ok::<_,Error>(())
     }).await?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn locates_runtime_for_flat_and_nested_cargo_test_layouts() {
+        let timestamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "framework-sdk-runtime-layout-{}-{timestamp}",
+            std::process::id()
+        )));
+        let profile = directory.0.join("debug");
+        fs::create_dir_all(&profile).unwrap();
+        let binary = profile.join(if cfg!(windows) {
+            "framework-runtime.exe"
+        } else {
+            "framework-runtime"
+        });
+        let nested = profile.join("build/framework-conformance/hash/out/integration");
+        assert!(find_executable(&nested).is_none());
+        fs::write(&binary, b"fixture executable").unwrap();
+        for test in [
+            profile.join("deps/integration"),
+            profile.join("examples/plugin"),
+            nested,
+        ] {
+            assert_eq!(find_executable(&test), Some(binary.clone()));
+        }
+    }
 }

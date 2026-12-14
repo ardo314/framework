@@ -19,7 +19,11 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
-      - run: cargo build -p framework-runtime --bin framework-runtime --locked
+      - name: Build standalone runtime and record its executable
+        shell: bash
+        run: |
+          cargo build -p framework-runtime --bin framework-runtime --locked --message-format=json > runtime-build.json
+          python -c 'import json; rows = [json.loads(line) for line in open("runtime-build.json", encoding="utf-8")]; binary = next(row["executable"] for row in rows if row.get("executable") and row.get("target", {}).get("name") == "framework-runtime"); print("FRAMEWORK_RUNTIME_BIN=" + binary)' >> "$GITHUB_ENV"
       - run: cargo test --workspace --locked
   encoding-conformance:
     strategy:
