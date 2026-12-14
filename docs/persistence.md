@@ -2,69 +2,25 @@
 
 Mutation replies acknowledge authoritative **in-memory** state. They do not wait
 for disk. A process crash can lose changes since the last completed checkpoint;
-there is no per-mutation synced journal in this implementation. Start periodic
-persistence explicitly and monitor its status. A failed or delayed checkpoint can
+there is no per-mutation synced journal in this implementation. The standalone runtime starts periodic
+persistence automatically; monitor `/health` and operational logs for failures. A failed or delayed checkpoint can
 extend the loss window indefinitely, so the configured interval is not a durability
 SLA. Under healthy operation the window includes the interval and checkpoint work.
 
-## Embedding
+## Runtime process
 
-`CheckpointStore` owns a private directory. `WorldStore::snapshot` captures a
-consistent bounded snapshot without filesystem I/O. `CheckpointStore::save`
-validates and publishes that snapshot. The transport's `Server::start_persistence`
-runs these steps periodically, starting immediately. It returns a `PersistenceTask`
-that must remain alive; dropping it stops scheduling. Only one persistence task is
-admitted per server, including while a detached blocking write finishes.
+The [runtime configuration](runtime.md) controls checkpoint intervals, snapshot
+limits and storage. Startup recovers retained checkpoints, restores blob grants
+and publishes an initial checkpoint before advertising its endpoint. The app
+retains the internal persistence task and reports its status through `/health`.
+Graceful shutdown stops admissions, drains sessions and awaits a final checkpoint.
+Filesystem sync and the result of that checkpoint are observed before exit.
 
-The returned task exposes `status()` (a Tokio watch receiver with generation,
-completion time and last observed error), `checkpoint_now().await` and
-`stop().await`. Explicit checkpoints capture mutations completed before their
-capture; concurrent later mutations can belong to the next checkpoint. Stop waits
-for an admitted background write. Neither dropping the task nor shutting down the
-server implicitly promises a final checkpoint. Hosts that require one should stop
-new application writes, call `checkpoint_now`, check its result, then stop the task.
-Standalone runtime configuration belongs to #25; no new CLI command is claimed.
+`CheckpointStore`, snapshots and persistence tasks are private implementation
+details. There is no library entrypoint for embedding this process.
 
-Example startup/recovery, executed inside an existing Tokio runtime:
-
-```no_run
-use framework_runtime::{BlobLimits, BlobStore, CheckpointStore, SnapshotLimits, WorldStore};
-use framework_runtime::network::{Capability, CredentialGrant, ParticipantKind, Server, ServerConfig};
-use std::time::Duration;
-# async fn example() -> Result<(), Box<dyn std::error::Error>> {
-let checkpoints = CheckpointStore::open("runtime/checkpoints", SnapshotLimits::default())?;
-let mut worlds = match checkpoints.recover()? {
-    Some(worlds) => worlds,
-    None => WorldStore::new()?,
-};
-if worlds.worlds().next().is_none() {
-    worlds.create_world()?;
-}
-let mut blobs = BlobStore::open("runtime/blobs", BlobLimits::default())?;
-// Protect every retained recovery generation before allowing collection.
-blobs.set_checkpoint_roots(checkpoints.blob_keys())?;
-// Only the trusted host may restore grants from recovered world state.
-for id in worlds.worlds() {
-    blobs.restore_world(worlds.world(id)?)?;
-}
-let first = worlds.worlds().next().ok_or("no world")?;
-let grants = vec![CredentialGrant::new(
-    "host-issued-example-credential-not-a-secret-0001",
-    ParticipantKind::Native, [first], [Capability::Read, Capability::Write],
-)?];
-let server = Server::with_blobs(worlds, blobs, grants, ServerConfig::default())?;
-let persistence = server.start_persistence(checkpoints, Duration::from_secs(5))?;
-// Serve server.router() using the host's HTTP listener and monitor persistence.status().
-persistence.checkpoint_now().await?;
-persistence.stop().await;
-# Ok(())
-# }
-# fn main() {}
-```
-
-Opening does blocking filesystem reads and schema compilation. Run startup/recovery
-on a blocking worker when using it inside a running asynchronous service. The
-periodic adapter already uses blocking workers. It captures state under world
+Recovery performs filesystem reads and schema compilation. The runtime uses
+blocking workers for persistence I/O. It captures state under world
 access, then releases that access before all checkpoint file I/O. Snapshot capture
 itself encodes values and can briefly delay world operations. Content I/O remains
 serialized: an upload causes the checkpoint attempt to report busy and retry at

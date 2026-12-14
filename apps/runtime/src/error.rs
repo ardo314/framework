@@ -5,6 +5,7 @@ use framework_schema::DeclarationKind;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("world must be inactive with no execution connections before retirement: {0}")]
+    #[cfg(test)]
     WorldInUse(WorldId),
     /// Pause requires a running or already paused world.
     #[error("invalid world lifecycle transition from {from:?} to {to:?}")]
@@ -80,6 +81,7 @@ pub enum Error {
     EmptyQueryPath,
     /// Pagination must make progress rather than return endless empty pages.
     #[error("query page size must be greater than zero")]
+    #[cfg(test)]
     InvalidQueryPageSize,
     /// An installed declaration is of the wrong world-model kind.
     #[error("wrong schema kind for `{type_id}`: expected {expected:?}, found {actual:?}")]

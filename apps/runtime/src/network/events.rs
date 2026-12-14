@@ -32,6 +32,7 @@ pub struct EventSource {
 }
 impl EventSource {
     /// Encodes the source descriptor, separately from application payload bytes.
+    #[cfg(test)]
     pub fn value(&self) -> Value {
         tuple(vec![
             Value::U8(self.target),
@@ -68,6 +69,7 @@ impl EventSource {
     }
     /// Resolves an exact installed event payload, without requiring execution availability.
     /// This validates schema/contract identity, not publication permission or instance existence.
+    #[cfg(test)]
     pub fn payload_type(&self, world: &World) -> Result<ValueType, ProtocolError> {
         self.resolve_contract(world).map(|(_, payload)| payload)
     }
@@ -127,6 +129,7 @@ impl EventSource {
         world.implementation_owner(&executable).map_err(core)
     }
     /// Encodes one typed value in this world's reference context with explicit bounds.
+    #[cfg(test)]
     pub fn encode_payload(
         &self,
         world: &World,
@@ -140,6 +143,7 @@ impl EventSource {
             .map_err(|error| ProtocolError::new("invalid_event", error.to_string()))
     }
     /// Decodes one payload without publishing or mutating world state.
+    #[cfg(test)]
     pub fn decode_payload(
         &self,
         world: &World,

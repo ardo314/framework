@@ -235,8 +235,6 @@ impl ServerConfig {
 pub enum ConfigError {
     #[error("{0}")]
     Invalid(&'static str),
-    #[error("operating-system entropy unavailable")]
-    Entropy,
     #[error("transport metadata unavailable")]
     Metadata,
 }

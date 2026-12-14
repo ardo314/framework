@@ -1,12 +1,12 @@
-use framework_runtime::{Error, InstanceStatus, Value, WorldStore};
+use crate::{Error, InstanceStatus, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
 const PREFIX: &str = "test:world@1.0.0";
 
-fn setup() -> (WorldStore, framework_runtime::WorldId) {
+fn setup() -> (WorldStore, crate::WorldId) {
     let packages = compile_packages(&[SchemaSource {
         name: "executables.framework",
-        text: include_str!("../../../conformance/schemas/world/store.framework"),
+        text: include_str!("../../../../conformance/schemas/world/store.framework"),
     }])
     .unwrap();
     let mut store = WorldStore::new().unwrap();
@@ -389,7 +389,7 @@ fn registrations_and_all_instance_kinds_are_world_bound() {
     let b = store.create_world().unwrap();
     let schemas = compile_packages(&[SchemaSource {
         name: "world.framework",
-        text: include_str!("../../../conformance/schemas/world/store.framework"),
+        text: include_str!("../../../../conformance/schemas/world/store.framework"),
     }])
     .unwrap();
     store

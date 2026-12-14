@@ -59,10 +59,9 @@ content plus that single staging reservation, rather than a process memory cap.
 
 ## HTTP adapter
 
-Construct `Server::with_blobs(worlds, blobs, credentials, config)` to expose
-`/v1/blobs/{world}/{lowercase-sha256}` alongside the WebSocket endpoint. A server
-constructed with `Server::new` has no content store and returns 501 for these
-operations after authentication. `{world}` is the session's negotiated numeric
+The standalone runtime exposes `/v1/blobs/{world}/{lowercase-sha256}` alongside
+the WebSocket endpoint, backed by its configured content store. Runtime-owned tests
+also cover hosts without content storage, which return 501 after authentication. `{world}` is the session's negotiated numeric
 world handle. Use the `x-framework-session` header with the same hex session
 credential used by temporary HTTP transfers; the session must negotiate the HTTP
 profile (`framework-value-cbor-v1+http-v1`). Browser Origin restrictions apply to
@@ -87,7 +86,7 @@ every request, including CORS preflight.
 
 The adapter uses blocking workers, a two-chunk upload queue, and independent world
 access. Content I/O is serialized initially: conflicting reads, uploads and explicit
-`Server::collect_blobs` calls report busy instead of waiting behind a slow uploader.
+Internal collection attempts report busy instead of waiting behind a slow uploader.
 World control traffic remains available. Collection runs on a blocking worker and
 serializes its mark/sweep with world mutation; it does not wait for network data.
 The HTTP maximum range is additionally constrained by the core's configured chunk

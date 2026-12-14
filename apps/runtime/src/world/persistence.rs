@@ -1,5 +1,7 @@
 //! Versioned, bounded snapshots; persistence scheduling/acknowledgement is separate.
-use super::{EncodingLimits, World, WorldStore};
+#[cfg(test)]
+use super::World;
+use super::{EncodingLimits, WorldStore};
 use crate::{EntityHandle, EntityId, Error, WorldId};
 use framework_schema::{SchemaSource, compile_packages};
 use serde::{Deserialize, Serialize};
@@ -128,6 +130,7 @@ impl WorldStore {
         self.snapshot_selected(None, limits)
     }
 
+    #[cfg(test)]
     pub(crate) fn snapshot_world(
         &self,
         id: WorldId,
@@ -265,6 +268,7 @@ impl WorldStore {
 
     /// Builds an unpublished world directly in the destination context. Schema
     /// value decoding rebinds every address without copying an execution registry.
+    #[cfg(test)]
     pub(crate) fn stage_world(
         &self,
         bytes: &[u8],
@@ -297,6 +301,7 @@ impl WorldStore {
             .ok_or_else(|| Error::WorldNotFound(id).into())
     }
 
+    #[cfg(test)]
     pub(crate) fn publish_world(&mut self, world: World) -> Result<WorldId, PersistenceError> {
         let local = self
             .last_world

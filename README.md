@@ -122,10 +122,11 @@ The [lifecycle reference](docs/lifecycle.md) explains inactive worlds, immediate
 per-plugin readiness and cooperative pause/stop behavior.
 The [value encoding reference](docs/value-encoding.md) specifies schema-directed CBOR,
 resource limits and shared Rust/Python/TypeScript conformance vectors.
-`framework_runtime::network` exposes an authenticated `/v1/ws` adapter for schema reflection,
+The runtime executable exposes authenticated `/v1/ws` operations for schema reflection,
 world state, structural queries and subscriptions, typed application events, registration,
-lifecycle messages and bounded behaviour/service invocation with typed duplex streams. The low-level Rust `Peer` supports duplex and nested calls.
-See [the protocol reference](docs/protocol.md) for embedding, wire layouts and limits.
+lifecycle messages and bounded behaviour/service invocation with typed duplex streams.
+The runtime has no Rust library target or embedding entrypoint.
+See [the protocol reference](docs/protocol.md) for wire layouts and limits.
 See [invocation semantics](docs/invocations.md) for ownership, cancellation and peer use.
 See [subscription semantics](docs/subscriptions.md) for atomic snapshots, ordered changes
 and explicit resync after slow consumers or reconnect.
@@ -141,6 +142,7 @@ See [world packages](docs/world-packages.md) for complete exports, independent c
 cross-runtime restore and explicit host-controlled source retirement.
 
 ```sh
+cargo build -p framework-runtime --bin framework-runtime --locked
 cargo test -p framework-runtime
 ```
 
@@ -163,5 +165,5 @@ collisions, persistent-state restrictions, malformed and truncated inputs, order
 deep-input bounds, package conflicts/cycles, exact version resolution, transitive
 fingerprints, pinned golden vectors and the CLI. Generated Rust is compiled with
 warnings denied, exercised in fixture tests and checked against invalid conversions.
-The runtime core, embeddable network adapter and native Rust SDK are included.
+The standalone runtime's internal engine/network tests and native Rust SDK are included.
 Unfinished milestone work and inspector follow-ups remain tracked in GitHub issues.

@@ -42,7 +42,10 @@ Nested calls have independent identities, deadlines and cancellation. Applicatio
 can propagate a parent's cancellation by dropping or cancelling its child request waits.
 The host does not infer a distributed call tree or roll back mutations/side effects.
 
-## Low-level Rust peer
+## Internal runtime test peer
+
+The peer described here is private runtime test support. Applications use the
+[independent Rust SDK](rust-sdk.md), not the runtime implementation crate.
 
 `Peer::connect(url, token, capabilities, PeerConfig)` returns a cloneable request handle
 and a bounded receiver of `PeerEvent`. The peer performs Hello and runs an independent

@@ -1,15 +1,19 @@
 # Local world store
 
+This document describes the runtime's internal implementation. Rust snippets refer
+to private app/test code, not an importable library API. Applications use the
+[SDKs](rust-sdk.md) and [standalone executable](runtime.md).
+
 `framework-runtime` implements isolated in-memory worlds, identity-only entities,
 per-world schema installation, validated whole-component replacement, persistent
 executable declarations, typed relationships, reference resolution and transient
 registration availability. It is an internal runtime engine with
 [versioned checkpoints and recovery](persistence.md). The standalone runtime
-application and public SDKs remain separate milestone issues.
+application owns this implementation; SDKs communicate through the public protocol.
 
 ```rust
 use std::collections::BTreeMap;
-use framework_runtime::{Value, WorldStore};
+use crate::{Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -155,7 +159,7 @@ the implementation (or disconnect its owner) first. Repeating a removal returns 
 when the declaration is already absent.
 
 ```rust
-use framework_runtime::{InstanceStatus, WorldStore};
+use crate::{InstanceStatus, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -249,7 +253,7 @@ and exact type identities permit explicit reconstruction in another world, but a
 old world's handles cannot be reused there. Export/clone/remapping APIs remain #19.
 
 ```rust
-use framework_runtime::{Error, WorldStore};
+use crate::{Error, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {

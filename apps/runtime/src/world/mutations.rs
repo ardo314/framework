@@ -79,6 +79,7 @@ impl ComponentRevisions {
 
 /// One operation in an ordered component-only mutation batch.
 #[derive(Debug)]
+#[cfg(test)]
 pub enum ComponentMutation {
     /// Validate and replace a whole component. None is an unconditional write.
     Set {
@@ -98,6 +99,7 @@ pub enum ComponentMutation {
 /// A batch stopped at the first failing operation. Earlier successes remain applied.
 #[derive(Debug, thiserror::Error)]
 #[error("component batch failed at operation {failed_index}: {error}")]
+#[cfg(test)]
 pub struct ComponentBatchError {
     /// Zero-based index of the failed operation; later operations were not attempted.
     pub failed_index: usize,
@@ -166,6 +168,7 @@ impl World {
     ///
     /// # Errors
     /// Returns the first failure with its index and earlier operations' results.
+    #[cfg(test)]
     pub fn apply_component_batch(
         &mut self,
         mutations: Vec<ComponentMutation>,

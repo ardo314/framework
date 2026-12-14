@@ -1,4 +1,4 @@
-use framework_runtime::{
+use crate::{
     BehaviourRef, ComponentType, EntityHandle, Error, ExecutionConnection, ExecutionDirective,
     InstanceStatus, PluginLifecycleStatus, Query, ServiceRef, SystemRef, Value, WorldId,
     WorldState, WorldStore,

@@ -1,4 +1,4 @@
-use framework_runtime::{EncodingLimits, Value, WorldStore};
+use crate::{EncodingLimits, Value, WorldStore};
 use framework_schema::{SchemaSource, ValueType, compile_packages};
 use std::collections::BTreeMap;
 

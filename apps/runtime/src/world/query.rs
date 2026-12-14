@@ -115,24 +115,29 @@ pub struct QueryRow<V> {
 /// Its world borrow prevents mutation while rows remain in use.
 #[derive(Debug)]
 pub struct QueryResult<'a> {
+    #[cfg(test)]
     columns: Vec<ComponentType>,
     rows: Vec<QueryRow<&'a Value>>,
 }
 
 /// A page view over an already materialized result, independent of query matching.
 #[derive(Debug)]
+#[cfg(test)]
 pub struct QueryPage<'a, V> {
     rows: &'a [QueryRow<V>],
     next_offset: Option<usize>,
 }
 
+#[cfg(test)]
 impl<'a, V> QueryPage<'a, V> {
     /// Borrows rows without copying projected values.
+    #[cfg(test)]
     pub fn rows(&self) -> &'a [QueryRow<V>] {
         self.rows
     }
     /// Returns the next offset in this same result, or None at the end.
     /// Offsets are local result positions, not world/protocol cursors.
+    #[cfg(test)]
     pub fn next_offset(&self) -> Option<usize> {
         self.next_offset
     }
@@ -140,6 +145,7 @@ impl<'a, V> QueryPage<'a, V> {
 
 impl<'a> QueryResult<'a> {
     /// Returns exact component columns in requested order, including duplicates.
+    #[cfg(test)]
     pub fn columns(&self) -> &[ComponentType] {
         &self.columns
     }
@@ -154,6 +160,7 @@ impl<'a> QueryResult<'a> {
     ///
     /// # Errors
     /// Rejects a zero page size, which would prevent forward progress.
+    #[cfg(test)]
     pub fn page(&self, offset: usize, size: usize) -> Result<QueryPage<'_, &'a Value>, Error> {
         if size == 0 {
             return Err(Error::InvalidQueryPageSize);
@@ -208,6 +215,7 @@ impl World {
     /// # Errors
     /// Rejects invalid/foreign schema handles and entity restrictions, and queries
     /// exceeding configured guards. Validation applies even to an empty world.
+    #[cfg(test)]
     pub fn query(&self, query: &Query) -> Result<QueryResult<'_>, Error> {
         self.query_with_limits(query, QueryLimits::default())
     }
@@ -257,6 +265,7 @@ impl World {
             }
         }
         Ok(QueryResult {
+            #[cfg(test)]
             columns: query.project.clone(),
             rows,
         })

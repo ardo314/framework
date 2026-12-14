@@ -1,4 +1,4 @@
-use framework_runtime::{ComponentMutation, Error, Presence, Query, Value, WorldId, WorldStore};
+use crate::{ComponentMutation, Error, Presence, Query, Value, WorldId, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use std::{
     collections::BTreeMap,
@@ -482,7 +482,7 @@ fn deletion_publishes_entity_components_attachments_and_both_edge_indices_togeth
             0
         );
         let query = Query {
-            filter: framework_runtime::EntityFilter {
+            filter: crate::EntityFilter {
                 all: vec![Presence::Behaviour(executable)],
                 ..Default::default()
             },

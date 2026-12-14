@@ -7,7 +7,7 @@ The `framework-world-sdk` package requires Python 3.11 or newer. It uses
 python -m pip install ./sdks/python
 ```
 
-Connect to an embedding host's existing world using a host-issued credential:
+Connect to a running runtime's existing world using a host-issued credential:
 
 ```python
 import asyncio

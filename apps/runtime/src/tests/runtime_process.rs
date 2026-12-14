@@ -1,5 +1,5 @@
 //! Runtime-only process lifecycle acceptance; no SDK implementation is imported.
-use framework_runtime::{CheckpointStore, EntityId, SnapshotLimits, Value, WorldState, WorldStore};
+use crate::{CheckpointStore, EntityId, SnapshotLimits, Value, WorldState, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use serde_json::{Value as Json, json};
 use std::{
@@ -13,6 +13,25 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     time::timeout,
 };
+
+fn runtime_executable() -> PathBuf {
+    if let Some(path) = std::env::var_os("FRAMEWORK_RUNTIME_BIN") {
+        return PathBuf::from(path);
+    }
+    let current = std::env::current_exe().unwrap();
+    current
+        .ancestors()
+        .skip(1)
+        .map(|directory| {
+            directory.join(if cfg!(windows) {
+                "framework-runtime.exe"
+            } else {
+                "framework-runtime"
+            })
+        })
+        .find(|path| path.is_file())
+        .expect("build framework-runtime first or set FRAMEWORK_RUNTIME_BIN")
+}
 
 struct Directory(PathBuf);
 impl Directory {
@@ -30,7 +49,7 @@ impl Directory {
         self.0.join("runtime.json")
     }
     fn initialize(&self) -> Json {
-        let result = Command::new(env!("CARGO_BIN_EXE_framework-runtime"))
+        let result = Command::new(runtime_executable())
             .args(["init", "--config"])
             .arg(self.config())
             .output()
@@ -60,7 +79,7 @@ impl Process {
     }
     async fn start_mode(directory: &Directory, stdin: bool) -> Self {
         let log = fs::File::create(directory.0.join("runtime.log")).unwrap();
-        let mut command = Command::new(env!("CARGO_BIN_EXE_framework-runtime"));
+        let mut command = Command::new(runtime_executable());
         command.args(["serve", "--config"]).arg(directory.config());
         if stdin {
             command.arg("--shutdown-stdin");
@@ -206,7 +225,7 @@ async fn process_recovers_runtime_checkpoint_and_rejects_world_slot_remapping() 
             .unwrap()
             .push(json!({"schemas":[]}));
         directory.write(&config);
-        let rejected = Command::new(env!("CARGO_BIN_EXE_framework-runtime"))
+        let rejected = Command::new(runtime_executable())
             .arg("--config")
             .arg(directory.config())
             .output()
@@ -261,7 +280,7 @@ fn setup_never_overwrites_credentials_and_invalid_configuration_fails_without_ex
     let directory = Directory::new();
     let original = directory.initialize();
     let bytes = fs::read(directory.config()).unwrap();
-    let repeat = Command::new(env!("CARGO_BIN_EXE_framework-runtime"))
+    let repeat = Command::new(runtime_executable())
         .args(["init", "--config"])
         .arg(directory.config())
         .output()
@@ -276,7 +295,7 @@ fn setup_never_overwrites_credentials_and_invalid_configuration_fails_without_ex
         let mut bad = original.clone();
         bad[field] = value;
         directory.write(&bad);
-        let output = Command::new(env!("CARGO_BIN_EXE_framework-runtime"))
+        let output = Command::new(runtime_executable())
             .arg("--config")
             .arg(directory.config())
             .output()
@@ -291,7 +310,7 @@ fn setup_never_overwrites_credentials_and_invalid_configuration_fails_without_ex
     bad["credentials"][1]["capabilities"] = json!(["execute"]);
     directory.write(&bad);
     assert!(
-        !Command::new(env!("CARGO_BIN_EXE_framework-runtime"))
+        !Command::new(runtime_executable())
             .arg("--config")
             .arg(directory.config())
             .output()

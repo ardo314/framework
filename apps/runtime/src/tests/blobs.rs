@@ -1,4 +1,4 @@
-use framework_runtime::{BlobError, BlobLimits, BlobStore, Value, WorldStore};
+use crate::{BlobError, BlobLimits, BlobStore, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use sha2::{Digest, Sha256};
 use std::{fs, path::PathBuf, time::Duration};
@@ -32,11 +32,7 @@ fn limits() -> BlobLimits {
 fn digest(bytes: &[u8]) -> [u8; 32] {
     Sha256::digest(bytes).into()
 }
-fn upload(
-    blobs: &mut BlobStore,
-    world: &framework_runtime::World,
-    bytes: &[u8],
-) -> framework_runtime::BlobRef {
+fn upload(blobs: &mut BlobStore, world: &crate::World, bytes: &[u8]) -> crate::BlobRef {
     let mut upload = blobs
         .begin_upload(world.id(), bytes.len() as u64, digest(bytes))
         .unwrap();
@@ -45,10 +41,7 @@ fn upload(
     }
     upload.finish().unwrap()
 }
-fn attach(
-    world: &mut framework_runtime::World,
-    reference: framework_runtime::BlobRef,
-) -> framework_runtime::EntityHandle {
+fn attach(world: &mut crate::World, reference: crate::BlobRef) -> crate::EntityHandle {
     let package = compile_packages(&[SchemaSource {
         name: "blob.fixture",
         text: "package test:blobs@1.0.0; component asset { content: option<list<blob>>, }",

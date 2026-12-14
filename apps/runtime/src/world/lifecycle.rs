@@ -1,7 +1,9 @@
 #![doc = include_str!("../../../../docs/lifecycle.md")]
 
 use super::World;
-use crate::{BehaviourRef, Error, ExecutionConnection, ServiceRef, SystemRef, WorldId};
+#[cfg(test)]
+use crate::SystemRef;
+use crate::{BehaviourRef, Error, ExecutionConnection, ServiceRef, WorldId};
 use std::collections::BTreeMap;
 
 /// Requested execution state, independent of registration and plugin cooperation.
@@ -31,10 +33,12 @@ impl LifecycleRequest {
         self.sequence
     }
     /// Returns the target requested by the world, not a physical-device status.
+    #[cfg(test)]
     pub fn state(self) -> WorldState {
         self.state
     }
     /// Returns the world to which this request belongs.
+    #[cfg(test)]
     pub fn world(self) -> WorldId {
         self.world
     }
@@ -215,6 +219,7 @@ impl World {
     ///
     /// # Errors
     /// Returns address/availability errors, disabled-world or plugin-not-ready errors.
+    #[cfg(test)]
     pub fn admit_system(&self, address: &SystemRef) -> Result<ExecutionPermit, Error> {
         let owner =
             self.resolve_registration(self.system_status(address)?, address.concrete_type())?;

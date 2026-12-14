@@ -63,10 +63,6 @@ pub struct ComponentType {
 }
 
 impl ComponentType {
-    /// Returns the world in which the type was resolved.
-    pub fn world(&self) -> WorldId {
-        self.world
-    }
     /// Returns the exact nominal type ID, including its package version.
     pub fn id(&self) -> &str {
         &self.id
@@ -82,6 +78,7 @@ pub struct RelationshipType {
 
 impl RelationshipType {
     /// Returns the world in which the type was resolved.
+    #[cfg(test)]
     pub fn world(&self) -> WorldId {
         self.world
     }
@@ -100,6 +97,7 @@ pub struct BehaviourRef {
 
 impl BehaviourRef {
     /// Returns the world-bound containing entity.
+    #[cfg(test)]
     pub fn entity(&self) -> EntityHandle {
         self.entity
     }
@@ -135,10 +133,6 @@ pub struct SystemRef {
 }
 
 impl SystemRef {
-    /// Returns the containing world.
-    pub fn world(&self) -> WorldId {
-        self.world
-    }
     /// Returns the exact concrete system type.
     pub fn concrete_type(&self) -> &str {
         &self.concrete
@@ -154,10 +148,6 @@ pub struct ExecutableType {
 }
 
 impl ExecutableType {
-    /// Returns the world in which the type was resolved.
-    pub fn world(&self) -> WorldId {
-        self.world
-    }
     /// Returns the exact nominal type identity, including package version.
     pub fn id(&self) -> &str {
         &self.id
@@ -176,12 +166,7 @@ pub struct ExecutionConnection {
     pub(crate) local: u64,
 }
 
-impl ExecutionConnection {
-    /// Returns the world in which this connection can register implementations.
-    pub fn world(&self) -> WorldId {
-        self.world
-    }
-}
+impl ExecutionConnection {}
 
 /// A world-bound blob reference. The filesystem store uses 32-byte SHA-256 keys;
 /// constructing or decoding a reference does not grant content access.

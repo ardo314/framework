@@ -1,6 +1,6 @@
 # WebSocket protocol and authenticated world operations
 
-`framework_runtime::network` hosts the world engine's public network protocol.
+The standalone runtime executable hosts the world engine's public network protocol.
 It provides `/v1/ws` and temporary HTTP bodies at `/v1/transfers/{token}`;
 there is no duplicate REST world API. Finite typed invocation transfers are described
 in [http-values.md](http-values.md); durable content is described in [blobs.md](blobs.md).
@@ -10,31 +10,12 @@ Reactive query and instance subscriptions are described in
 The [standalone runtime](runtime.md) starts this host as its own process. Independent
 SDKs implement the public contract without depending on this implementation crate.
 
-```rust,no_run
-use framework_runtime::WorldStore;
-use framework_runtime::network::{Capability, CredentialGrant, ParticipantKind, Server, ServerConfig};
-
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut store = WorldStore::new()?;
-    let world = store.create_world()?; // Remains inactive and editable.
-    let token = std::env::var("FRAMEWORK_TOKEN")?;
-    let grant = CredentialGrant::new(&token, ParticipantKind::Native, [world], [
-        Capability::Read, Capability::Write, Capability::InstallSchema,
-        Capability::Execute, Capability::Lifecycle, Capability::Invoke,
-    ])?;
-    let server = Server::new(store, vec![grant], ServerConfig::default())?;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:7760").await?;
-    axum::serve(listener, server.router()).await?;
-    Ok(())
-}
-```
-
-The host provisions unpredictable credentials (32..512 non-whitespace ASCII bytes),
-loaded worlds, listener/TLS boundary and exact permitted browser Origins. The example
-binds loopback. `Server::shutdown()` rejects new sessions and releases registrations;
-the embedding host separately stops its listener. Credential provisioning, rotation,
-fine-grained ACLs and revocation policy are not implemented here.
+Start it with `cargo run -p framework-runtime -- serve` after initial setup;
+see [runtime configuration](runtime.md) for credentials, world grants, storage and
+Origins. Engine and host types are private to the binary; there is no library
+embedding API. Shutdown rejects new sessions, releases registrations, drains the
+listener and performs a final checkpoint. TLS termination is a deployment concern.
+Fine-grained ACLs, credential rotation and revocation policy remain separate work.
 
 ## Envelope and handshake
 
@@ -266,7 +247,7 @@ IDL domain results belong to invocation Reply payloads and are not framework err
 
 ## Validation and continuation
 
-`cargo test -p framework-runtime --test network` exercises actual loopback WebSockets, including
+`cargo test -p framework-runtime tests::network` exercises actual loopback WebSockets, including
 schema/state/query round trips, exact fingerprints, lost-update prevention, raw browser
 registration denial, Origin restrictions, cross-world attempts, reconnect ownership,
 stale lifecycle reports, unsolicited notifications, atomic subscription/write races,
@@ -283,8 +264,8 @@ Envelope bytes are pinned independently.
 
 The adapter exposes the operations listed above.
 See [HTTP values](http-values.md), [durable blobs](blobs.md) and
-[periodic persistence](persistence.md) for the corresponding embedding behavior.
-Full SDKs and production host configuration remain separate milestone issues.
+[periodic persistence](persistence.md) for the corresponding runtime behavior.
+SDK use and process configuration are documented in the SDK guides and [runtime guide](runtime.md).
 Wire batch mutation and pagination
 are not advertised; their extensions must preserve the established core consistency
 contracts rather than silently adding transaction or retained-snapshot guarantees.

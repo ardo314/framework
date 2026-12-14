@@ -1,5 +1,9 @@
 # Local mutation consistency and component revisions
 
+This document describes the runtime's internal implementation. Rust snippets refer
+to private app/test code, not an importable library API. Applications use the
+[SDKs](rust-sdk.md) and [standalone executable](runtime.md).
+
 World operations are synchronous. Each mutation requires exclusive `&mut World`
 access, and each read uses immutable `&World` access. A host sharing a world between
 threads must synchronize the full borrow, for example with `RwLock<WorldStore>`.
@@ -29,7 +33,7 @@ validation. Missing entities and foreign handles retain their ordinary typed err
 On conflict, read again and let application logic decide whether to retry.
 
 ```rust
-use framework_runtime::{Error, Value, WorldStore};
+use crate::{Error, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use std::collections::BTreeMap;
 
