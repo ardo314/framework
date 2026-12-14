@@ -134,18 +134,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "framework-inspector"
-version = "0.1.0"
-dependencies = [
- "axum",
- "framework-runtime-core",
- "framework-schema",
- "framework-transport",
- "thiserror",
- "tokio",
-]
-
-[[package]]
 name = "framework-runtime-core"
 version = "0.1.0"
 dependencies = [

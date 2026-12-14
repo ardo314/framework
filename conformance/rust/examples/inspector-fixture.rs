@@ -9,7 +9,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let origin = std::env::args().nth(1).ok_or("expected inspector Origin")?;
     let packages = compile_packages(&[SchemaSource {
         name: "inspector.framework",
-        text: include_str!("fixture.framework"),
+        text: include_str!("inspector-fixture.framework"),
     }])?;
     let mut store = WorldStore::new()?;
     let first = store.create_world()?;

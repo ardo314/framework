@@ -80,14 +80,14 @@ server-enforced browser execution denial.
 The [browser inspector](docs/inspector.md) connects through that public SDK to browse
 authorized worlds, live entities, schemas and runtime availability, and edit components
 with revision checks. It also invokes reflected methods with explicit stream controls and observes typed
-application events in read-only sessions. Build its assets and start its independent Rust static host:
+application events in read-only sessions. Build its assets and start its Node backend:
 
 ```sh
 npm ci --prefix sdks/typescript
 npm run build --prefix sdks/typescript
 npm ci --prefix apps/inspector
 npm run build --prefix apps/inspector
-cargo run -p framework-inspector
+npm start --prefix apps/inspector
 ```
 
 ## Local world engine

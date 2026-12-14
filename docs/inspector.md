@@ -1,6 +1,6 @@
 # Browser inspector
 
-Build the public TypeScript SDK and inspector, then run the Rust static host from
+Build the public TypeScript SDK and inspector, then run its Node backend from
 the repository root:
 
 ```sh
@@ -8,7 +8,7 @@ npm ci --prefix sdks/typescript
 npm run build --prefix sdks/typescript
 npm ci --prefix apps/inspector
 npm run build --prefix apps/inspector
-cargo run -p framework-inspector
+npm start --prefix apps/inspector
 ```
 
 Open the printed URL (default `http://127.0.0.1:8080`). The host serves only the
@@ -16,7 +16,8 @@ inspector's built browser modules, HTML, stylesheet and public SDK modules. It d
 not start an authoritative world runtime. `--listen IP:port` changes its binding;
 `--assets DIRECTORY` selects an inspector directory containing `public` and `dist`;
 `--sdk DIRECTORY` selects the built SDK `dist` directory. Missing assets fail startup.
-Files are snapshotted at startup; rebuild and restart to apply changes.
+Files are snapshotted at startup; rebuild and restart to apply changes. Pass host
+options after `--`, for example `npm start --prefix apps/inspector -- --listen 127.0.0.1:8082`.
 
 Configure the runtime's `ServerConfig.allowed_origins` with the page's **exact
 origin**, including scheme and port. Supply a Browser credential scoped to the
@@ -301,7 +302,8 @@ npm test --prefix apps/inspector
 
 Install Playwright Chromium first (`npx --prefix apps/inspector playwright install
 chromium`), or set `FRAMEWORK_BROWSER_CHANNEL=msedge` to use installed Edge. The
-suite starts a Rust static host and a separate real runtime with two worlds, then
+suite starts the app's Node backend and a separate real runtime fixture from
+`conformance/rust` with two worlds, then
 checks browser edits, conflicting writes, live discovery, schema refresh, read-only
 access, connection loss, lossless notation, reflected finite/streamed calls, typed
 events and desktop/mobile layout. No external
