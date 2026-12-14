@@ -143,7 +143,10 @@ fn cli_generates_typescript_and_keeps_inputs_and_existing_output_on_failure() {
     assert!(source.contains("class Client extends _fw.GeneratedCallable"));
     let event_output = command()
         .arg("generate-typescript")
-        .arg(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sdk/tests/fixtures/sdk.framework"))
+        .arg(
+            PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../conformance/rust/tests/fixtures/sdk.framework"),
+        )
         .output()
         .unwrap();
     assert!(event_output.status.success());
@@ -347,8 +350,8 @@ fn linking_errors_keep_output_intact_and_cannot_overwrite_any_input() {
 
 #[test]
 fn cli_generates_native_sdk_adapters_without_overwriting_sources() {
-    let input =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../sdk/tests/fixtures/sdk.framework");
+    let input = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../conformance/rust/tests/fixtures/sdk.framework");
     let output = command()
         .arg("generate-rust-sdk")
         .arg(&input)
@@ -357,6 +360,9 @@ fn cli_generates_native_sdk_adapters_without_overwriting_sources() {
     assert!(output.status.success());
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("framework_sdk::TypedCall"));
+    assert!(text.contains("pub const SCHEMA_ROWS: &[::framework_sdk::SchemaRow<'static>]"));
+    assert!(text.contains("canonical:"));
+    assert!(!text.contains("SCHEMA_SOURCES"));
     assert!(text.contains("+ ::core::marker::Send"));
     assert!(text.contains("framework_sdk::TupleUnit"));
     assert!(text.lines().all(|line| line == line.trim_end()));

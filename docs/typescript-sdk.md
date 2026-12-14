@@ -846,7 +846,7 @@ Named records/aliases/enums remain ordinary `ValueBinding` classes. For an examp
 using the repository's counter schema:
 
 ```sh
-cargo run -p framework-schema -- generate-typescript crates/sdk/tests/fixtures/sdk.framework --output bindings.ts
+cargo run -p framework-schema -- generate-typescript conformance/rust/tests/fixtures/sdk.framework --output bindings.ts
 ```
 
 ```typescript

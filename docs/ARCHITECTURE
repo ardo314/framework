@@ -31,11 +31,26 @@ remaining connected or on importing their implementation packages.
 
 ## Deployment and implementation language
 
-Build a standalone Rust runtime and Rust framework tooling. Use a modular monolith;
+The current standalone runtime and framework tooling are implemented in Rust. The
+runtime may be replaced by an implementation in any language that satisfies the
+public interface and contract. Rust implementation types are not that contract.
+Use a modular monolith;
 application plugins use the public protocol rather than extend runtime internals.
 No mandatory message broker, database server or orchestrator is introduced.
 Library and crate boundaries should follow demonstrated reuse rather than the
-illustrative directory tree in the handoff. C# is not a runtime or initial SDK target.
+illustrative directory tree in the handoff. C# is not an initial SDK target.
+
+Rust, Python and TypeScript SDKs live together under `sdks/`. Each SDK owns its
+client values, scoped handles, reflection validation, value codec and protocol peer.
+SDK packages do not depend on runtime, transport-server or schema-compiler crates,
+including for local metadata storage. Canonical reflection artifacts, exact package
+fingerprints, the value profile and versioned wire protocol define interoperability.
+Generated client bindings carry portable contracts rather than requiring the IDL
+compiler in client applications. Runtime-backed tests belong in the external
+conformance harness; SDK packages also test independently with scripted peers.
+
+Rationale: sharing an implementation language must not create privileged in-process
+access or couple a plugin to a particular runtime implementation.
 
 ## Schema and interoperability boundary
 

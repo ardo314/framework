@@ -44,6 +44,14 @@ The [standard schema packages](docs/standard-schemas.md) live outside the core a
 are installed explicitly per world. Generated Rust SDK examples demonstrate Name
 components and right-handed f64 geometry using millimetres, radians and rotation vectors.
 
+## SDKs
+
+The independent clients live in `sdks/rust`, `sdks/python` and `sdks/typescript`.
+They communicate through the public protocol and canonical schema contracts. No SDK
+depends on the Rust core; another runtime language can implement the same contract.
+The [Rust SDK guide](docs/rust-sdk.md) covers generated and dynamic world APIs.
+Runtime-backed interoperability fixtures live in `conformance/rust`.
+
 ## Python SDK
 
 The native asynchronous Python client supports exact reflection, generated typed
