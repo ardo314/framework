@@ -152,7 +152,10 @@ pub fn from_rows(rows: &[SchemaRow<'_>]) -> Result<SchemaPackages, MetadataError
                 return Err(invalid("invalid declaration identity/order"));
             }
             previous = &declaration.name;
-            if declarations.insert(&declaration.id, declaration).is_some() {
+            if declarations
+                .insert(declaration.id.as_str(), declaration)
+                .is_some()
+            {
                 return Err(invalid("duplicate declaration"));
             }
             let mut members = BTreeSet::new();
@@ -237,13 +240,13 @@ pub fn from_rows(rows: &[SchemaRow<'_>]) -> Result<SchemaPackages, MetadataError
             active.insert(id);
             todo.push((id, true));
             let item = declarations
-                .get(&id.to_owned())
+                .get(id)
                 .ok_or_else(|| invalid("unknown ancestor"))?;
             let mut direct = BTreeSet::new();
             for parent in &item.implements {
                 if !direct.insert(parent)
                     || declarations
-                        .get(parent)
+                        .get(parent.as_str())
                         .is_none_or(|p| p.kind != DeclarationKind::Interface)
                 {
                     return Err(invalid("invalid implemented interface"));
@@ -347,7 +350,7 @@ pub fn from_rows(rows: &[SchemaRow<'_>]) -> Result<SchemaPackages, MetadataError
                         } else {
                             DeclarationKind::Service
                         };
-                        if declarations.get(value).is_none_or(|d| {
+                        if declarations.get(value.as_str()).is_none_or(|d| {
                             d.kind != expected && d.kind != DeclarationKind::Interface
                         }) {
                             return Err(invalid("invalid reference contract"));
@@ -414,7 +417,7 @@ fn inspect_values<'a>(
     Ok((stream, named))
 }
 fn validate_graphs(
-    declarations: &std::collections::BTreeMap<&String, &CanonicalDeclaration>,
+    declarations: &std::collections::BTreeMap<&str, &CanonicalDeclaration>,
     definitions: &std::collections::BTreeMap<String, &MemberKind>,
     work: &mut usize,
 ) -> Result<(), MetadataError> {
@@ -472,7 +475,7 @@ fn validate_graphs(
                 }
             }
             for parent in &item.implements {
-                pending.push(declarations[parent]);
+                pending.push(declarations[parent.as_str()]);
             }
         }
         for member in &declaration.members {
