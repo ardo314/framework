@@ -1,4 +1,9 @@
 use super::*;
+use crate::network::PeerError;
+use http_body_util::Full;
+use hyper::{Request, client::conn::http1};
+use hyper_util::rt::TokioIo;
+use tokio::net::TcpStream;
 
 struct UploadBytes {
     data: Bytes,

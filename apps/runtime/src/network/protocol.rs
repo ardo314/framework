@@ -174,6 +174,7 @@ impl Protocol {
         })
     }
     /// Builds a request using a metadata descriptor; no application payload is decoded here.
+    #[cfg(test)]
     pub fn request(
         &self,
         id: u64,

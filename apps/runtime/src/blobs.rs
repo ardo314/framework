@@ -1,12 +1,14 @@
 //! Single-writer filesystem content storage. Embedders must offload these blocking APIs.
 use crate::{BlobRef, World, WorldId, WorldStore};
 use sha2::{Digest, Sha256};
+#[cfg(test)]
+use std::sync::Mutex;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -61,11 +63,12 @@ pub enum BlobError {
 pub struct BlobStore {
     root: PathBuf,
     // Export/import leases keep exclusive directory ownership after this owner drops.
-    directory: Arc<DirectoryLock>,
+    _directory: Arc<DirectoryLock>,
     limits: BlobLimits,
     sizes: BTreeMap<Key, u64>,
     grants: BTreeMap<WorldId, BTreeMap<Key, Instant>>,
     checkpoint_roots: BTreeSet<Key>,
+    #[cfg(test)]
     leases: Arc<Mutex<BTreeMap<Key, usize>>>,
     next_upload: u64,
 }
@@ -91,7 +94,7 @@ impl BlobStore {
             Err(e) => return Err(e.into()),
         };
         let mut store = Self {
-            directory: Arc::new(DirectoryLock {
+            _directory: Arc::new(DirectoryLock {
                 root: root.clone(),
                 file: Some(lock),
             }),
@@ -100,6 +103,7 @@ impl BlobStore {
             sizes: BTreeMap::new(),
             grants: BTreeMap::new(),
             checkpoint_roots: BTreeSet::new(),
+            #[cfg(test)]
             leases: Arc::new(Mutex::new(BTreeMap::new())),
             next_upload: 0,
         };
@@ -236,6 +240,7 @@ impl BlobStore {
     /// Host-only clone hook: shares immutable bytes after checking source authority.
     /// The returned reference must be attached to target world data before collection.
     /// This does not clone world state or grant a client cross-world access.
+    #[cfg(test)]
     pub fn share(
         &mut self,
         source: WorldId,
@@ -258,6 +263,7 @@ impl BlobStore {
     /// The complete owning world store is borrowed throughout mark/sweep, preventing
     /// mutations racing collection. References outside world data are not roots.
     /// Grants from other stores reject collection rather than losing their content.
+    #[cfg(test)]
     pub fn collect(&mut self, worlds: &WorldStore) -> Result<usize, BlobError> {
         let ids: BTreeSet<_> = worlds.worlds().collect();
         if self.grants.keys().any(|id| !ids.contains(id)) {
@@ -356,15 +362,18 @@ impl BlobStore {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn limits(&self) -> BlobLimits {
         self.limits
     }
 
+    #[cfg(test)]
     pub(crate) fn forget_world(&mut self, world: WorldId) {
         self.grants.remove(&world);
     }
 
     /// Captures authority and lifetime without opening files or retaining a world borrow.
+    #[cfg(test)]
     pub(crate) fn lease(
         &self,
         world: WorldId,
@@ -387,7 +396,7 @@ impl BlobStore {
         }
         drop(counts);
         Ok(BlobExport {
-            directory: self.directory.clone(),
+            _directory: self._directory.clone(),
             objects,
             pins: BlobPins {
                 keys: keys.clone(),
@@ -410,10 +419,12 @@ impl Drop for DirectoryLock {
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 struct BlobPins {
     keys: BTreeSet<Key>,
     counts: Arc<Mutex<BTreeMap<Key, usize>>>,
 }
+#[cfg(test)]
 impl Drop for BlobPins {
     fn drop(&mut self) {
         if let Ok(mut counts) = self.counts.lock() {
@@ -432,15 +443,19 @@ impl Drop for BlobPins {
 }
 
 #[derive(Debug)]
+#[cfg(test)]
 pub(crate) struct BlobExport {
-    directory: Arc<DirectoryLock>,
+    _directory: Arc<DirectoryLock>,
     objects: BTreeMap<Key, u64>,
     pins: BlobPins,
 }
+#[cfg(test)]
 impl BlobExport {
+    #[cfg(test)]
     pub(crate) fn objects(&self) -> &BTreeMap<Key, u64> {
         &self.objects
     }
+    #[cfg(test)]
     pub(crate) fn belongs_to(&self, store: &BlobStore) -> bool {
         Arc::ptr_eq(&self.pins.counts, &store.leases)
             && self
@@ -448,9 +463,10 @@ impl BlobExport {
                 .iter()
                 .all(|(key, size)| store.sizes.get(key) == Some(size))
     }
+    #[cfg(test)]
     pub(crate) fn write_object(&self, key: &Key, output: &mut impl Write) -> Result<(), BlobError> {
         let size = self.objects.get(key).ok_or(BlobError::Unavailable)?;
-        let (actual, length) = copy_file(&self.directory.root.join(key_name(key)), *size, output)?;
+        let (actual, length) = copy_file(&self._directory.root.join(key_name(key)), *size, output)?;
         if actual != *key || length != *size {
             return Err(BlobError::Integrity);
         }

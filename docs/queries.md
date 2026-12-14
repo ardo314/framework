@@ -1,5 +1,9 @@
 # Local structural queries and pages
 
+This document describes the runtime's internal implementation. Rust snippets refer
+to private app/test code, not an importable library API. Applications use the
+[SDKs](rust-sdk.md) and [standalone executable](runtime.md).
+
 `World::query` reads matching entities and their requested component columns in one
 local operation. It returns borrowed component values, so large payloads are not
 copied. The immutable world borrow prevents mutation while returned rows are in use.
@@ -31,7 +35,7 @@ provides a batch read without separate per-entity component calls. Arbitrary com
 field predicates are not supported.
 
 ```rust
-use framework_runtime::{EntityFilter, Presence, Query, Value, WorldStore};
+use crate::{EntityFilter, Presence, Query, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use std::collections::BTreeMap;
 
@@ -78,7 +82,7 @@ an entity. There is no unlimited recursive traversal. Types and endpoint filters
 are checked even if no roots or paths could match.
 
 ```rust
-use framework_runtime::{EntityFilter, Query, QueryDirection, RelationshipMatch,
+use crate::{EntityFilter, Query, QueryDirection, RelationshipMatch,
     RelationshipStep, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
@@ -126,7 +130,7 @@ membership/values. Retained owned snapshots and live network pagination are not
 implemented by this API and are not promised here.
 
 ```compile_fail
-use framework_runtime::{Query, World};
+use crate::{Query, World};
 fn cannot_mutate_between_pages(world: &mut World, query: &Query) {
     let result = world.query(query).unwrap();
     world.create_entity().unwrap(); // result still borrows the world

@@ -1,8 +1,8 @@
-use framework_runtime::network::{
+use crate::network::{
     Capability, CredentialGrant, ParticipantKind, Peer, PeerConfig, Server, ServerConfig,
     protocol::{Kind, op, tuple, types},
 };
-use framework_runtime::{CheckpointStore, SnapshotLimits, WorldStore};
+use crate::{CheckpointStore, SnapshotLimits, WorldStore};
 use std::{fs, path::PathBuf, time::Duration};
 use tokio::{net::TcpListener, time::timeout};
 
@@ -75,7 +75,7 @@ async fn acknowledged_wire_mutations_checkpoint_and_recover_without_a_plugin() {
     );
     assert_eq!(
         restored.world(recovered_world).unwrap().state(),
-        framework_runtime::WorldState::Inactive
+        crate::WorldState::Inactive
     );
     server.shutdown();
     task.abort();

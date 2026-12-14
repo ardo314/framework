@@ -1,5 +1,5 @@
-use framework_runtime::Value;
-use framework_runtime::network::protocol::{Envelope, Kind, Protocol, op, tuple, types};
+use crate::Value;
+use crate::network::protocol::{Envelope, Kind, Protocol, op, tuple, types};
 
 #[test]
 fn pinned_envelope_bytes_are_bounded_versioned_and_do_not_debug_credentials() {

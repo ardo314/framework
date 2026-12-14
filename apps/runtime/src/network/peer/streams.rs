@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::network::streams::Key;
-use crate::{CallValue, EncodingLimits, World};
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Mutex,
@@ -21,8 +20,6 @@ pub enum StreamError {
     Taken,
     #[error("stream item exceeds its byte limit")]
     Limit,
-    #[error("typed stream value: {0}")]
-    Value(String),
 }
 enum Packet {
     Data(Vec<u8>),
@@ -346,14 +343,8 @@ impl std::fmt::Debug for StreamScope {
     }
 }
 impl StreamScope {
-    pub fn world(&self) -> u64 {
-        self.world
-    }
     pub fn call(&self) -> u64 {
         self.call
-    }
-    pub fn role(&self) -> u8 {
-        self.role
     }
     pub async fn ended(&self) -> String {
         let mut terminal = self.terminal.clone();
@@ -365,9 +356,6 @@ impl StreamScope {
                 return "transport_disconnected".into();
             }
         }
-    }
-    pub fn reason(&self) -> Option<String> {
-        self.terminal.borrow().clone()
     }
     async fn claim<T>(
         &self,
@@ -534,21 +522,6 @@ impl StreamSender {
         self.sequence = sequence;
         Ok(())
     }
-    pub async fn send_value(
-        &mut self,
-        world: &World,
-        element: &ValueType,
-        value: &Value,
-    ) -> Result<(), StreamError> {
-        let bytes = world
-            .call_value_codec(EncodingLimits {
-                max_bytes: self.max_bytes,
-                ..Default::default()
-            })
-            .and_then(|codec| codec.encode(element, value))
-            .map_err(|e| StreamError::Value(e.to_string()))?;
-        self.send(bytes).await
-    }
     pub async fn close(mut self) -> Result<(), StreamError> {
         self.finish(None).await
     }
@@ -621,21 +594,6 @@ impl StreamReceiver {
             }
         }
     }
-    pub async fn recv_value(
-        &mut self,
-        world: &World,
-        element: &ValueType,
-    ) -> Result<Option<CallValue>, StreamError> {
-        self.recv()
-            .await?
-            .map(|bytes| {
-                world
-                    .call_value_codec(EncodingLimits::default())
-                    .and_then(|codec| codec.decode(element, &bytes))
-                    .map_err(|e| StreamError::Value(e.to_string()))
-            })
-            .transpose()
-    }
     pub async fn cancel(mut self) -> Result<(), StreamError> {
         self.scope
             .operation(
@@ -672,9 +630,7 @@ mod tests {
                 controls: Arc::new(Semaphore::new(1)),
                 stream_slots: Arc::new(Semaphore::new(1)),
                 protocol: Arc::new(Protocol::new(4096).unwrap()),
-                session: vec![1].into(),
                 capabilities: Arc::new(BTreeSet::new()),
-                worlds: vec![1].into(),
                 streams: Arc::new(Hub::new()),
                 max_scopes: 4,
                 weak_lease: Arc::downgrade(&lease),

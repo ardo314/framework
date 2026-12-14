@@ -1,7 +1,7 @@
 //! Low-level duplex Rust peer; generated and ergonomic world SDKs remain separate.
 mod driver;
 mod streams;
-pub use streams::{StreamError, StreamReceiver, StreamScope, StreamSender};
+pub use streams::{StreamError, StreamScope};
 
 use crate::Value;
 use crate::network::{
@@ -222,9 +222,7 @@ pub struct Peer {
     controls: Arc<Semaphore>,
     stream_slots: Arc<Semaphore>,
     protocol: Arc<Protocol>,
-    session: Arc<[u8]>,
     capabilities: Arc<BTreeSet<Capability>>,
-    worlds: Arc<[u64]>,
     streams: Arc<streams::Hub>,
     max_scopes: usize,
     lease: Option<Arc<()>>,
@@ -409,9 +407,7 @@ impl Peer {
             controls: Arc::new(Semaphore::new(control_pending)),
             stream_slots: Arc::new(Semaphore::new(config.max_streams)),
             protocol: protocol.clone(),
-            session: session.into(),
             capabilities: Arc::new(capabilities),
-            worlds: worlds.clone().into(),
         };
         let mut driver_peer = peer.clone();
         driver_peer.lease = None;
@@ -426,14 +422,8 @@ impl Peer {
         ));
         Ok((peer, incoming))
     }
-    pub fn session_id(&self) -> &[u8] {
-        &self.session
-    }
     pub fn capabilities(&self) -> &BTreeSet<Capability> {
         &self.capabilities
-    }
-    pub fn worlds(&self) -> &[u64] {
-        &self.worlds
     }
     pub fn protocol(&self) -> &Protocol {
         &self.protocol

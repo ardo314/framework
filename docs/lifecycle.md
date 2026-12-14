@@ -1,5 +1,9 @@
 # World activation and cooperative plugin lifecycle
 
+This document describes the runtime's internal implementation. Rust snippets refer
+to private app/test code, not an importable library API. Applications use the
+[SDKs](rust-sdk.md) and [standalone executable](runtime.md).
+
 Each new world begins `Inactive`. Its schemas, entities, components, relationships
 and executable declarations remain inspectable and editable in every lifecycle state.
 Registration availability and execution permission are separate: `InstanceStatus`
@@ -63,7 +67,7 @@ typed errors; otherwise disabled worlds return `WorldExecutionDisabled` and unre
 owners return `PluginNotReady`. Registering a type never starts execution.
 
 ```rust
-use framework_runtime::{ExecutionDirective, PluginLifecycleStatus, WorldState, WorldStore};
+use crate::{ExecutionDirective, PluginLifecycleStatus, WorldState, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
 # fn main() -> Result<(), Box<dyn std::error::Error>> {

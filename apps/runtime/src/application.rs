@@ -1,11 +1,11 @@
 //! Standalone host composition. All client access uses the public network contract.
-use axum::{Json, http::StatusCode, routing::get};
-use framework_runtime::{
+use crate::{
     BlobLimits, BlobStore, CheckpointStore, SnapshotLimits, WorldStore,
     network::{
         Capability, CredentialGrant, ParticipantKind, PersistenceStatus, Server, ServerConfig,
     },
 };
+use axum::{Json, http::StatusCode, routing::get};
 use framework_schema::{SchemaSource, compile_packages};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -41,13 +41,13 @@ pub enum Error {
     #[error("runtime I/O failed: {0}")]
     Io(#[from] std::io::Error),
     #[error(transparent)]
-    Network(#[from] framework_runtime::network::ConfigError),
+    Network(#[from] crate::network::ConfigError),
     #[error(transparent)]
-    World(#[from] framework_runtime::Error),
+    World(#[from] crate::Error),
     #[error(transparent)]
-    Checkpoint(#[from] framework_runtime::PersistenceError),
+    Checkpoint(#[from] crate::PersistenceError),
     #[error(transparent)]
-    Blob(#[from] framework_runtime::BlobError),
+    Blob(#[from] crate::BlobError),
     #[error(transparent)]
     Schema(#[from] framework_schema::PackageError),
     #[error("runtime worker failed")]

@@ -199,6 +199,7 @@ pub struct StreamValue {
 /// A decoded call value and stream declarations requiring transport ownership validation.
 #[derive(Debug)]
 pub struct CallValue {
+    #[cfg(test)]
     pub value: Value,
     pub streams: Vec<StreamValue>,
 }
@@ -232,6 +233,7 @@ impl CallValueCodec<'_> {
     }
 
     /// Encodes transient handles only at schema stream nodes; all other validation is unchanged.
+    #[cfg(test)]
     pub fn encode(&self, ty: &ValueType, value: &Value) -> Result<Vec<u8>, EncodingError> {
         validate::call_value(
             &self.world.schemas,
@@ -280,6 +282,10 @@ impl CallValueCodec<'_> {
                 max_value_depth: self.limits.max_depth,
             },
         )?;
-        Ok(CallValue { value, streams })
+        Ok(CallValue {
+            #[cfg(test)]
+            value,
+            streams,
+        })
     }
 }

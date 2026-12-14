@@ -143,6 +143,7 @@ impl World {
     ///
     /// # Errors
     /// Rejects foreign/missing entities and invalid relationship types.
+    #[cfg(test)]
     pub fn relationship_targets(
         &self,
         source: EntityHandle,
@@ -160,6 +161,7 @@ impl World {
     ///
     /// # Errors
     /// Rejects foreign/missing entities and invalid relationship types.
+    #[cfg(test)]
     pub fn relationship_sources(
         &self,
         target: EntityHandle,

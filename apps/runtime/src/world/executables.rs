@@ -47,6 +47,7 @@ impl ExecutionRegistry {
 }
 
 impl Executables {
+    #[cfg(test)]
     pub(super) fn has_connections(&self) -> bool {
         !self.execution.connections.is_empty()
     }
@@ -135,6 +136,7 @@ impl World {
     ///
     /// # Errors
     /// Rejects absent or non-interface contracts.
+    #[cfg(test)]
     pub fn services_implementing(
         &self,
         interface: &str,
@@ -498,6 +500,7 @@ impl World {
     ///
     /// # Errors
     /// Rejects invalid entities and absent or non-interface contracts.
+    #[cfg(test)]
     pub fn behaviours_implementing(
         &self,
         entity: EntityHandle,

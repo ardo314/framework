@@ -32,6 +32,7 @@ impl Server {
     /// are disconnected so their transient work/registrations cannot survive it.
     /// Sessions spanning other worlds also lose their transient connections; other
     /// worlds' persistent state is retained. Physical quiescence remains cooperative.
+    #[cfg(test)]
     pub async fn retire_world(
         &self,
         world: crate::WorldId,
@@ -73,6 +74,7 @@ impl Server {
     /// Captures a host-requested world package plan on a blocking worker. Write
     /// the returned owned plan outside world access; content leases survive edits.
     /// This grants no new client operation or cross-world session capability.
+    #[cfg(test)]
     pub async fn prepare_world_export(
         &self,
         world: crate::WorldId,
@@ -106,6 +108,7 @@ impl Server {
     }
     /// Runs explicit content collection against all hosted world roots. Uploads
     /// cause a busy error instead of queuing collection behind network I/O.
+    #[cfg(test)]
     pub async fn collect_blobs(&self) -> Result<usize, crate::BlobError> {
         use crate::BlobError;
         let host = self.host.clone();
@@ -135,6 +138,7 @@ impl Server {
     }
     /// Takes ownership of loaded worlds and explicit credential grants.
     /// No world is started by constructing the server.
+    #[cfg(test)]
     pub fn new(
         store: WorldStore,
         grants: Vec<CredentialGrant>,

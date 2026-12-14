@@ -42,6 +42,10 @@ illustrative directory tree in the handoff. C# is not an initial SDK target.
 
 The authoritative world engine and its network host share the runtime application
 crate under `apps/runtime`.
+It is an executable-only package: engine and network types are private
+implementation details, with no Rust library or embedding entrypoint. Runtime-owned
+implementation tests live inside the application; external consumers start its
+executable and use the public protocol.
 Networking is an internal module boundary, not a separately versioned transport
 crate. The standalone runtime composes that engine with configured credentials,
 storage and process lifecycle; it can run without any SDK or frontend process.

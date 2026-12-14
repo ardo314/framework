@@ -1,9 +1,9 @@
-use framework_runtime::{EncodingError, EncodingLimits, Value, World, WorldId, WorldStore};
+use crate::{EncodingError, EncodingLimits, Value, World, WorldId, WorldStore};
 use framework_schema::{MemberKind, SchemaSource, ValueType, compile_packages};
 use serde_json::Value as Json;
 
-const SCHEMA: &str = include_str!("../../../conformance/encoding/values.framework");
-const VECTORS: &str = include_str!("../../../conformance/encoding/vectors.json");
+const SCHEMA: &str = include_str!("../../../../conformance/encoding/values.framework");
+const VECTORS: &str = include_str!("../../../../conformance/encoding/vectors.json");
 
 fn setup() -> (WorldStore, WorldId) {
     let schemas = compile_packages(&[SchemaSource {

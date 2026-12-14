@@ -1,12 +1,14 @@
 # Standalone runtime
 
-The world engine, WebSocket/HTTP host and executable are in `apps/runtime`.
+The world engine and WebSocket/HTTP host are internal to the executable-only
+`apps/runtime` package. It has no Rust library target or supported embedding API.
 SDKs and frontend apps communicate with this separate process through the public
 contract. Neither the inspector nor an SDK needs to start a test fixture.
 
 The runtime has no SDK dependencies, including test dependencies. Runtime and SDK
-contract tests run independently against fixed wire/value cases. SDK-to-runtime app
-integration is separate work tracked in issue #26.
+contract tests run independently against fixed wire/value cases. External
+[SDK integration tests](sdk-integration.md) launch the executable; inspector browser
+tests do the same.
 
 From the repository root:
 

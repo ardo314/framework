@@ -1,11 +1,19 @@
 ﻿# World packages, cloning and movement
 
+This document describes the runtime's internal implementation. Rust snippets refer
+to private app/test code, not an importable library API. Applications use the
+[SDKs](rust-sdk.md) and [standalone executable](runtime.md).
+
 A world package contains one world's exact schemas/dependencies, persistent state,
 relationships and every referenced durable blob. It needs no original plugin or
 source files at the destination. Import and clone always create a fresh inactive
 world context. Entity IDs and their local reference meaning survive inside that
 context; old runtime handles cannot address it. No persistent global world identity
 or automatic cross-runtime cutover is introduced.
+
+The package/clone helpers below are retained as private test support. The runtime
+CLI and public protocol currently expose no package export/import, clone or source
+retirement command.
 
 ## Capture, write, prepare and restore
 
@@ -37,7 +45,7 @@ never overwritten. Pass `None` when no content store is configured and the world
 has no blobs; nonempty blob roots require one.
 
 ```no_run
-use framework_runtime::{PreparedWorld, WorldPackageLimits, WorldStore};
+use crate::{PreparedWorld, WorldPackageLimits, WorldStore};
 use std::fs::{File, OpenOptions};
 # fn example() -> Result<(), Box<dyn std::error::Error>> {
 let mut source = WorldStore::new()?;
@@ -45,7 +53,7 @@ let source_id = source.create_world()?;
 source.world_mut(source_id)?.create_entity()?;
 let limits = WorldPackageLimits::default();
 let export = source.prepare_world_export(source_id, None, limits)?;
-// Release any embedding world's locks before this blocking I/O.
+// Release world locks before this blocking I/O.
 let mut output = OpenOptions::new().create_new(true).write(true).open("world.package.tmp")?;
 export.write_to(&mut output)?;
 output.sync_all()?;
@@ -56,7 +64,7 @@ let prepared = PreparedWorld::read_from(&mut input, None, limits)?;
 let mut destination = WorldStore::new()?;
 let restored = prepared.restore(&mut destination, None)?;
 assert_ne!(restored, source_id);
-assert_eq!(destination.world(restored)?.state(), framework_runtime::WorldState::Inactive);
+assert_eq!(destination.world(restored)?.state(), crate::WorldState::Inactive);
 // Export/import leaves the source present. Retirement is a separate host decision.
 # Ok(())
 # }
@@ -65,7 +73,7 @@ assert_eq!(destination.world(restored)?.state(), framework_runtime::WorldState::
 
 The transport exposes host-only `Server::prepare_world_export` on a blocking worker.
 It releases world access before returning the owned plan. Run `write_to` and
-`read_from` on blocking workers when embedding in an asynchronous application.
+`read_from` on blocking workers inside the application.
 No new WebSocket client operation, session grant, native registration permission or
 public SDK convenience is implied. Restore into host-owned stores before starting
 the destination server and issue credentials for its fresh world identities.

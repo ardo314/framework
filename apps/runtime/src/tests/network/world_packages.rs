@@ -1,8 +1,8 @@
-use framework_runtime::network::{
+use crate::network::{
     Capability, CredentialGrant, ParticipantKind, Peer, PeerConfig, Server, ServerConfig,
     protocol::{Kind, op, primitive, tuple, types},
 };
-use framework_runtime::{PreparedWorld, Value, WorldPackageLimits, WorldState, WorldStore};
+use crate::{PreparedWorld, Value, WorldPackageLimits, WorldState, WorldStore};
 use std::{
     io::{self, Write},
     time::Duration,

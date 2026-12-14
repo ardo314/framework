@@ -7,22 +7,20 @@ pub use persistence::{PersistenceError, SnapshotLimits};
 mod query;
 mod relationships;
 
-pub use encoding::{
-    CallValue, CallValueCodec, EncodingError, EncodingLimits, StreamValue, ValueCodec,
-};
+pub use encoding::{EncodingError, EncodingLimits, StreamValue};
 use executables::Executables;
 pub use executables::InstanceStatus;
 use lifecycle::Lifecycle;
-pub use lifecycle::{
-    ExecutionDirective, ExecutionPermit, LifecycleRequest, PluginLifecycleStatus, WorldState,
-};
+pub use lifecycle::{ExecutionDirective, ExecutionPermit, PluginLifecycleStatus, WorldState};
+#[cfg(test)]
+pub use mutations::ComponentMutation;
+pub use mutations::ComponentRevision;
 use mutations::ComponentRevisions;
-pub use mutations::{ComponentBatchError, ComponentMutation, ComponentRead, ComponentRevision};
+#[cfg(test)]
+pub use query::QueryResult;
 pub use query::{
-    EntityFilter, Presence, Query, QueryDirection, QueryLimits, QueryPage, QueryResult, QueryRow,
-    RelationshipMatch, RelationshipStep,
+    EntityFilter, Presence, Query, QueryDirection, QueryLimits, RelationshipMatch, RelationshipStep,
 };
-pub use relationships::Relationship;
 use relationships::Relationships;
 
 use crate::{
@@ -64,6 +62,7 @@ pub struct WorldStore {
 impl WorldStore {
     /// Explicit host retirement. Export/import never invokes this automatically.
     /// Cooperative stop and execution disconnect must finish before removal.
+    #[cfg(test)]
     pub fn retire_world(
         &mut self,
         id: WorldId,
@@ -208,6 +207,7 @@ impl World {
         self.schemas.declaration(id)
     }
     /// Lists installed declarations, without creating any world instances.
+    #[cfg(test)]
     pub fn declarations(&self) -> impl Iterator<Item = &CanonicalDeclaration> {
         self.schemas.declarations()
     }
@@ -260,6 +260,7 @@ impl World {
     ///
     /// # Errors
     /// Rejects foreign addresses and entities that no longer exist.
+    #[cfg(test)]
     pub fn resolve_entity(&self, address: EntityHandle) -> Result<EntityHandle, Error> {
         self.entity_values(address)?;
         Ok(address)
@@ -298,6 +299,7 @@ impl World {
     ///
     /// # Errors
     /// Rejects cross-world handles and missing entities.
+    #[cfg(test)]
     pub fn components(
         &self,
         entity: EntityHandle,

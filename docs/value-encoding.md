@@ -1,5 +1,9 @@
 # Schema-directed CBOR values
 
+This document describes the runtime's internal implementation. Rust snippets refer
+to private app/test code, not an importable library API. Applications use the
+[SDKs](rust-sdk.md) and [standalone executable](runtime.md).
+
 `framework-value-cbor-v1` encodes one schema-defined value as one restricted CBOR
 item. The caller supplies its exact installed schema type and world context. There
 is no automatic schema guessing, embedded format prefix or nominal type wrapper.
@@ -11,7 +15,7 @@ remain application values inside a separate protocol envelope.
 The codec is part of the local engine, with a borrowed schema/reference context:
 
 ```rust
-use framework_runtime::{EncodingLimits, Value, WorldStore};
+use crate::{EncodingLimits, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use std::collections::BTreeMap;
 

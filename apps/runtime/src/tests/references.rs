@@ -1,4 +1,4 @@
-use framework_runtime::{Error, InstanceStatus, Value, WorldId, WorldStore};
+use crate::{Error, InstanceStatus, Value, WorldId, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use std::collections::BTreeMap;
 

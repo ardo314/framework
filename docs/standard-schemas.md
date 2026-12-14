@@ -29,9 +29,9 @@ cargo run -p framework-schema -- generate-python schemas/standard/names.framewor
 cargo run -p framework-schema -- generate-typescript schemas/standard/names.framework --output out/standard-names.ts
 ```
 
-An embedding Rust host compiles the source with `framework_schema::compile_packages`
-and calls `WorldStore::world_mut(world_id)?.install_packages(&packages)?` for each
-world that needs it. The canonical package identity/fingerprint follows the same
+List schema source paths in each configured world's `schemas` array in the
+[standalone runtime configuration](runtime.md), or install them through the SDK's
+authorized schema operations. The canonical package identity/fingerprint follows the same
 exact-version rules as application packages. Future contract changes use a new
 package version; no built-in package registry or automatic installation is required.
 
@@ -96,7 +96,7 @@ the `FRAMEWORK_CREDENTIAL` environment variable, then run:
 cargo run -p framework-sdk --example standard_names -- ws://127.0.0.1:8081/v1/ws 1 "Inspection camera"
 ```
 
-The URL is illustrative: use the endpoint printed by your embedding host. The example
+The URL is illustrative: use the endpoint printed by the standalone runtime. The example
 requests Read/Write and prints the created entity ID. It creates the entity and then
 attaches the component through the ordinary SDK operations. The checked-in example
 bindings are regenerated and compared in the SDK acceptance tests:

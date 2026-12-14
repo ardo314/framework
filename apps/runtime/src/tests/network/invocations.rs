@@ -1,9 +1,9 @@
-use framework_runtime::network::{
+use crate::network::{
     Capability, CredentialGrant, IncomingCall, Invocation, ParticipantKind, Peer, PeerConfig,
     PeerError, PeerEvent, Server, ServerConfig,
     protocol::{self, Envelope, Kind, bytes, op, primitive, text, tuple, types},
 };
-use framework_runtime::{Value, WorldStore};
+use crate::{Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use std::time::Duration;
 use tokio::{net::TcpListener, sync::mpsc, task::JoinHandle, time::timeout};

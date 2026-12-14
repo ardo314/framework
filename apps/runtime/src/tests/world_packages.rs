@@ -1,4 +1,4 @@
-use framework_runtime::{
+use crate::{
     BlobLimits, BlobStore, EntityId, InstanceStatus, PreparedWorld, Value, WorldId,
     WorldPackageLimits, WorldState, WorldStore,
 };
@@ -40,7 +40,7 @@ fn setup(path: &std::path::Path) -> (WorldStore, WorldId, BlobStore, Vec<u8>) {
         },
         SchemaSource {
             name: "types",
-            text: include_str!("../../../conformance/schemas/linked/types.framework"),
+            text: include_str!("../../../../conformance/schemas/linked/types.framework"),
         },
     ])
     .unwrap();

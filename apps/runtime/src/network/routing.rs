@@ -28,6 +28,7 @@ pub struct Invocation {
 }
 impl Invocation {
     /// Encodes metadata independently of the schema-defined argument bytes.
+    #[cfg(test)]
     pub fn value(&self) -> Result<Value, ProtocolError> {
         let milliseconds = u32::try_from(self.timeout.as_millis())
             .map_err(|_| ProtocolError::new("bad_deadline", "deadline exceeds wire range"))?;

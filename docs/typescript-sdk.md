@@ -44,7 +44,7 @@ allow the application's exact Origin.
 ```typescript
 import { Client, Capability, RemoteError } from "@framework/world-sdk";
 
-// runtimeUrl and credential come from the embedding application.
+// runtimeUrl and credential come from the runtime deployment configuration.
 const client = await Client.connect(runtimeUrl, credential, {
   capabilities: [Capability.Read, Capability.Write],
   timeoutMs: 10000, maxPending: 32,
@@ -357,7 +357,7 @@ for host quotas, retirement and legacy-owner/caller behavior.
 
 `world.blobs` uploads and reads immutable opaque bytes. A `Blob` is a world/session
 reference to content; a digest alone grants no read authority. Blob I/O needs the
-negotiated HTTP profile and a host created with `Server::with_blobs` that implements
+negotiated HTTP profile and a runtime with durable storage that implements
 the sequential upload routes. Older hosts with only the single-body PUT route cannot
 accept these incremental uploads. A host without a content store returns 501 after
 authentication. Upload requires Write and reads

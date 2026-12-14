@@ -3,7 +3,7 @@
 mod tests;
 use crate::Value;
 use crate::network::{
-    Capability, PeerError, ServerConfig,
+    Capability, ServerConfig,
     protocol::{self, Envelope, Kind, Protocol, ProtocolError, bytes, op, primitive, tuple, types},
     state::Host,
 };
@@ -15,9 +15,8 @@ use axum::{
 };
 use bytes::Bytes;
 use futures_util::{StreamExt, stream};
-use http_body_util::{BodyExt, Full};
-use hyper::{Request, client::conn::http1};
-use hyper_util::rt::TokioIo;
+#[cfg(test)]
+use http_body_util::BodyExt;
 use sha2::{Digest, Sha256};
 use std::{
     collections::BTreeMap,
@@ -25,7 +24,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::{
-    net::TcpStream,
     sync::{OwnedSemaphorePermit, Semaphore, watch},
     time::timeout,
 };
@@ -671,5 +669,7 @@ async fn download_inner(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
+#[cfg(test)]
 mod client;
+#[cfg(test)]
 pub(crate) use client::{Client, Withdrawal};

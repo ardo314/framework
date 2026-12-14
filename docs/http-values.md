@@ -109,7 +109,7 @@ validates packed byte encodings without copying their full payload into dynamic
 values. Use explicit streams or future blobs when applications need incremental access.
 
 The current native HTTP adapter shares the `ws://` listener's authority and uses
-HTTP/1. Direct TLS remains an embedding/deployment concern, as for the existing
+HTTP/1. Direct TLS remains an deployment concern, as for the existing
 native WebSocket configuration. Browser HTTP Origin checks use the same exact
 allowlist as WebSocket. The transfer route supplies OPTIONS/CORS headers only for
 allowed origins, including the digest header needed by browser clients.
@@ -122,7 +122,7 @@ slow upload admission, cancellation, expiry, disconnect, quota retention and leg
 owners. The memory-intensive 1 GiB acceptance test is explicit:
 
 ```sh
-cargo test --release -p framework-runtime --test network invocations::bulk::one_gib -- --ignored --nocapture
+cargo test --release -p framework-runtime tests::network::invocations::bulk::one_gib -- --ignored --nocapture
 ```
 
 It configures roughly 1 GiB plus wrapper allowance per body and two body capacities
