@@ -177,7 +177,13 @@ fn token() -> Result<String, Error> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes)
         .map_err(|_| Error::Configuration("operating-system entropy unavailable"))?;
-    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut token = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        token.push(char::from(HEX[usize::from(byte >> 4)]));
+        token.push(char::from(HEX[usize::from(byte & 15)]));
+    }
+    Ok(token)
 }
 fn initialize(path: &Path) -> Result<(), Error> {
     let value = json!({"version":1,"listen":"127.0.0.1:7760","data_dir":"framework-data","worlds":[{"schemas":[]}],"credentials":[
