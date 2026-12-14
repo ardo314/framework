@@ -56,16 +56,17 @@ dependencies. Each implementation tests its contract behavior independently agai
 fixed wire/value fixtures. Cross-implementation integration is a separate suite and
 must not introduce dependencies into runtime or SDK package tests.
 Generated client bindings carry portable contracts rather than requiring the IDL
-compiler in client applications. Runtime-backed tests belong in the external
-conformance harness; SDK packages also test independently with scripted peers.
+compiler in client applications. Cross-implementation tests run as external
+consumers; package unit tests independently verify pinned contract cases.
 
 Rationale: sharing an implementation language must not create privileged in-process
 access or couple a plugin to a particular runtime implementation.
 
 The browser inspector and its Node HTTP backend belong together under
 `apps/inspector`. The backend serves frontend assets; the browser communicates
-with the runtime through the public TypeScript SDK. Runtime-backed acceptance
-fixtures belong under `conformance/`, outside the application package.
+with the runtime through the public TypeScript SDK. Inspector integration tests
+launch the runtime executable as a separate application and prepare state through
+public SDK calls, rather than importing or embedding a runtime implementation.
 
 ## Schema and interoperability boundary
 

@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { spawn, execFileSync } from "node:child_process";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import { once } from "node:events";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { chromium } from "playwright";
 import { Client } from "@framework/world-sdk";
 import { formatComponent, parseComponent } from "../dist/values.js";
@@ -17,7 +19,8 @@ import { runStreams } from "./streams.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const executable = name => path.join(root, "target/debug", name + (process.platform === "win32" ? ".exe" : ""));
-execFileSync("cargo", ["build", "--locked", "-p", "framework-conformance", "--example", "inspector-fixture"], { cwd: root, stdio: "inherit" });
+execFileSync("cargo", ["build", "--locked", "-p", "framework-runtime", "--bin", "framework-runtime"], { cwd: root, stdio: "inherit" });
+const directory = await mkdtemp(path.join(tmpdir(), "framework-inspector-runtime-"));
 const children = [];
 async function start(file, args) {
   const child = spawn(file, args, { cwd: root, stdio: ["pipe", "pipe", "inherit"] }); children.push(child);
@@ -25,17 +28,40 @@ async function start(file, args) {
     const timer = setTimeout(() => reject(new Error("Host startup timeout")), 20000);
     child.once("error", error => { clearTimeout(timer); reject(error); });
     child.once("exit", code => { clearTimeout(timer); reject(new Error(`Host exited: ${code}`)); });
-    createInterface({ input: child.stdout }).once("line", line => { clearTimeout(timer); resolve(line.trim()); });
+    const output = createInterface({ input: child.stdout });
+    output.once("line", line => { clearTimeout(timer); output.close(); child.stdout.resume(); resolve(line.trim()); });
   });
 }
 let browser, client;
 try {
   const origin = await start(process.execPath, [path.join(root, "apps/inspector/server.mjs"), "--listen", "127.0.0.1:0"]);
-  const url = await start(executable("examples/inspector-fixture"), [origin]);
+  const credentials = [
+    ["inspector-native-test-credential-00000001", "native", ["read", "write", "install-schema", "execute", "lifecycle", "invoke"]],
+    ["inspector-browser-invoke-credential-0001", "browser", ["read", "write", "invoke"]],
+    ["inspector-browser-lifecycle-credential-01", "browser", ["read", "write", "lifecycle"]],
+    ["inspector-browser-schema-credential-00001", "browser", ["read", "write", "install-schema"]],
+    ["inspector-browser-write-credential-000001", "browser", ["read", "write"]],
+    ["inspector-browser-read-credential-0000001", "browser", ["read"]],
+  ].map(([token, kind, capabilities]) => ({ token, kind, capabilities, worlds: [1, 2] }));
+  const config = path.join(directory, "runtime.json");
+  const schema = path.join(root, "apps/inspector/tests/fixtures/runtime.framework");
+  await writeFile(config, JSON.stringify({
+    version: 1, listen: "127.0.0.1:0", data_dir: "data", credentials,
+    worlds: [{ schemas: [schema] }, { schemas: [schema] }], network: { allowed_origins: [origin] },
+  }));
+  const url = await start(executable("framework-runtime"), ["serve", "--config", config, "--shutdown-stdin"]);
+  const health = await fetch(url.replace("ws://", "http://").replace("/v1/ws", "/health"));
+  assert.equal(health.status, 200); assert.equal((await health.json()).status, "ready");
   for (const route of ["/sdk/node.js", "/Cargo.toml", "/app/main.ts", "/sdk/client.js/extra", "/missing"]) assert.equal((await fetch(origin + route)).status, 404);
   const pageResponse = await fetch(origin); assert.equal(pageResponse.headers.get("cache-control"), "no-store");
   client = await Client.connect(url, "inspector-native-test-credential-00000001", { capabilities: [0, 1, 2, 3, 4, 5] });
   const world = await client.world(1n), other = await client.world(2n), counter = "test:inspector@1.0.0/counter", algebra = "test:inspector@1.0.0/algebra";
+  // Seed the independently running app exclusively through the public SDK contract.
+  for (const [target, value] of [[world, 18446744073709551615n], [other, 7n]]) {
+    const entity = await target.createEntity(); assert.equal(entity.id, 1n);
+    await target.setComponent(entity, counter, { value, label: "<img src=x onerror=alert(1)>" });
+    await target.attachBehaviour(entity, "test:inspector@1.0.0/worker");
+  }
   const notation = { alias: "18446744073709551615", record: { x: "Infinity" }, mode: "active", access: ["write", "read"], choice: { case: "count", value: "1" }, optional: { some: null }, result: { ok: "99" }, bytes: "00ff", items: ["-9223372036854775808"], pair: [123, "text"], owner: "1", content: "00".repeat(32), worker: { entity: "1", typeId: "test:inspector@1.0.0/worker" }, service: { typeId: "test:inspector@1.0.0/helper" }, number: "NaN" };
   const parsed = parseComponent(world, algebra, JSON.stringify(notation));
   const roundtrip = JSON.parse(formatComponent(world, algebra, world.codec.decodeComponent(algebra, world.codec.encodeComponent(algebra, parsed))));
@@ -110,5 +136,15 @@ try {
   await runStreams({ page, world, other, connect, waitText });
   // An abrupt runtime loss must invalidate retained state and disable all editing.
   children[1].kill(); await waitText("#status", "Continuity lost"); assert.equal(await page.locator("#workspace").isVisible(), false); assert.equal(await page.locator("#save").isEnabled(), false);
-  assert.deepEqual(errors, []); console.log("Inspector: lossless values, browser editing/conflicts, live discovery, world isolation, reflection refresh, read-only access, disconnect and responsive layout passed.");
-} finally { client?.close(); await browser?.close(); for (const child of children) child.kill(); }
+  assert.deepEqual(errors, []); console.log("Inspector against framework-runtime app: lossless values, browser editing/conflicts, live discovery, world isolation, reflection refresh, read-only access, disconnect and responsive layout passed.");
+} finally {
+  client?.close(); await browser?.close();
+  for (const child of children) {
+    if (child.pid && child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit"); child.kill(); await exited;
+    }
+  }
+  const resolved = await realpath(directory), temporary = await realpath(tmpdir());
+  assert.equal(path.dirname(resolved), temporary);
+  await rm(resolved, { recursive: true });
+}
