@@ -1,6 +1,6 @@
 //! Standalone host composition. All client access uses the public network contract.
 use axum::{Json, http::StatusCode, routing::get};
-use framework_runtime_core::{
+use framework_runtime::{
     BlobLimits, BlobStore, CheckpointStore, SnapshotLimits, WorldStore,
     network::{
         Capability, CredentialGrant, ParticipantKind, PersistenceStatus, Server, ServerConfig,
@@ -41,13 +41,13 @@ pub enum Error {
     #[error("runtime I/O failed: {0}")]
     Io(#[from] std::io::Error),
     #[error(transparent)]
-    Network(#[from] framework_runtime_core::network::ConfigError),
+    Network(#[from] framework_runtime::network::ConfigError),
     #[error(transparent)]
-    World(#[from] framework_runtime_core::Error),
+    World(#[from] framework_runtime::Error),
     #[error(transparent)]
-    Checkpoint(#[from] framework_runtime_core::PersistenceError),
+    Checkpoint(#[from] framework_runtime::PersistenceError),
     #[error(transparent)]
-    Blob(#[from] framework_runtime_core::BlobError),
+    Blob(#[from] framework_runtime::BlobError),
     #[error(transparent)]
     Schema(#[from] framework_schema::PackageError),
     #[error("runtime worker failed")]

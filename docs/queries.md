@@ -31,7 +31,7 @@ provides a batch read without separate per-entity component calls. Arbitrary com
 field predicates are not supported.
 
 ```rust
-use framework_runtime_core::{EntityFilter, Presence, Query, Value, WorldStore};
+use framework_runtime::{EntityFilter, Presence, Query, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use std::collections::BTreeMap;
 
@@ -78,7 +78,7 @@ an entity. There is no unlimited recursive traversal. Types and endpoint filters
 are checked even if no roots or paths could match.
 
 ```rust
-use framework_runtime_core::{EntityFilter, Query, QueryDirection, RelationshipMatch,
+use framework_runtime::{EntityFilter, Query, QueryDirection, RelationshipMatch,
     RelationshipStep, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
@@ -126,7 +126,7 @@ membership/values. Retained owned snapshots and live network pagination are not
 implemented by this API and are not promised here.
 
 ```compile_fail
-use framework_runtime_core::{Query, World};
+use framework_runtime::{Query, World};
 fn cannot_mutate_between_pages(world: &mut World, query: &Query) {
     let result = world.query(query).unwrap();
     world.create_entity().unwrap(); // result still borrows the world

@@ -1,5 +1,5 @@
 //! Independent Rust transient-codec oracle for the installed TypeScript acceptance suite.
-use framework_runtime_core::{EncodingLimits, WorldStore};
+use framework_runtime::{EncodingLimits, WorldStore};
 use framework_schema::{SchemaSource, ValueType, compile_packages};
 use serde_json::{Value as Json, json};
 use std::io::Read;

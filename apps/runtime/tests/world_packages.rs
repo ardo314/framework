@@ -1,4 +1,4 @@
-use framework_runtime_core::{
+use framework_runtime::{
     BlobLimits, BlobStore, EntityId, InstanceStatus, PreparedWorld, Value, WorldId,
     WorldPackageLimits, WorldState, WorldStore,
 };

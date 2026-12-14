@@ -1,10 +1,10 @@
-use framework_runtime_core::network::{
+use framework_runtime::network::{
     Capability, CredentialGrant, ParticipantKind, Server, ServerConfig,
     protocol::{
         self, Envelope, Kind, Protocol, bytes, list, op, option_type, primitive, text, tuple, types,
     },
 };
-use framework_runtime_core::{Value, WorldStore};
+use framework_runtime::{Value, WorldStore};
 use framework_schema::{SchemaSource, ValueType, compile_packages};
 use futures_util::{SinkExt, StreamExt};
 use std::time::Duration;

@@ -10,8 +10,8 @@ state. See [AGENTS.md](AGENTS.md) before resuming development.
 ## Start the runtime
 
 ```sh
-cargo run -p framework-runtime-core --bin framework-runtime -- init
-cargo run -p framework-runtime-core --bin framework-runtime -- serve
+cargo run -p framework-runtime -- init
+cargo run -p framework-runtime -- serve
 ```
 
 Setup writes `runtime.local.json` with fresh native/browser credentials. The runtime
@@ -106,7 +106,7 @@ npm start --prefix apps/inspector
 
 ## Local world engine
 
-`framework-runtime-core` provides independent in-memory worlds, per-world schema
+`framework-runtime` provides independent in-memory worlds, per-world schema
 installation, identity-only entities, schema-validated component replacement,
 idempotent behaviour/service/system declarations, transient registration availability,
 typed relationships and explicit reference/deletion rules.
@@ -121,7 +121,7 @@ The [lifecycle reference](docs/lifecycle.md) explains inactive worlds, immediate
 per-plugin readiness and cooperative pause/stop behavior.
 The [value encoding reference](docs/value-encoding.md) specifies schema-directed CBOR,
 resource limits and shared Rust/Python/TypeScript conformance vectors.
-`framework-runtime-core::network` exposes an authenticated `/v1/ws` adapter for schema reflection,
+`framework_runtime::network` exposes an authenticated `/v1/ws` adapter for schema reflection,
 world state, structural queries and subscriptions, typed application events, registration,
 lifecycle messages and bounded behaviour/service invocation with typed duplex streams. The low-level Rust `Peer` supports duplex and nested calls.
 See [the protocol reference](docs/protocol.md) for embedding, wire layouts and limits.
@@ -140,7 +140,7 @@ See [world packages](docs/world-packages.md) for complete exports, independent c
 cross-runtime restore and explicit host-controlled source retirement.
 
 ```sh
-cargo test -p framework-runtime-core
+cargo test -p framework-runtime
 ```
 
 ## Development

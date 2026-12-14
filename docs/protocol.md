@@ -1,6 +1,6 @@
 # WebSocket protocol and authenticated world operations
 
-`framework-runtime-core::network` hosts the world engine's public network protocol.
+`framework_runtime::network` hosts the world engine's public network protocol.
 It provides `/v1/ws` and temporary HTTP bodies at `/v1/transfers/{token}`;
 there is no duplicate REST world API. Finite typed invocation transfers are described
 in [http-values.md](http-values.md); durable content is described in [blobs.md](blobs.md).
@@ -11,8 +11,8 @@ The [standalone runtime](runtime.md) starts this host as its own process. Indepe
 SDKs implement the public contract without depending on this implementation crate.
 
 ```rust,no_run
-use framework_runtime_core::WorldStore;
-use framework_runtime_core::network::{Capability, CredentialGrant, ParticipantKind, Server, ServerConfig};
+use framework_runtime::WorldStore;
+use framework_runtime::network::{Capability, CredentialGrant, ParticipantKind, Server, ServerConfig};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -266,7 +266,7 @@ IDL domain results belong to invocation Reply payloads and are not framework err
 
 ## Validation and continuation
 
-`cargo test -p framework-runtime-core --test network` exercises actual loopback WebSockets, including
+`cargo test -p framework-runtime --test network` exercises actual loopback WebSockets, including
 schema/state/query round trips, exact fingerprints, lost-update prevention, raw browser
 registration denial, Origin restrictions, cross-world attempts, reconnect ownership,
 stale lifecycle reports, unsolicited notifications, atomic subscription/write races,

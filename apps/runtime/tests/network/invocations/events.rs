@@ -1,5 +1,5 @@
 use super::*;
-use framework_runtime_core::network::EventSource;
+use framework_runtime::network::EventSource;
 
 fn source(f: &Fixture, service: bool, contract: &str, event: &str) -> EventSource {
     EventSource {

@@ -1,4 +1,4 @@
-use framework_runtime_core::{
+use framework_runtime::{
     BehaviourRef, ComponentType, EntityHandle, Error, ExecutionConnection, ExecutionDirective,
     InstanceStatus, PluginLifecycleStatus, Query, ServiceRef, SystemRef, Value, WorldId,
     WorldState, WorldStore,

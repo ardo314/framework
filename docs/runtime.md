@@ -1,14 +1,14 @@
 # Standalone runtime
 
-The world engine, WebSocket/HTTP host and executable are in `crates/runtime-core`.
+The world engine, WebSocket/HTTP host and executable are in `apps/runtime`.
 SDKs and frontend apps communicate with this separate process through the public
 contract. Neither the inspector nor an SDK needs to start a test fixture.
 
 From the repository root:
 
 ```sh
-cargo run -p framework-runtime-core --bin framework-runtime -- init
-cargo run -p framework-runtime-core --bin framework-runtime -- serve
+cargo run -p framework-runtime -- init
+cargo run -p framework-runtime -- serve
 ```
 
 `init` creates `runtime.local.json`, refuses to overwrite an existing file, and

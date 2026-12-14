@@ -1,8 +1,8 @@
 //! Runtime-specific test hosting. This crate is never a dependency of an SDK.
 pub fn server_capability(
     value: framework_sdk::Capability,
-) -> framework_runtime_core::network::Capability {
-    use framework_runtime_core::network::Capability as Server;
+) -> framework_runtime::network::Capability {
+    use framework_runtime::network::Capability as Server;
     use framework_sdk::Capability as Client;
     match value {
         Client::Read => Server::Read,

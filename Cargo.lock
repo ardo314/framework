@@ -136,7 +136,7 @@ name = "framework-conformance"
 version = "0.1.0"
 dependencies = [
  "axum",
- "framework-runtime-core",
+ "framework-runtime",
  "framework-schema",
  "framework-sdk",
  "serde_json",
@@ -145,7 +145,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "framework-runtime-core"
+name = "framework-runtime"
 version = "0.1.0"
 dependencies = [
  "axum",

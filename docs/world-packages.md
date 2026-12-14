@@ -37,7 +37,7 @@ never overwritten. Pass `None` when no content store is configured and the world
 has no blobs; nonempty blob roots require one.
 
 ```no_run
-use framework_runtime_core::{PreparedWorld, WorldPackageLimits, WorldStore};
+use framework_runtime::{PreparedWorld, WorldPackageLimits, WorldStore};
 use std::fs::{File, OpenOptions};
 # fn example() -> Result<(), Box<dyn std::error::Error>> {
 let mut source = WorldStore::new()?;
@@ -56,7 +56,7 @@ let prepared = PreparedWorld::read_from(&mut input, None, limits)?;
 let mut destination = WorldStore::new()?;
 let restored = prepared.restore(&mut destination, None)?;
 assert_ne!(restored, source_id);
-assert_eq!(destination.world(restored)?.state(), framework_runtime_core::WorldState::Inactive);
+assert_eq!(destination.world(restored)?.state(), framework_runtime::WorldState::Inactive);
 // Export/import leaves the source present. Retirement is a separate host decision.
 # Ok(())
 # }

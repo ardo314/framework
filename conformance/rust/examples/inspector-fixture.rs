@@ -1,8 +1,8 @@
 //! Real runtime used only by the browser inspector acceptance suite.
-use framework_runtime_core::network::{
+use framework_runtime::network::{
     Capability, CredentialGrant, ParticipantKind, Server, ServerConfig,
 };
-use framework_runtime_core::{Value, WorldStore};
+use framework_runtime::{Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use std::{collections::BTreeMap, io::Write};
 

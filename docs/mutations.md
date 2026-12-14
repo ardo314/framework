@@ -29,7 +29,7 @@ validation. Missing entities and foreign handles retain their ordinary typed err
 On conflict, read again and let application logic decide whether to retry.
 
 ```rust
-use framework_runtime_core::{Error, Value, WorldStore};
+use framework_runtime::{Error, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 use std::collections::BTreeMap;
 

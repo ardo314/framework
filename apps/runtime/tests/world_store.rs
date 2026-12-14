@@ -1,4 +1,4 @@
-use framework_runtime_core::{
+use framework_runtime::{
     Error, Value, ValueError, ValueErrorKind as Kind, WorldId, WorldLimits, WorldStore,
 };
 use framework_schema::{CompiledPackages, DeclarationKind, SchemaSource, compile_packages};
@@ -491,7 +491,7 @@ fn reference_values_preserve_concrete_targets_and_reject_nested_cross_world_use(
         .unwrap();
     let a_entity = store.world_mut(a).unwrap().create_entity().unwrap();
     let b_entity = store.world_mut(b).unwrap().create_entity().unwrap();
-    let refs = |world: &framework_runtime_core::World, entity| {
+    let refs = |world: &framework_runtime::World, entity| {
         record([
             ("entity", Value::EntityRef(entity)),
             (

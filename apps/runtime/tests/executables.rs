@@ -1,9 +1,9 @@
-use framework_runtime_core::{Error, InstanceStatus, Value, WorldStore};
+use framework_runtime::{Error, InstanceStatus, Value, WorldStore};
 use framework_schema::{SchemaSource, compile_packages};
 
 const PREFIX: &str = "test:world@1.0.0";
 
-fn setup() -> (WorldStore, framework_runtime_core::WorldId) {
+fn setup() -> (WorldStore, framework_runtime::WorldId) {
     let packages = compile_packages(&[SchemaSource {
         name: "executables.framework",
         text: include_str!("../../../conformance/schemas/world/store.framework"),

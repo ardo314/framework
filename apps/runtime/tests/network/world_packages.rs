@@ -1,8 +1,8 @@
-use framework_runtime_core::network::{
+use framework_runtime::network::{
     Capability, CredentialGrant, ParticipantKind, Peer, PeerConfig, Server, ServerConfig,
     protocol::{Kind, op, primitive, tuple, types},
 };
-use framework_runtime_core::{PreparedWorld, Value, WorldPackageLimits, WorldState, WorldStore};
+use framework_runtime::{PreparedWorld, Value, WorldPackageLimits, WorldState, WorldStore};
 use std::{
     io::{self, Write},
     time::Duration,

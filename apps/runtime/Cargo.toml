@@ -1,5 +1,5 @@
 [package]
-name = "framework-runtime-core"
+name = "framework-runtime"
 description = "Authoritative world state, public network host and standalone Framework runtime"
 version.workspace = true
 edition.workspace = true
@@ -11,7 +11,7 @@ name = "framework-runtime"
 path = "src/main.rs"
 
 [dependencies]
-framework-schema = { path = "../schema" }
+framework-schema = { path = "../../crates/schema" }
 thiserror.workspace = true
 sha2.workspace = true
 serde.workspace = true

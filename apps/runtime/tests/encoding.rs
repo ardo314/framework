@@ -1,4 +1,4 @@
-use framework_runtime_core::{EncodingError, EncodingLimits, Value, World, WorldId, WorldStore};
+use framework_runtime::{EncodingError, EncodingLimits, Value, World, WorldId, WorldStore};
 use framework_schema::{MemberKind, SchemaSource, ValueType, compile_packages};
 use serde_json::Value as Json;
 

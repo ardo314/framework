@@ -78,7 +78,7 @@ the local driver; reconnect is a fresh authenticated session without restored ca
 registrations or readiness. The current connector supports `ws://`; TLS termination
 and deployment remain host responsibilities.
 
-The loopback [invocation tests](../crates/runtime-core/tests/network/invocations.rs) demonstrate
+The loopback [invocation tests](../apps/runtime/tests/network/invocations.rs) demonstrate
 self calls, nested calls across two plugins, out-of-order results, simultaneous large
 frames, permission/schema validation, replacement, cancellation, deadlines, teardown,
 capacity limits and forged-response fencing. Wire layouts and default host bounds are

@@ -1,8 +1,8 @@
-use framework_runtime_core::network::{
+use framework_runtime::network::{
     Capability, CredentialGrant, ParticipantKind, Server, ServerConfig,
     protocol::{self, Protocol, bytes, list, op, primitive, text, tuple, types},
 };
-use framework_runtime_core::{BlobLimits, BlobStore, Value, WorldStore};
+use framework_runtime::{BlobLimits, BlobStore, Value, WorldStore};
 use futures_util::{SinkExt, StreamExt};
 use http_body_util::{BodyExt, Full};
 use hyper::{Request, StatusCode, client::conn::http1};

@@ -1,11 +1,11 @@
-use framework_runtime_core::{
+use framework_runtime::{
     EncodingLimits, EntityId, InstanceStatus, PersistenceError, SnapshotLimits, Value, WorldState,
     WorldStore,
 };
 use framework_schema::{SchemaSource, compile_packages};
 
 const SCHEMA: &str = "package test:persist@1.0.0; interface api { read: func() -> u32; } behaviour worker implements api; service singleton implements api; system tick; relationship edge; component data { owner: entity-ref, content: blob, value: f64, }";
-fn fixture() -> (WorldStore, framework_runtime_core::WorldId) {
+fn fixture() -> (WorldStore, framework_runtime::WorldId) {
     let mut store = WorldStore::new().unwrap();
     let id = store.create_world().unwrap();
     let world = store.world_mut(id).unwrap();
@@ -196,7 +196,7 @@ impl Drop for Directory {
 
 #[test]
 fn checkpoint_generations_fallback_and_version_compatibility() {
-    use framework_runtime_core::CheckpointStore;
+    use framework_runtime::CheckpointStore;
     use std::fs;
     let directory = Directory::new();
     let (mut worlds, id) = fixture();
@@ -254,7 +254,7 @@ fn checkpoint_generations_fallback_and_version_compatibility() {
 
 #[test]
 fn checkpoint_pins_protect_prior_blob_roots_until_generation_retirement() {
-    use framework_runtime_core::{BlobLimits, BlobStore, CheckpointStore};
+    use framework_runtime::{BlobLimits, BlobStore, CheckpointStore};
     use sha2::{Digest, Sha256};
     let content = Directory::new();
     let disk = Directory::new();
@@ -332,13 +332,13 @@ fn process_exit_during_checkpoint_write_preserves_previous_generation() {
         );
         assert!(directory.0.join(".lock").exists());
         assert!(matches!(
-            framework_runtime_core::CheckpointStore::open(&directory.0, SnapshotLimits::default()),
+            framework_runtime::CheckpointStore::open(&directory.0, SnapshotLimits::default()),
             Err(PersistenceError::Busy)
         ));
         // Child has exited; exclusive ownership is now established by the host.
         std::fs::remove_file(directory.0.join(".lock")).unwrap();
         let checkpoints =
-            framework_runtime_core::CheckpointStore::open(&directory.0, SnapshotLimits::default())
+            framework_runtime::CheckpointStore::open(&directory.0, SnapshotLimits::default())
                 .unwrap();
         assert_eq!(checkpoints.generation(), Some(1));
         let restored = checkpoints.recover().unwrap().unwrap();
@@ -361,8 +361,7 @@ fn checkpoint_crash_helper() {
     let phase = std::env::var("FRAMEWORK_CHECKPOINT_CRASH_PHASE").unwrap();
     let (mut worlds, id) = fixture();
     let mut checkpoints =
-        framework_runtime_core::CheckpointStore::open(&directory, SnapshotLimits::default())
-            .unwrap();
+        framework_runtime::CheckpointStore::open(&directory, SnapshotLimits::default()).unwrap();
     checkpoints
         .save(&worlds.snapshot(SnapshotLimits::default()).unwrap())
         .unwrap();
@@ -463,7 +462,7 @@ fn recovery_recompiles_exact_dependency_sources_and_checks_fingerprints() {
 #[test]
 fn extreme_configured_byte_limit_does_not_overflow_recovery_reads() {
     let directory = Directory::new();
-    let mut checkpoints = framework_runtime_core::CheckpointStore::open(
+    let mut checkpoints = framework_runtime::CheckpointStore::open(
         &directory.0,
         SnapshotLimits {
             max_bytes: usize::MAX,
@@ -480,7 +479,7 @@ fn extreme_configured_byte_limit_does_not_overflow_recovery_reads() {
 
 #[test]
 fn fallback_recovery_can_restore_blob_access_after_live_reference_removal_and_collection() {
-    use framework_runtime_core::{BlobLimits, BlobStore, CheckpointStore};
+    use framework_runtime::{BlobLimits, BlobStore, CheckpointStore};
     use sha2::{Digest, Sha256};
     let content = Directory::new();
     let disk = Directory::new();

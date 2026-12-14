@@ -1,4 +1,4 @@
-use framework_runtime_core::{
+use framework_runtime::{
     EntityFilter, EntityHandle, Error, Presence, Query, QueryDirection, QueryLimits,
     RelationshipMatch, RelationshipStep, Value, WorldId, WorldStore,
 };
@@ -26,7 +26,7 @@ fn setup() -> (WorldStore, WorldId) {
 fn value(x: u32) -> Value {
     Value::Record(BTreeMap::from([("x".into(), Value::U32(x))]))
 }
-fn ids(result: &framework_runtime_core::QueryResult<'_>) -> Vec<EntityHandle> {
+fn ids(result: &framework_runtime::QueryResult<'_>) -> Vec<EntityHandle> {
     result.rows().iter().map(|row| row.entity).collect()
 }
 

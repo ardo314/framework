@@ -480,7 +480,7 @@ async fn self_invoked_streams_deliver_failure_after_items_and_release_the_call()
     writer.fail("source failed".into()).await.unwrap();
     assert_eq!(reader.recv().await.unwrap(), Some(vec![7]));
     assert!(
-        matches!(reader.recv().await, Err(framework_runtime_core::network::StreamError::Ended(reason)) if reason == "source failed")
+        matches!(reader.recv().await, Err(framework_runtime::network::StreamError::Ended(reason)) if reason == "source failed")
     );
     assert!(reader.recv().await.unwrap().is_none());
     assert_eq!(
@@ -523,7 +523,7 @@ async fn global_stream_admission_is_reclaimed_after_eof_and_oversized_items_fail
     assert_eq!(error(&caller, &rejected), "stream_limit");
     assert!(matches!(
         writer.send(vec![0; 9]).await,
-        Err(framework_runtime_core::network::StreamError::Limit)
+        Err(framework_runtime::network::StreamError::Limit)
     ));
     writer.send(vec![7]).await.unwrap();
     writer.close().await.unwrap();
