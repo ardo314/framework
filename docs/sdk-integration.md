@@ -45,7 +45,10 @@ invocation, cancellation, lifecycle, subscription, event, stream and HTTP/blob
 assertions. Scripted faulty-peer tests and shared encoding vectors remain separate
 contract tests. Periodic runtime checkpoints remain enabled. Test consumers retry
 immutable blob reads for at most five seconds when storage returns HTTP 429;
-they do not replay mutations or enclosing invocations.
+they do not replay application mutations or enclosing invocations. The fixture
+seeder also retries its fixed, content-addressed blob PUT for at most five seconds
+after an HTTP 429 rejection or transient disconnect. This retry is safe because it
+reuses identical bytes, digest and world grant. Other HTTP statuses are not retried.
 
 This coverage does not complete issue #26's domain-plugin demonstrations or
 workload measurements. Those requirements remain in the issue.
