@@ -159,17 +159,14 @@ The socket integration suite covers generated/dynamic APIs, nested calls,
 cancellation, bidirectional streams, HTTP values, event/query notifications, capability
 restrictions, stale handles, fingerprint rejection and all 58 shared value vectors.
 
-## Independent package validation
+## Tests and generated binding migration
 
-Run `python sdks/rust/check_independent.py` from the repository. It packs the SDK,
-unpacks it in a temporary directory outside the workspace, verifies that every
-resolved dependency comes from a registry and runs its tests and examples with no
-sibling runtime/compiler sources. The package includes scripted-peer tests and all
-58 shared encoding vectors. Runtime-backed acceptance is separate:
+Run `cargo test -p framework-sdk` for the SDK's scripted-peer tests and all
+58 shared encoding vectors. Runtime-backed acceptance runs with:
 `cargo test -p framework-conformance --test integration`.
 
 Generated SDK bindings now expose `SCHEMA_ROWS: &[SchemaRow]`, containing canonical
-JSON and fingerprints, in place of `SCHEMA_ROWS`. Regenerate older SDK bindings
+JSON and fingerprints, in place of `SCHEMA_SOURCES`. Regenerate older SDK bindings
 with `framework-schema generate-rust-sdk` and pass `generated::SCHEMA_ROWS` to
 `world_with_schemas`. SDK metadata/value/handle types are owned by `framework-sdk`;
 applications must import them from the SDK, rather than core or server crates.
