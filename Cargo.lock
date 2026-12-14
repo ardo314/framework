@@ -151,7 +151,6 @@ dependencies = [
  "axum",
  "bytes",
  "framework-schema",
- "framework-sdk",
  "futures-util",
  "getrandom",
  "http-body-util",

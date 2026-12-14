@@ -1,5 +1,6 @@
-//! Acceptance of the independently running executable through the independent SDK.
-use framework_sdk::{Capability, Client, LifecycleAction, PeerConfig, Value, WorldState};
+//! Runtime-only process lifecycle acceptance; no SDK implementation is imported.
+use framework_runtime::{CheckpointStore, EntityId, SnapshotLimits, Value, WorldState, WorldStore};
+use framework_schema::{SchemaSource, compile_packages};
 use serde_json::{Value as Json, json};
 use std::{
     fs,
@@ -118,28 +119,6 @@ impl Drop for Process {
         let _ = self.child.wait();
     }
 }
-async fn client(
-    url: &str,
-    token: &str,
-    caps: &[Capability],
-    origin: Option<String>,
-) -> (
-    Client,
-    tokio::sync::mpsc::Receiver<framework_sdk::Diagnostic>,
-) {
-    Client::connect(
-        url,
-        token,
-        caps,
-        PeerConfig {
-            origin,
-            io_timeout: Duration::from_secs(2),
-            ..Default::default()
-        },
-    )
-    .await
-    .unwrap()
-}
 async fn health(url: &str) -> String {
     let address = url
         .strip_prefix("ws://")
@@ -161,41 +140,86 @@ async fn health(url: &str) -> String {
 }
 
 #[tokio::test]
-async fn independent_process_serves_native_and_browser_clients_and_recovers_inactive_state() {
-    timeout(Duration::from_secs(30),async {
-        let directory=Directory::new();let mut config=directory.initialize();
-        config["listen"]=json!("127.0.0.1:0");config["network"]["max_sessions"]=json!(2);
-        config["worlds"][0]["schemas"]=json!(["counter.framework"]);
-        fs::write(directory.0.join("counter.framework"),"package test:runtime@1.0.0; component counter { value: u64 } service worker { read: func() -> u64; }").unwrap();
+async fn process_recovers_runtime_checkpoint_and_rejects_world_slot_remapping() {
+    timeout(Duration::from_secs(30), async {
+        let directory = Directory::new();
+        let mut config = directory.initialize();
+        config["listen"] = json!("127.0.0.1:0");
         directory.write(&config);
-        let native=config["credentials"][0]["token"].as_str().unwrap();let browser=config["credentials"][1]["token"].as_str().unwrap();
-        let mut process=Process::start(&directory).await;
+        let mut store = WorldStore::new().unwrap();
+        let id = store.create_world().unwrap();
+        let world = store.world_mut(id).unwrap();
+        let packages = compile_packages(&[SchemaSource {
+            name: "counter",
+            text: "package test:runtime@1.0.0; component counter { value: u64 }",
+        }])
+        .unwrap();
+        world.install_packages(&packages).unwrap();
+        let entity = world.create_entity().unwrap();
+        let component = world.component_type("test:runtime@1.0.0/counter").unwrap();
+        world
+            .set_component(
+                entity,
+                &component,
+                Value::Record(std::collections::BTreeMap::from([(
+                    "value".into(),
+                    Value::U64(147),
+                )])),
+            )
+            .unwrap();
+        world.start().unwrap();
+        assert_eq!(world.state(), WorldState::Running);
+        let data = directory.0.join("framework-data/checkpoints");
+        let mut checkpoints = CheckpointStore::open(&data, SnapshotLimits::default()).unwrap();
+        checkpoints
+            .save(&store.snapshot(SnapshotLimits::default()).unwrap())
+            .unwrap();
+        drop(checkpoints);
+        let mut process = Process::start(&directory).await;
         assert!(health(&process.url).await.starts_with("HTTP/1.1 200"));
-        let caps=[Capability::Read,Capability::Write,Capability::Execute,Capability::Lifecycle,Capability::Invoke];
-        let (plugin,_events)=client(&process.url,native,&caps,None).await;let world=plugin.world(1).await.unwrap();
-        let entity=world.create_entity().await.unwrap();
-        world.set_dynamic(entity,"test:runtime@1.0.0/counter",&Value::Record(std::collections::BTreeMap::from([("value".into(),Value::U64(147))])),None).await.unwrap();
-        world.declare_service("test:runtime@1.0.0/worker").await.unwrap();
-        let _registration=world.register("test:runtime@1.0.0/worker",|_,method,_|async move {assert_eq!(method,"read");Ok(Value::U64(42))}).await.unwrap();
-        world.lifecycle(LifecycleAction::Start).await.unwrap();world.ready().await.unwrap();
-        let (viewer,_browser_events)=client(&process.url,browser,&[Capability::Read,Capability::Invoke],Some("http://127.0.0.1:8080".into())).await;
-        let remote=viewer.world(1).await.unwrap();
-        let call=remote.callable("test:runtime@1.0.0/worker",None).unwrap().call("read",Value::Tuple(vec![]),Duration::from_secs(2)).await.unwrap();assert_eq!(call.value,Value::U64(42));
-        assert!(Client::connect(&process.url,native,&[Capability::Read],PeerConfig::default()).await.is_err());
-        viewer.close().await;plugin.close().await;process.stop().await;
-        assert!(!directory.0.join("framework-data/checkpoints/.lock").exists());
-        let log=fs::read_to_string(directory.0.join("runtime.log")).unwrap();assert!(log.contains("shutdown_complete"));assert!(!log.contains(native));assert!(!log.contains(browser));
-        let mut changed=config.clone();changed["worlds"].as_array_mut().unwrap().push(json!({"schemas":[]}));directory.write(&changed);
-        let rejected=Command::new(env!("CARGO_BIN_EXE_framework-runtime")).arg("--config").arg(directory.config()).output().unwrap();
-        assert!(!rejected.status.success());assert!(String::from_utf8(rejected.stderr).unwrap().contains("recovered world count differs"));directory.write(&config);
-        let mut restored=Process::start(&directory).await;
-        let (fresh,_events)=client(&restored.url,native,&caps,None).await;let recovered=fresh.world(1).await.unwrap();
-        assert_eq!(recovered.lifecycle(LifecycleAction::Inspect).await.unwrap().state,WorldState::Inactive);
-        assert!(matches!(recovered.get_dynamic(entity,"test:runtime@1.0.0/counter").await,Err(framework_sdk::Error::Context)));
-        let address=recovered.entity(entity.id().to_u64()).unwrap();
-        assert_eq!(recovered.get_dynamic(address,"test:runtime@1.0.0/counter").await.unwrap().value,Some(Value::Record(std::collections::BTreeMap::from([("value".into(),Value::U64(147))]))));
-        fresh.close().await;restored.stop().await;
-    }).await.unwrap();
+        process.stop().await;
+        assert!(!data.join(".lock").exists());
+        let log = fs::read_to_string(directory.0.join("runtime.log")).unwrap();
+        assert!(log.contains("shutdown_complete"));
+        for credential in config["credentials"].as_array().unwrap() {
+            assert!(!log.contains(credential["token"].as_str().unwrap()));
+        }
+        let checkpoints = CheckpointStore::open(&data, SnapshotLimits::default()).unwrap();
+        let restored = checkpoints.recover().unwrap().unwrap();
+        let restored_id = restored.worlds().next().unwrap();
+        let world = restored.world(restored_id).unwrap();
+        assert_eq!(world.state(), WorldState::Inactive);
+        let entity = world
+            .entity(EntityId::from_u64(entity.id().to_u64()).unwrap())
+            .unwrap();
+        let component = world.component_type("test:runtime@1.0.0/counter").unwrap();
+        assert_eq!(
+            world.component(entity, &component).unwrap(),
+            Some(&Value::Record(std::collections::BTreeMap::from([(
+                "value".into(),
+                Value::U64(147)
+            )])))
+        );
+        drop(checkpoints);
+        config["worlds"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"schemas":[]}));
+        directory.write(&config);
+        let rejected = Command::new(env!("CARGO_BIN_EXE_framework-runtime"))
+            .arg("--config")
+            .arg(directory.config())
+            .output()
+            .unwrap();
+        assert!(!rejected.status.success());
+        assert!(
+            String::from_utf8(rejected.stderr)
+                .unwrap()
+                .contains("recovered world count differs")
+        );
+    })
+    .await
+    .unwrap();
 }
 
 #[cfg(unix)]
@@ -276,44 +300,4 @@ fn setup_never_overwrites_credentials_and_invalid_configuration_fails_without_ex
             .success()
     );
     assert!(!directory.0.join("framework-data").exists());
-}
-
-#[tokio::test]
-async fn checkpoint_exhaustion_is_observable_and_health_recovers_after_state_is_reduced() {
-    timeout(Duration::from_secs(20), async {
-        let directory = Directory::new();
-        let mut config = directory.initialize();
-        config["listen"] = json!("127.0.0.1:0");
-        config["checkpoint_interval_ms"] = json!(50);
-        config["snapshots"] = json!({"max_entities_per_world":1});
-        directory.write(&config);
-        let mut process = Process::start(&directory).await;
-        let (client, _events) = client(
-            &process.url,
-            config["credentials"][0]["token"].as_str().unwrap(),
-            &[Capability::Read, Capability::Write],
-            None,
-        )
-        .await;
-        let world = client.world(1).await.unwrap();
-        world.create_entity().await.unwrap();
-        let excess = world.create_entity().await.unwrap();
-        loop {
-            if health(&process.url).await.starts_with("HTTP/1.1 503") {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        world.delete_entity(excess).await.unwrap();
-        loop {
-            if health(&process.url).await.starts_with("HTTP/1.1 200") {
-                break;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        client.close().await;
-        process.stop().await;
-    })
-    .await
-    .unwrap();
 }

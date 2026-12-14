@@ -271,6 +271,23 @@ fn prepare(config: &Config, base: &Path) -> Result<Prepared, Error> {
 pub fn event(name: &str, fields: serde_json::Value) {
     eprintln!("{}", json!({"event":name,"fields":fields}));
 }
+
+fn health(closing: bool, status: &PersistenceStatus) -> (StatusCode, Json<serde_json::Value>) {
+    let healthy = !closing && status.last_error.is_none();
+    let code = if healthy {
+        StatusCode::OK
+    } else {
+        StatusCode::SERVICE_UNAVAILABLE
+    };
+    (
+        code,
+        Json(json!({
+            "status": if healthy { "ready" } else { "unhealthy" },
+            "checkpoint_generation": status.generation,
+            "checkpoint_failed": status.last_error.is_some()
+        })),
+    )
+}
 type Shutdown = Pin<Box<dyn Future<Output = Result<(), Error>> + Send>>;
 fn shutdown_signal(stdin: bool) -> Result<Shutdown, Error> {
     if stdin {
@@ -353,22 +370,7 @@ async fn serve(config: Config, base: PathBuf, stdin: bool) -> Result<(), Error> 
         get(move || {
             let closing = health_closing.load(Ordering::Acquire);
             let status = health_progress.borrow().clone();
-            async move {
-                let healthy = !closing && status.last_error.is_none();
-                let code = if healthy {
-                    StatusCode::OK
-                } else {
-                    StatusCode::SERVICE_UNAVAILABLE
-                };
-                (
-                    code,
-                    Json(json!({
-                        "status": if healthy { "ready" } else { "unhealthy" },
-                        "checkpoint_generation": status.generation,
-                        "checkpoint_failed": status.last_error.is_some()
-                    })),
-                )
-            }
+            async move { health(closing, &status) }
         }),
     );
     let (stop, stopping) = oneshot::channel();
@@ -465,4 +467,34 @@ pub async fn main(args: Vec<OsString>) -> Result<(), Error> {
         ))?
         .to_path_buf();
     serve(settings, base, stdin).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn health_contract_reports_checkpoint_failure_and_recovery_without_private_details() {
+        let mut status = PersistenceStatus {
+            generation: Some(7),
+            ..Default::default()
+        };
+        let (code, Json(body)) = health(false, &status);
+        assert_eq!(code, StatusCode::OK);
+        assert_eq!(
+            body,
+            json!({"status":"ready","checkpoint_generation":7,"checkpoint_failed":false})
+        );
+        status.last_error = Some("private-storage-path".into());
+        let (code, Json(body)) = health(false, &status);
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            body,
+            json!({"status":"unhealthy","checkpoint_generation":7,"checkpoint_failed":true})
+        );
+        assert!(!body.to_string().contains("private-storage-path"));
+        status.last_error = None;
+        assert_eq!(health(false, &status).0, StatusCode::OK);
+        assert_eq!(health(true, &status).0, StatusCode::SERVICE_UNAVAILABLE);
+    }
 }

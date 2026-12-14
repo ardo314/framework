@@ -29,7 +29,6 @@ subtle = "2.6.1"
 tokio-tungstenite = { version = "0.29", default-features = false, features = ["connect", "handshake"] }
 
 [dev-dependencies]
-framework-sdk = { path = "../../sdks/rust" }
 tokio = { version = "1.48", features = ["test-util"] }
 serde_json.workspace = true
 

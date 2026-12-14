@@ -4,6 +4,10 @@ The world engine, WebSocket/HTTP host and executable are in `apps/runtime`.
 SDKs and frontend apps communicate with this separate process through the public
 contract. Neither the inspector nor an SDK needs to start a test fixture.
 
+The runtime has no SDK dependencies, including test dependencies. Runtime and SDK
+contract tests run independently against fixed wire/value cases. SDK-to-runtime app
+integration is separate work tracked in issue #26.
+
 From the repository root:
 
 ```sh
