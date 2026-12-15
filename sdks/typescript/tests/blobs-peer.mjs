@@ -1,4 +1,5 @@
 // Installed SDK faults shared by Node and a real browser; no live content is published here.
+import { admitBlobUpload } from "./blob-fixture.mjs";
 export async function runBlobEdges(sdk, cbor, bundle, Sha256) {
   let checks = 0;
   const check = (v, message = "blob peer assertion failed") => { checks++; if (!v) throw Error(message); };
@@ -50,6 +51,38 @@ export async function runBlobEdges(sdk, cbor, bundle, Sha256) {
     http = response;
     for (const maxBlobBytes of [-1n, 1n << 64n, 1, null]) await rejects(() => open({ maxBlobBytes }), sdk.ValueError);
     check(allocations === 0);
+    // Reproduce checkpoint contention at upload admission, using the installed SDK.
+    // The SDK exposes rejection once; fixture setup alone retries before producing bytes.
+    {
+      const [fixtureClient, fixtureWorld] = await open();
+      let admissions = 0, chunks = 0, finishes = 0;
+      http = async (url, options) => {
+        if (options.method === "POST" && !url.endsWith("/finish")) {
+          admissions++;
+          if (admissions <= 2) return new Response(null, { status: 429 });
+        }
+        if (options.method === "PUT") chunks++;
+        if (url.endsWith("/finish")) finishes++;
+        return await response(url, options);
+      };
+      const rejected = await rejects(() => fixtureWorld.blobs.uploadBytes(content), sdk.HttpError);
+      check(rejected.status === 429 && admissions === 1 && chunks === 0 && finishes === 0);
+      await admitBlobUpload(sdk, options => fixtureWorld.blobs.uploadBytes(content, options));
+      check(admissions === 3 && chunks === 1 && finishes === 1);
+      for (const status of [0, 403, 409, 500, 503]) {
+        let attempts = 0;
+        const failure = new sdk.HttpError(status, "fixture failure");
+        const error = await rejects(() => admitBlobUpload(sdk, async () => { attempts++; throw failure; }), sdk.HttpError);
+        check(error === failure && attempts === 1);
+      }
+      let attempts = 0;
+      const expired = await rejects(() => admitBlobUpload(sdk, async options => {
+        if (!(options.timeoutMs > 0 && options.timeoutMs <= 25)) throw Error("fixture deadline was reset");
+        attempts++; throw new sdk.HttpError(429, "busy");
+      }, 25), sdk.HttpError);
+      check(attempts > 0 && expired.status === 429 && expired.message.includes("HTTP 429"));
+      fixtureClient.close(); writes.length = 0; requests.length = 0; http = response;
+    }
     let [client, world, socket] = await open(); let blob = new sdk.Blob(world.scope, await digest(content));
     const actual = await world.blobs.readRange(blob, 0n, 4); check(hex(actual.data) === hex(content) && actual.total === 4n);
     let sourceClosed = false, produced = 0; const expectedDigest = await digest(content), mutable = expectedDigest.slice();
