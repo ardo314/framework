@@ -525,6 +525,50 @@ mod tests {
         .unwrap();
     }
     #[tokio::test]
+    async fn checkpoint_lock_contention_rejects_admission_without_retaining_the_upload() {
+        let (_directory, host, session) = fixture();
+        let digest = bulk::hex(&Sha256::digest(b"test"));
+        let token = "44".repeat(24);
+        let store = host.blobs.as_ref().unwrap().clone();
+        let (locked, acquired) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        // Checkpoint publication holds this same mutex across disk I/O. Synchronize
+        // directly rather than hoping an upload collides with the periodic timer.
+        let checkpoint = tokio::task::spawn_blocking(move || {
+            let _guard = store.lock().unwrap();
+            locked.send(()).unwrap();
+            released.recv().unwrap();
+        });
+        acquired.await.unwrap();
+        let rejected = staged_begin(host.clone(), &session, &digest, &token, 4).await;
+        release.send(()).unwrap();
+        checkpoint.await.unwrap();
+        assert_eq!(rejected.status(), StatusCode::TOO_MANY_REQUESTS);
+        assert_eq!(
+            staged_begin(host.clone(), &session, &digest, &token, 4)
+                .await
+                .status(),
+            StatusCode::CREATED
+        );
+        assert_eq!(
+            staged_chunk(host.clone(), &session, &digest, &token, 0, b"test")
+                .await
+                .status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            finish(
+                State(host.clone()),
+                Path((1, digest, token)),
+                headers(&session, 0)
+            )
+            .await
+            .status(),
+            StatusCode::CREATED
+        );
+        idle(&host).await;
+    }
+    #[tokio::test]
     async fn staged_chunks_commit_atomically_and_verify_integrity_and_exact_offsets() {
         let (_directory, host, session) = fixture();
         let data = vec![0x51; 100_000];

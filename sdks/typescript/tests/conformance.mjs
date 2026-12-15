@@ -1,4 +1,5 @@
 // Combined public APIs against a separate installed-SDK process and independent Rust checker.
+import { admitBlobUpload } from "./blob-fixture.mjs";
 export async function runConformance(sdk, generated, url, token, handle, control) {
   let checks = 0;
   const check = (v, message = "combined SDK conformance failed") => { checks++; if (!v) throw Error(message); };
@@ -22,7 +23,7 @@ export async function runConformance(sdk, generated, url, token, handle, control
     world = await caller.world(handle); const target = new schema.worker.Client(world);
     const payload = Uint8Array.from({ length: 2 * 1024 * 1024 }, (_, i) => (i * 13 + Number(handle)) % 251);
     const entity = await hostWorld.createEntity(); entities.push(entity);
-    const blob = await hostWorld.blobs.uploadBytes(payload);
+    const blob = await admitBlobUpload(sdk, options => hostWorld.blobs.uploadBytes(payload, options));
     const asset = edition => new schema.values.Asset({ entity: world.entity(entity.id), content: new sdk.Blob(world.scope, blob.key), payload, edition });
     // A concrete registration and a running world do not implicitly confer readiness.
     await rejects(() => target.process(asset(0n)).result, sdk.RemoteError, "plugin_not_ready");
@@ -105,7 +106,7 @@ export async function runConformance(sdk, generated, url, token, handle, control
     await rejects(() => target.process(asset(7n)).result, sdk.RemoteError, "plugin_not_ready");
     await control("release"); await control("ready"); await until(async () => (await hostWorld.instances()).reports.every(r => r.status === sdk.PluginState.Ready));
     // Exceed the lifetime scope count with successive complete calls to prove capacity is released.
-    const small = Uint8Array.of(3,5,8), smallBlob = await hostWorld.blobs.uploadBytes(small);
+    const small = Uint8Array.of(3,5,8), smallBlob = await admitBlobUpload(sdk, options => hostWorld.blobs.uploadBytes(small, options));
     for (let n = 0n; n < 36n; n++) {
       const value = new schema.values.Asset({ entity: world.entity(entity.id), content: new sdk.Blob(world.scope, smallBlob.key), payload: small, edition: 100n + n });
       const { scope, result } = await output(target.process(value), value); await consume(scope, result.updates, value.edition); await observe(value.edition);

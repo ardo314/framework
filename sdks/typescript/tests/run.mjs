@@ -151,6 +151,7 @@ try {
   routes.set("/generated-streams.mjs", ["text/javascript", await readFile(new URL("generated-streams.mjs", import.meta.url))]);
   routes.set("/transfers-peer.mjs", ["text/javascript", await readFile(new URL("transfers-peer.mjs", import.meta.url))]);
   routes.set("/blobs-peer.mjs", ["text/javascript", await readFile(new URL("blobs-peer.mjs", import.meta.url))]);
+  routes.set("/blob-fixture.mjs", ["text/javascript", await readFile(new URL("blob-fixture.mjs", import.meta.url))]);
   routes.set("/conformance.mjs", ["text/javascript", await readFile(new URL("conformance.mjs", import.meta.url))]);
   routes.set("/blobs.mjs", ["text/javascript", await readFile(new URL("blobs.mjs", import.meta.url))]);
   routes.set("/transfers.mjs", ["text/javascript", await readFile(new URL("transfers.mjs", import.meta.url))]);
