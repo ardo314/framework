@@ -1,4 +1,4 @@
-"""Exercise freshly generated compiler output against fixtures and the Rust host."""
+"""Exercise freshly generated compiler output against fixtures and the runtime."""
 
 import dataclasses
 import importlib.util
@@ -39,7 +39,7 @@ class GeneratedValuesTests(unittest.TestCase):
         self.types = generated.test_bindings_v1_0_0.values
 
     def test_all_shared_vectors_through_generated_component_and_named_types(self):
-        fixtures = json.loads((ROOT / "conformance/encoding/vectors.json").read_text(encoding="utf-8"))
+        fixtures = json.loads((ROOT / "sdks/python/tests/fixtures/encoding/vectors.json").read_text(encoding="utf-8"))
         fields = generated.SCHEMAS.declaration("t:e@1.0.0/vectors")["members"]
         descriptors = {field["name"]: field["value"] for field in fields}
         baseline = {}
@@ -135,7 +135,7 @@ class GeneratedValuesTests(unittest.TestCase):
             self.types.Names(value=["a"] * 4097).to_dynamic()
 
 
-@unittest.skipUnless(generated and URL, "run tests/run_conformance.py for generated runtime interoperability")
+@unittest.skipUnless(generated and URL, "run tests/run_conformance.py for generated runtime contract tests")
 class GeneratedRuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_typed_components_keep_revisions_and_reject_wrong_fingerprints(self):
         async with await Client.connect(URL, TOKEN) as client:

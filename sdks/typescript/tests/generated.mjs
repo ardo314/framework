@@ -64,19 +64,19 @@ export function runGenerated(sdk, generated, clone, stale, fixtures) {
   fails(() => new names.Value3({ value: 7 }).encode(codec), "generated bigint range mapping");
   fails(() => new types.Mode({ value: "missing" }).encode(codec), "generated enum case validation");
   fails(() => new types.Payload({ value: { case: "number", value: "wrong" } }).encode(codec), "generated variant payload validation");
-  const rust = generated.test_bindings_v1_0_0.values;
-  const rustPoint = new rust.Point({ x: 3, y: 4 });
-  const variant = new rust.Payload({ value: { case: "sample", value: rustPoint } });
-  check(rust.Payload.decode(codec, variant.encode(codec)).value.value instanceof rust.Point, "nominal variant payload");
-  fails(() => new rust.Readings({ value: 1n }).encode(codec), "ordinary stream alias");
-  fails(() => new rust.Batch({ values: [] }).encode(codec), "concealed stream schema even with no handles");
-  fails(() => new rust.Handle({ target: new Entity(new Scope(1n), 1n) }).encode(codec), "generated foreign entity context");
+  const fixture = generated.test_bindings_v1_0_0.values;
+  const rustPoint = new fixture.Point({ x: 3, y: 4 });
+  const variant = new fixture.Payload({ value: { case: "sample", value: rustPoint } });
+  check(fixture.Payload.decode(codec, variant.encode(codec)).value.value instanceof fixture.Point, "nominal variant payload");
+  fails(() => new fixture.Readings({ value: 1n }).encode(codec), "ordinary stream alias");
+  fails(() => new fixture.Batch({ values: [] }).encode(codec), "concealed stream schema even with no handles");
+  fails(() => new fixture.Handle({ target: new Entity(new Scope(1n), 1n) }).encode(codec), "generated foreign entity context");
   fails(() => new names.Wrapped({ point: new Some(new clone.test_typescript_v1_0_0.class_.Point({ x: 1, y: 2 })),
     outcome: new Result(false, "error"), alias: new names.NestedAlias({ value: point }), points: [] }).toDynamic(), "foreign generated module class");
   check(names.Point.decode(codec, new clone.test_typescript_v1_0_0.class_.Point({ x: 1, y: 2 }).encode(codec)) instanceof names.Point, "wire interoperability across generated copies");
   fails(() => new types.Count({ value: 1n }).encode(new ValueCodec(stale.SCHEMAS, scope)), "stale codec fingerprint");
   fails(() => new stale.t_e_v1_0_0.types.Count({ value: 1n }).encode(codec), "stale generated package fingerprint");
-  const values = [], cyclic = new rust.Names({ value: values }); values.push(cyclic);
+  const values = [], cyclic = new fixture.Names({ value: values }); values.push(cyclic);
   fails(() => cyclic.toDynamic(), "cyclic application value bound");
   const malformed = new names.Value3({ value: new Named(types.Count.TYPE_ID, 1n) });
   fails(() => malformed.toDynamic(), "mixed generated/dynamic nominal input");

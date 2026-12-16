@@ -122,7 +122,7 @@ const generatedResult: bigint = await generatedCall.result;
 const wrongResult: bigint = await generatedCall;
 void [wrongHandle, generatedResult, wrongResult];
 
-import { test_python_conformance_v1_0_0 as shared } from "./generated.js";
+import { test_typescript_conformance_v1_0_0 as shared } from "./generated.js";
 const combinedAsset = new shared.values.Asset({ entity: world.entity(1n), content: new Blob(world.scope, new Uint8Array(32)), payload: new Uint8Array(), edition: 1n });
 const combinedCall = new shared.worker.Client(world).process(combinedAsset);
 const combinedOutput: shared.values.Output = await combinedCall.result;

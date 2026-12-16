@@ -1,0 +1,20 @@
+package test:typescript-streams@1.0.0;
+interface values { record reading { value: u64, owner: entity-ref } }
+interface operations {
+    use values.{reading};
+    input: func(data: stream<u64>) -> u64;
+    output: func() -> stream<u64>;
+    failure: func() -> stream<u64>;
+    duplex: func(data: stream<u64>) -> stream<u64>;
+    nested-input: func(data: stream<stream<u64>>) -> u64;
+    nested-output: func() -> stream<stream<u64>>;
+    relay: func(data: stream<reading>) -> stream<reading>;
+    progress: func() -> u64;
+    empty: func() -> option<stream<u64>>;
+    nested: func(data: stream<u64>) -> stream<u64>;
+    self: func(data: stream<u64>) -> stream<u64>;
+}
+service worker implements operations;
+service node-worker implements operations;
+behaviour device implements operations;
+service generated-worker implements test:typescript-stream-values/diamond@1.0.0;

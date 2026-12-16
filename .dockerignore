@@ -8,9 +8,8 @@
 !apps/runtime/**
 !apps/inspector/
 !apps/inspector/**
-!crates/
-!crates/schema/
-!crates/schema/**
+!schema/
+!schema/**
 !sdks/
 !sdks/rust/
 !sdks/rust/Cargo.toml
@@ -18,11 +17,6 @@
 !sdks/rust/src/**
 !sdks/typescript/
 !sdks/typescript/**
-!conformance/
-!conformance/rust/
-!conformance/rust/Cargo.toml
-!conformance/rust/src/
-!conformance/rust/src/**
 **/node_modules
 **/dist
 **/artifacts

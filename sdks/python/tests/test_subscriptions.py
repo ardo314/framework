@@ -1,4 +1,4 @@
-﻿"""Python subscriptions and event sources against the real Rust runtime."""
+﻿"""Python subscriptions and event sources against the runtime runtime."""
 
 import asyncio
 import unittest
@@ -178,7 +178,7 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
             await publisher.publish(6)
             self.assertEqual((await new_feed.next()).sequence, 1)
 
-    async def test_bidirectional_rust_plugin_event_interoperability(self):
+    async def test_bidirectional_fixture_plugin_event_interoperability(self):
         caller = await Client.connect(URL, TOKEN, [Capability.READ, Capability.INVOKE])
         self.addAsyncCleanup(caller.close)
         world = await caller.world(2)

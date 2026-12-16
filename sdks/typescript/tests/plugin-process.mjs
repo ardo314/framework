@@ -1,7 +1,7 @@
 // Runs from the temporary installed package. Only schema contracts are shared.
 import { Client, HttpError, Stream, StreamError, WorldState } from "@framework/world-sdk";
 import { registerStreaming, ready, publish } from "@framework/world-sdk/node";
-import { test_python_conformance_v1_0_0 as schema } from "./compiled/generated.js";
+import { test_typescript_conformance_v1_0_0 as schema } from "./compiled/generated.js";
 const [url, token, handle] = process.argv.slice(2);
 const client = await Client.connect(url, token, { capabilities: [0,1,3,5], maxPending: 1, maxTransfers: 1 });
 const world = await client.world(BigInt(handle)), tasks = new Set(), waiters = new Set(), failures = [];

@@ -1,4 +1,4 @@
-// Combined public APIs against a separate installed-SDK process and independent Rust checker.
+// Combined public APIs against a separate installed-SDK process and fixture checker.
 import { admitBlobUpload } from "./blob-fixture.mjs";
 export async function runConformance(sdk, generated, url, token, handle, control) {
   let checks = 0;
@@ -13,7 +13,7 @@ export async function runConformance(sdk, generated, url, token, handle, control
   const until = async predicate => { const end = performance.now() + 5000; while (!await predicate()) {
     if (performance.now() > end) throw Error("combined state did not settle"); await new Promise(resolve => setTimeout(resolve, 5));
   } };
-  const schema = generated.test_python_conformance_v1_0_0, clients = [], feeds = [], entities = [];
+  const schema = generated.test_typescript_conformance_v1_0_0, clients = [], feeds = [], entities = [];
   let world, controller;
   try {
     controller = await sdk.Client.connect(url, token, { capabilities: [0,1,4,5] }); clients.push(controller);

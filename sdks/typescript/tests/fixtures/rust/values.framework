@@ -1,0 +1,40 @@
+package test:bindings@1.0.0;
+
+interface values {
+    record point { x: f64, y: f64, }
+    type distance = f64;
+    type names = list<string>;
+    type readings = stream<point>;
+    record batch { values: list<readings>, }
+    enum mode { off, on, self, self2 }
+    flags features { read, write, type, self }
+    variant payload { empty, sample(point), problem(string) }
+    record scalars {
+        boolean: bool, a: u8, b: u16, c: u32, d: u64,
+        e: s8, f: s16, g: s32, h: s64, i: f32, j: f64, k: char,
+        pair: tuple<u8, string>, single: tuple<u32>, empty: tuple<>,
+        optional: option<string>, result: result<u32, string>,
+        unit-ok: result<_, string>, unit-error: result<u32, _>, unit: result,
+    }
+    record handle { target: entity-ref, }
+}
+interface sensor-base { enable: func(); }
+interface sensor implements sensor-base {
+    use values.{point, readings};
+    read: func() -> result<point, string>;
+    colors: func(input: stream<string>) -> readings;
+    changed: event<point>;
+    entity-seen: event<entity-ref>;
+}
+behaviour simulated implements sensor {
+    recalibrate: func(offset: s32) -> u64;
+}
+service recorder implements sensor-base { flush: func() -> u64; }
+component state {
+    use values.{point, distance, names, handle};
+    position: point, distance: distance, names: names, handle: handle,
+    entity: entity-ref, data: blob,
+    sensor: behaviour-ref<sensor>, service: service-ref<recorder>,
+}
+system movement;
+relationship parent;

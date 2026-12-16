@@ -1,4 +1,4 @@
-"""Combined generated APIs, independent Rust execution and transient-owner replacement."""
+"""Combined generated APIs, fixture execution and transient-owner replacement."""
 
 import asyncio
 from pathlib import Path
@@ -38,16 +38,16 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
         self.types = generated.test_python_conformance_v1_0_0
         await self.world.declare_service(ROOT + "worker")
 
-    async def plugin(self, world_id=2, *, gate=None, config=Config(), rust=True):
+    async def plugin(self, world_id=2, *, gate=None, config=Config(), fixture=True):
         plugin = await Client.connect(URL, TOKEN, [Capability.READ, Capability.WRITE,
                                                  Capability.INVOKE, Capability.EXECUTE], config=config)
         self.addAsyncCleanup(plugin.close)
         world = plugin.world_with_schemas(world_id, generated.SCHEMAS)
         async def process(ctx, asset):
-            # Persist a root before any host collection; Rust independently checks
+            # Persist a root before any host collection; Fixture owner independently checks
             # these references and writes its own verification component.
             await self.types.asset_state.Value(content=asset.content, edition=asset.edition).set(ctx.world, asset.entity)
-            if rust:
+            if fixture:
                 asset = await self.types.checker.Client(ctx.world).verify(asset=asset)
             deadline = asyncio.get_running_loop().time() + 5
             while True:
@@ -98,7 +98,7 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
             await operation
         self.assertEqual(error.exception.code, code)
 
-    async def test_http_result_with_stream_blob_events_and_rust_state_round_trip(self):
+    async def test_http_result_with_stream_blob_events_and_fixture_state_round_trip(self):
         plugin, local, _ = await self.plugin()
         await local.ready()
         caller = await Client.connect(URL, TOKEN, [Capability.READ, Capability.INVOKE],
@@ -202,7 +202,7 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(world.lifecycle, LifecycleAction.STOP)
         await world.declare_service(ROOT + "worker")
         gate = asyncio.Event()
-        plugin, local, _ = await self.plugin(world_id=1, gate=gate, rust=False)
+        plugin, local, _ = await self.plugin(world_id=1, gate=gate, fixture=False)
         await world.lifecycle(LifecycleAction.START)
         note = await plugin.next_notification()
         await local.report_lifecycle(note.lifecycle_status, PluginState.READY)

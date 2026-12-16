@@ -1,4 +1,4 @@
-// Dynamic Node/browser stream callers against independent Rust handlers.
+// Dynamic Node/browser stream callers against fixture handlers.
 export async function runStreams(sdk, url, token, handle, hostControl, concrete = "test:typescript-streams@1.0.0/worker") {
   let checks = 0;
   const check = (v, message = "stream runtime assertion failed") => { checks++; if (!v) throw new Error(message); };

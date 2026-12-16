@@ -8,7 +8,7 @@ export async function runTransferEdges(sdk, cbor, bundle, native) {
   } };
   const originalSocket = globalThis.WebSocket, originalFetch = globalThis.fetch, clients = [], network = [], staged = new Map();
   const limits = { maxBytes: 4 * 1024 * 1024 }, baseProfile = "framework-value-cbor-v1", profile = baseProfile + "+http-v1";
-  const concrete = "test:typescript-transfers@1.0.0/rust-worker", node = "test:typescript-transfers@1.0.0/node-worker";
+  const concrete = "test:typescript-transfers@1.0.0/fixture-worker", node = "test:typescript-transfers@1.0.0/node-worker";
   const small = Uint8Array.of(7, 9), large = new Uint8Array(600 * 1024), token = new Uint8Array(24).fill(17);
   const canonical = value => JSON.stringify(value, (_, v) => v && typeof v === "object" && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort()) : v);
   const rows = bundle.packages.map(p => [p.schema.package, p.fingerprint, new TextEncoder().encode(canonical(p.schema))]);

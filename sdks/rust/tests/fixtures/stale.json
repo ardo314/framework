@@ -1,0 +1,342 @@
+{
+  "format": "framework-schema-bundle-v0.1",
+  "packages": [
+    {
+      "fingerprint": "sha256:a1914c95bb8d01159e7ee1bdd03c64b65a4f7f1aef0605eea0f4ddfb83acf112",
+      "schema": {
+        "declarations": [
+          {
+            "id": "test:sdk@1.0.0/base",
+            "implements": [],
+            "kind": "interface",
+            "members": [
+              {
+                "kind": "event",
+                "name": "changed",
+                "payload": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              },
+              {
+                "kind": "function",
+                "name": "domain",
+                "parameters": [],
+                "result": {
+                  "kind": "result",
+                  "value": {
+                    "error": {
+                      "kind": "primitive",
+                      "value": "string"
+                    },
+                    "ok": {
+                      "kind": "primitive",
+                      "value": "u64"
+                    }
+                  }
+                }
+              },
+              {
+                "kind": "function",
+                "name": "echo",
+                "parameters": [
+                  {
+                    "name": "data",
+                    "value": {
+                      "kind": "list",
+                      "value": {
+                        "kind": "primitive",
+                        "value": "u8"
+                      }
+                    }
+                  }
+                ],
+                "result": {
+                  "kind": "list",
+                  "value": {
+                    "kind": "primitive",
+                    "value": "u8"
+                  }
+                }
+              },
+              {
+                "kind": "function",
+                "name": "input",
+                "parameters": [
+                  {
+                    "name": "data",
+                    "value": {
+                      "kind": "stream",
+                      "value": {
+                        "kind": "primitive",
+                        "value": "u64"
+                      }
+                    }
+                  }
+                ],
+                "result": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              },
+              {
+                "kind": "function",
+                "name": "nested",
+                "parameters": [],
+                "result": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              },
+              {
+                "kind": "function",
+                "name": "output",
+                "parameters": [],
+                "result": {
+                  "kind": "stream",
+                  "value": {
+                    "kind": "primitive",
+                    "value": "u64"
+                  }
+                }
+              },
+              {
+                "kind": "function",
+                "name": "read",
+                "parameters": [],
+                "result": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              },
+              {
+                "kind": "function",
+                "name": "wait",
+                "parameters": [],
+                "result": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              }
+            ],
+            "name": "base"
+          },
+          {
+            "id": "test:sdk@1.0.0/callables",
+            "implements": [],
+            "kind": "component",
+            "members": [
+              {
+                "kind": "field",
+                "name": "device",
+                "value": {
+                  "kind": "behaviour-ref",
+                  "value": "test:sdk@1.0.0/sensor"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "worker",
+                "value": {
+                  "kind": "service-ref",
+                  "value": "test:sdk@1.0.0/worker"
+                }
+              }
+            ],
+            "name": "callables"
+          },
+          {
+            "id": "test:sdk@1.0.0/counter",
+            "implements": [],
+            "kind": "component",
+            "members": [
+              {
+                "kind": "field",
+                "name": "value",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u32"
+                }
+              }
+            ],
+            "name": "counter"
+          },
+          {
+            "id": "test:sdk@1.0.0/device",
+            "implements": [
+              "test:sdk@1.0.0/sensor"
+            ],
+            "kind": "behaviour",
+            "members": [
+              {
+                "kind": "function",
+                "name": "direct",
+                "parameters": [
+                  {
+                    "name": "value",
+                    "value": {
+                      "kind": "primitive",
+                      "value": "u32"
+                    }
+                  }
+                ],
+                "result": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              }
+            ],
+            "name": "device"
+          },
+          {
+            "id": "test:sdk@1.0.0/references",
+            "implements": [],
+            "kind": "component",
+            "members": [
+              {
+                "kind": "field",
+                "name": "owner",
+                "value": {
+                  "kind": "primitive",
+                  "value": "entity-ref"
+                }
+              },
+              {
+                "kind": "field",
+                "name": "content",
+                "value": {
+                  "kind": "primitive",
+                  "value": "blob"
+                }
+              }
+            ],
+            "name": "references"
+          },
+          {
+            "id": "test:sdk@1.0.0/sensor",
+            "implements": [
+              "test:sdk@1.0.0/base"
+            ],
+            "kind": "interface",
+            "members": [],
+            "name": "sensor"
+          },
+          {
+            "id": "test:sdk@1.0.0/values",
+            "implements": [],
+            "kind": "interface",
+            "members": [
+              {
+                "kind": "alias",
+                "name": "absent-result",
+                "value": {
+                  "kind": "result",
+                  "value": {
+                    "error": null,
+                    "ok": null
+                  }
+                }
+              },
+              {
+                "kind": "alias",
+                "name": "client",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              },
+              {
+                "kind": "alias",
+                "name": "count",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              },
+              {
+                "cases": [
+                  {
+                    "name": "empty",
+                    "payload": null
+                  },
+                  {
+                    "name": "point",
+                    "payload": {
+                      "kind": "named",
+                      "value": "test:sdk@1.0.0/values/point"
+                    }
+                  }
+                ],
+                "kind": "variant",
+                "name": "payload"
+              },
+              {
+                "cases": [
+                  "read",
+                  "write"
+                ],
+                "kind": "flags",
+                "name": "permissions"
+              },
+              {
+                "fields": [
+                  {
+                    "name": "x",
+                    "value": {
+                      "kind": "primitive",
+                      "value": "f64"
+                    }
+                  },
+                  {
+                    "name": "y",
+                    "value": {
+                      "kind": "primitive",
+                      "value": "f64"
+                    }
+                  }
+                ],
+                "kind": "record",
+                "name": "point"
+              },
+              {
+                "cases": [
+                  "idle",
+                  "active"
+                ],
+                "kind": "enum",
+                "name": "status"
+              },
+              {
+                "kind": "alias",
+                "name": "tuple-result",
+                "value": {
+                  "kind": "result",
+                  "value": {
+                    "error": null,
+                    "ok": {
+                      "kind": "tuple",
+                      "value": []
+                    }
+                  }
+                }
+              }
+            ],
+            "name": "values"
+          },
+          {
+            "id": "test:sdk@1.0.0/worker",
+            "implements": [
+              "test:sdk@1.0.0/base"
+            ],
+            "kind": "service",
+            "members": [],
+            "name": "worker"
+          }
+        ],
+        "dependencies": [],
+        "format": "framework-schema-ir-v0.1",
+        "package": "test:sdk@1.0.0"
+      }
+    }
+  ]
+}

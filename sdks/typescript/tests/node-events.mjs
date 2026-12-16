@@ -15,7 +15,7 @@ export async function startEventOwner(sdk, native, generated, url, token, handle
   const waitReady = async () => {
     const deadline = performance.now() + 5000;
     while (!(await world.instances()).reports.every(r => r.status === sdk.PluginState.Ready)) {
-      if (performance.now() > deadline) throw new Error("Rust readiness timed out"); await new Promise(resolve => setTimeout(resolve, 10));
+      if (performance.now() > deadline) throw new Error("fixture readiness timed out"); await new Promise(resolve => setTimeout(resolve, 10));
     }
   };
   return {

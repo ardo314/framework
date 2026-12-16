@@ -40,7 +40,7 @@ fn setup(path: &std::path::Path) -> (WorldStore, WorldId, BlobStore, Vec<u8>) {
         },
         SchemaSource {
             name: "types",
-            text: include_str!("../../../../conformance/schemas/linked/types.framework"),
+            text: include_str!("fixtures/linked/types.framework"),
         },
     ])
     .unwrap();

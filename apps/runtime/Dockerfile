@@ -1,13 +1,11 @@
 FROM rust:1.85-bookworm AS build
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
-COPY crates/schema crates/schema
+COPY schema schema
 COPY apps/runtime apps/runtime
 # Cargo resolves the complete workspace, even when building one package.
 COPY sdks/rust/Cargo.toml sdks/rust/Cargo.toml
 COPY sdks/rust/src sdks/rust/src
-COPY conformance/rust/Cargo.toml conformance/rust/Cargo.toml
-COPY conformance/rust/src conformance/rust/src
 COPY docs/*.md docs/
 RUN cargo build --locked --release -p framework-runtime
 

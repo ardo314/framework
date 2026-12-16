@@ -12,7 +12,7 @@ Each source defines one complete package with an exact SemVer identity, includin
 any prerelease or build metadata. Supply every dependency explicitly:
 
 ```sh
-cargo run -p framework-schema -- link conformance/schemas/linked/types.framework conformance/schemas/linked/api.framework conformance/schemas/linked/device.framework --output bundle.json
+cargo run -p framework-schema -- link schema/tests/fixtures/linked/types.framework schema/tests/fixtures/linked/api.framework schema/tests/fixtures/linked/device.framework --output bundle.json
 ```
 
 Input order is irrelevant. The compiler does not fetch packages or select a nearby
@@ -121,7 +121,7 @@ explicit format/hash version change and review of the golden vectors.
 Each entry contains `schema` and its separate `fingerprint`. It is schema metadata,
 not an encoded world, runtime state snapshot or network value envelope.
 
-The [linked fixtures](../conformance/schemas/linked) contain three source packages,
+The [linked fixtures](../schema/tests/fixtures/linked) contain three source packages,
 their exact canonical byte files and pinned SHA-256 results. Their hashes were also
 verified using Python's independent JSON encoder and `hashlib.sha256` with the formula
 above. Rust tests compare compiler results to those pinned vectors; tests do not

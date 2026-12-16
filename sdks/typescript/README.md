@@ -30,14 +30,14 @@ Run `npm test` for acceptance against a freshly compiled Rust schema bundle and 
 packed, installed npm distribution. Install Chromium with `npx playwright install
 chromium` first. The same suite runs in Node and a real headless browser. An
 installed browser can be selected with `FRAMEWORK_BROWSER_CHANNEL=msedge` (or
-`chrome`). Rust/Cargo is required for generating reflection and running the loopback
-runtime host. Tests cover real Node/browser reads and writes, revision conflicts,
+`chrome`). The runner builds the schema CLI and runtime with Cargo by default. Set
+`FRAMEWORK_SCHEMA_BIN` and `FRAMEWORK_RUNTIME_BIN` to use supplied executables. Tests cover real Node/browser reads and writes, revision conflicts,
 structural/graph queries, ordered optional projections, cross-session/world isolation,
-persistent declarations/lifecycle/diagnostics, schema control with Rust source roundtrips,
+persistent declarations/lifecycle/diagnostics, schema control with schema source roundtrips,
 raw browser execution denial and malformed peer frames.
 
-The combined acceptance suite uses the same conformance schema as Python, a fresh
-installed-SDK Node plugin process and an independent Rust checker. Node and browser
+The combined acceptance suite uses the SDK-local acceptance schema, a fresh
+installed-SDK Node plugin process and a Node fixture checker. Node and browser
 callers combine 2 MiB nominal HTTP values, live streams, blob references, generated
 state and event/query feeds. The runner forcibly terminates the child during a live
 stream, verifies persistent state and continued feed sequencing, and requires explicit

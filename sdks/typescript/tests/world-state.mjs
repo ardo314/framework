@@ -1,4 +1,4 @@
-// Shared Node/browser acceptance against actual persistent instances and Rust execution ownership.
+// Shared Node/browser acceptance against actual persistent instances and fixture execution ownership.
 import { READ_TOKEN } from "./online.mjs";
 const PREFIX = "test:typescript-world@1.0.0/", MARKER = PREFIX + "marker", OWNED_MARKER = PREFIX + "owned-marker";
 const SINGLETON = PREFIX + "singleton", OWNED = PREFIX + "owned", SYSTEM = PREFIX + "processing";

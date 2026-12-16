@@ -1,4 +1,4 @@
-"""Installed SDK against a real Rust HTTP/WebSocket host and independent plugin."""
+"""Installed SDK against a runtime HTTP/WebSocket host and independent plugin."""
 
 import asyncio
 import hashlib
@@ -88,15 +88,15 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
         async def echo(context, value):
             return value
         async def relay(context, value):
-            return await self.schema.rust_worker.Client(context.world).echo(value=value)
+            return await self.schema.fixture_worker.Client(context.world).echo(value=value)
         registration = await self.schema.worker.register(local, dict(echo=echo, relay=relay))
         self.addAsyncCleanup(registration.unregister)
         await local.ready()
         payload = bytes(range(256)) * 8192
         for value in (b"inline", payload):
-            self.assertEqual(await self.schema.rust_worker.Client(self.world).echo(value=value), value)
+            self.assertEqual(await self.schema.fixture_worker.Client(self.world).echo(value=value), value)
             self.assertEqual(await self.schema.worker.Client(self.world).echo(value=value), value)
-            self.assertEqual(await self.schema.rust_worker.Client(self.world).relay(value=value), value)
+            self.assertEqual(await self.schema.fixture_worker.Client(self.world).relay(value=value), value)
             self.assertEqual(await self.world.callable(ROOT + "worker").call("relay", (value,)), value)
         # A legacy caller remains usable for small values and rejects oversize input locally.
         legacy = await Client.connect(URL, TOKEN, [Capability.READ, Capability.INVOKE],

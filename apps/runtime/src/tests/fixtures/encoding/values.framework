@@ -1,0 +1,25 @@
+package t:e@1.0.0;
+interface types {
+    record pair { z: u16, a: string }
+    type count = u64;
+    enum mode { off, on }
+    flags access { z, a, m }
+    variant payload { empty, number(u16) }
+}
+interface sensor;
+behaviour device implements sensor;
+behaviour other;
+service worker implements sensor;
+service other-worker;
+component vectors {
+    use types.{pair, count, mode, access, payload};
+    boolean: bool, u8-value: u8, u16-value: u16, u32-value: u32, u64-value: u64,
+    s8-value: s8, s16-value: s16, s32-value: s32, s64-value: s64,
+    f32-value: f32, f64-value: f64, char-value: char, text: string,
+    bytes: list<u8>, list: list<u16>, tuple: tuple<u8, string>, empty: tuple<>,
+    optional: option<string>, nested: option<option<string>>, result: result<u16, string>, unit: result,
+    optional-unit: option<tuple<>>, tuple-result: result<tuple<>, _>,
+    mode: mode, access: access, payload: payload, pair: pair, count: count,
+    entity: entity-ref, behaviour: behaviour-ref<sensor>, service: service-ref<sensor>, blob: blob,
+}
+component ordered { z: u16, a: string }

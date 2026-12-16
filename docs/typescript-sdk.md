@@ -774,7 +774,7 @@ are created by installing schemas.
 Generate a TypeScript module from the complete explicit dependency set:
 
 ```sh
-cargo run -p framework-schema -- generate-typescript conformance/encoding/values.framework --output bindings.ts
+cargo run -p framework-schema -- generate-typescript apps/runtime/src/tests/fixtures/encoding/values.framework --output bindings.ts
 ```
 
 Compile the generated ESM with TypeScript targeting ES2022 (for example, NodeNext
@@ -846,7 +846,7 @@ Named records/aliases/enums remain ordinary `ValueBinding` classes. For an examp
 using the repository's counter schema:
 
 ```sh
-cargo run -p framework-schema -- generate-typescript conformance/rust/tests/fixtures/sdk.framework --output bindings.ts
+cargo run -p framework-schema -- generate-typescript sdks/rust/tests/fixtures/sdk.framework --output bindings.ts
 ```
 
 ```typescript
@@ -1012,7 +1012,7 @@ Finite invocation bodies use the HTTP transport described below.
 Create a linked compiler bundle with the complete dependency set:
 
 ```sh
-cargo run -p framework-schema -- link conformance/encoding/values.framework --output schemas.json
+cargo run -p framework-schema -- link apps/runtime/src/tests/fixtures/encoding/values.framework --output schemas.json
 ```
 
 Load the parsed bundle in either environment:
@@ -1238,12 +1238,12 @@ stalled producers, empty-chunk starvation, response-body aborts and timeouts. Ru
 tests cover staged offsets, atomic commit, session-bound tokens, quota admission, expiry,
 withdrawal during a stalled chunk and disconnect cleanup alongside the original PUT route.
 
-Combined SDK acceptance reuses `conformance/schemas/python/conformance.framework`
-in fresh TypeScript bindings and an independent Rust SDK plugin connected to the
+Combined SDK acceptance uses `sdks/typescript/tests/fixtures/typescript/conformance.framework`
+in fresh TypeScript bindings and a Node fixture owner connected to the
 standalone runtime. It launches
 `plugin-process.mjs` from the temporary installed npm package, sharing only schema
 contracts. Node/browser callers send 2 MiB nominal assets whose entity/blob references
-are checked against persisted state by Rust. The Node owner reads the complete blob,
+are checked against runtime state by the Node fixture owner. The Node owner reads the complete blob,
 publishes a typed event and returns the large nominal value plus a live stream. Typed
 query/event feeds remain active across a forced process kill and fresh registration;
 the replacement must explicitly report readiness, and old endpoints remain fenced.

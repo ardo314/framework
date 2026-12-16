@@ -148,18 +148,20 @@ is distinct from a durable blob reference. This profile does not select envelope
 encoding, content negotiation, session/world addressing or persistence framing; the
 WebSocket reference defines the implemented session/envelope boundary separately.
 
-## Shared conformance
+## Encoding contract tests
 
-`conformance/encoding/values.framework` and `vectors.json` pin 58 examples. Each vector
+Runtime encoding tests and each SDK own local copies of `values.framework` and
+`vectors.json`, pinning 58 examples. Each vector
 names its component field (the expected schema type), a language-neutral annotated
 logical value and exact encoded hex. Integer strings and float-bit strings are fixture
 notation, not the wire format. The JSON definitions provide field/case order to the
-independent reference checks; Rust tests use the actual compiled schema.
+independent reference checks. SDK tests resolve types from runtime reflection;
+runtime tests use the compiled schema.
 
 ```sh
-cargo test -p framework-runtime --test encoding
-python conformance/encoding/check.py
-node conformance/encoding/check.ts
+cargo test -p framework-runtime tests::encoding
+python sdks/python/tests/fixtures/encoding/check.py
+node sdks/typescript/tests/fixtures/encoding/check.ts
 ```
 
 Python uses only its standard library; Node 24 runs the TypeScript check directly.

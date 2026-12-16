@@ -1,0 +1,18 @@
+package test:typescript-world@1.0.0;
+
+component label { text: string }
+component methods { set: u64, set2: u64, get: u64, remove: u64, query: u64 }
+component empty;
+component counter-copy { value: u64 }
+component wrapped { use test:sdk/values@1.0.0.{count}; value: count, owner: entity-ref }
+relationship parent;
+
+interface root { read: func() -> u64; }
+interface left implements root;
+interface right implements root;
+interface diamond implements left, right;
+behaviour marker implements diamond;
+service singleton implements root;
+service owned implements root;
+behaviour owned-marker implements root;
+system processing;

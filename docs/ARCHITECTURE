@@ -56,12 +56,14 @@ SDK packages do not depend on runtime, transport-server or schema-compiler crate
 including for local metadata storage. Canonical reflection artifacts, exact package
 fingerprints, the value profile and versioned wire protocol define interoperability.
 The runtime likewise does not depend on any SDK, including through test/development
-dependencies. Each implementation tests its contract behavior independently against
-fixed wire/value fixtures. Cross-implementation integration is a separate suite and
-must not introduce dependencies into runtime or SDK package tests.
+dependencies. Each SDK owns its contract tests, including integration tests that
+launch the standalone runtime and exercise its public protocol. An SDK's test suite
+does not require another SDK. Fixture implementations use the SDK being tested;
+the runtime remains the authoritative compatibility boundary. Fixed wire/value cases
+and faulty-peer tests additionally validate encoders and rejection behavior.
 Generated client bindings carry portable contracts rather than requiring the IDL
-compiler in client applications. Cross-implementation tests run as external
-consumers; package unit tests independently verify pinned contract cases.
+compiler in client applications. Compiler and code-generation tests belong to the
+schema package under `schema`, alongside its source.
 
 Rationale: sharing an implementation language must not create privileged in-process
 access or couple a plugin to a particular runtime implementation.

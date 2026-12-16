@@ -56,7 +56,7 @@ def fixture_value(node, scope):
     raise AssertionError(tag)
 
 
-@unittest.skipUnless(URL, "run tests/run_conformance.py for Rust runtime interoperability")
+@unittest.skipUnless(URL, "run tests/run_conformance.py for runtime contract tests")
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.client = await Client.connect(URL, TOKEN)
@@ -64,7 +64,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         self.world = await self.client.world(1)
 
     async def test_shared_vectors_use_reflected_schema_and_independent_codec(self):
-        fixtures = json.loads((ROOT / "conformance/encoding/vectors.json").read_text(encoding="utf-8"))
+        fixtures = json.loads((ROOT / "sdks/python/tests/fixtures/encoding/vectors.json").read_text(encoding="utf-8"))
         fields = {f["name"]: f["value"] for f in self.world.schemas.declaration("t:e@1.0.0/vectors")["members"]}
         for vector in fixtures["vectors"]:
             with self.subTest(vector=vector["name"]):
@@ -133,8 +133,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 await world.set_component(world.entity(1), COUNTER, {"value": 2}, expected=revision)
 
-    async def test_z_python_write_observed_by_rust_sdk(self):
-        # Host checks this through the Rust SDK after the Python suite exits.
+    async def test_z_python_write_observed_by_fixture_sdk(self):
+        # Host checks this through the fixture owner after the Python suite exits.
         entity = self.world.entity(1)
         self.assertEqual((await self.world.get_component(entity, COUNTER)).value, {"value": 42})
         await self.world.set_component(entity, COUNTER, {"value": 18446744073709551615})

@@ -1,0 +1,17 @@
+package framework:geometry@1.0.0;
+
+interface types {
+    use framework:units/scalars@1.0.0.{millimetres, radians};
+
+    record position3 {
+        x: millimetres,
+        y: millimetres,
+        z: millimetres,
+    }
+
+    record rotation-vector3 {
+        x: radians,
+        y: radians,
+        z: radians,
+    }
+}

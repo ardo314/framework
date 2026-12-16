@@ -38,8 +38,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '24'
-      - run: python conformance/encoding/check.py
-      - run: node conformance/encoding/check.ts
+      - run: python sdks/python/tests/fixtures/encoding/check.py
+      - run: node sdks/typescript/tests/fixtures/encoding/check.ts
 
   python-sdk:
     strategy:
