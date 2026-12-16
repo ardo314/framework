@@ -205,7 +205,7 @@ async fn schema_installation_world_operations_and_capability_errors_follow_runti
         let row = protocol::into_tuple(rows[0].clone()).unwrap();
         assert_eq!(row[0], Value::U64(root));
         let cells = protocol::into_list(row[1].clone()).unwrap();
-        assert!(matches!(&cells[0], Value::Option(value) if value.is_some() == !incoming));
+        assert!(matches!(&cells[0], Value::Option(value) if value.is_some() != incoming));
     }
     let read = raw(
         &world,
@@ -361,7 +361,16 @@ async fn durable_blob_http_contract_checks_integrity_ranges_and_session_world_au
         .await
         .unwrap();
     fn hex(bytes: &[u8]) -> String {
-        bytes.iter().map(|b| format!("{b:02x}")).collect()
+        const HEX: &[u8; 16] = b"0123456789abcdef";
+        bytes
+            .iter()
+            .flat_map(|b| {
+                [
+                    char::from(HEX[usize::from(b >> 4)]),
+                    char::from(HEX[usize::from(b & 15)]),
+                ]
+            })
+            .collect()
     }
     let digest = hex(&Sha256::digest(content));
     let session = hex(client.session_id());
