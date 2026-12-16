@@ -1,0 +1,25 @@
+services:
+  runtime:
+    image: framework-runtime:local
+    build:
+      context: .
+      dockerfile: apps/runtime/Dockerfile
+    ports:
+      - "127.0.0.1:7760:7760"
+    volumes:
+      - runtime-data:/data
+    stop_grace_period: 30s
+
+  inspector:
+    image: framework-inspector:local
+    build:
+      context: .
+      dockerfile: apps/inspector/Dockerfile
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      runtime:
+        condition: service_healthy
+
+volumes:
+  runtime-data:

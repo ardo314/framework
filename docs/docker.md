@@ -1,0 +1,82 @@
+# Docker applications
+
+With Docker Engine (or Docker Desktop using Linux containers) and Compose v2 or
+newer, run from the repository root:
+
+```sh
+docker compose up --build -d --wait
+```
+
+Open **http://127.0.0.1:8080**. Enter `ws://127.0.0.1:7760/v1/ws` as the
+runtime endpoint and obtain the browser credential with:
+
+```sh
+docker compose exec runtime jq -r --arg kind browser '.credentials[] | select(.kind == $kind) | .token' /data/runtime.local.json
+```
+
+The first runtime start generates fresh native and browser credentials and an
+empty, inactive world. Configuration is stored privately in
+`/data/runtime.local.json`; checkpoints and blobs are in `/data/framework-data`.
+The named `runtime-data` volume preserves both across container recreation and
+`docker compose down`. Back up that volume to retain configuration and worlds.
+`docker compose down --volumes` deliberately deletes all of this state.
+
+Both images run as unprivileged users. Container listeners bind all interfaces,
+while Compose publishes only on host loopback. The inspector waits for runtime
+health before starting. Its Node server serves assets only; the browser connects
+directly to the published runtime endpoint using the public SDK. The Docker
+service name `runtime` is not a browser endpoint, and the inspector image contains
+no runtime credentials. Use the exact `127.0.0.1` inspector URL above: the generated
+configuration permits `http://127.0.0.1:8080` as its browser origin.
+
+```sh
+docker compose ps
+docker compose logs
+docker compose down
+```
+
+Stopping sends SIGTERM to the runtime and allows 30 seconds for its final
+checkpoint. Abrupt termination can lose changes since the last checkpoint and
+leave an ownership lock; see [runtime recovery](runtime.md) before restarting
+after a crash. Health checks probe `/health` on the runtime and `/` on the inspector.
+
+## Individual images and configuration
+
+Both Dockerfiles use the repository root as their build context:
+
+```sh
+docker build -f apps/runtime/Dockerfile -t framework-runtime:local .
+docker build -f apps/inspector/Dockerfile -t framework-inspector:local .
+docker run --rm -p 127.0.0.1:7760:7760 -v framework-runtime-data:/data framework-runtime:local
+docker run --rm -p 127.0.0.1:8080:8080 framework-inspector:local
+```
+
+Without arguments the runtime initializes missing configuration in `/data`, then
+serves it. Existing configuration is preserved exactly. Explicit arguments use the
+ordinary runtime CLI, bypassing automatic initialization. For example, mount a
+private configuration directory and use
+`framework-runtime:local serve --config /config/runtime.json` after the image
+name. Configure `listen` as `0.0.0.0:7760` and `data_dir` as `/data/framework-data`,
+mount persistent storage at `/data`, and ensure UID 10001 can read configuration
+and write storage. Schema paths must be present in the container. See
+[runtime configuration](runtime.md) for all settings. The default health check
+expects port 7760; override it if you change the internal listener.
+
+To change the browser origin or published ports, edit the persisted configuration's
+`network.allowed_origins` and Compose port mappings together, then restart. The
+inspector accepts its existing `--listen`, `--assets` and `--sdk` options as image
+arguments; retain `--sdk /app/sdk` when overriding its default command.
+
+## Acceptance test
+
+After building the images, install the inspector's test dependencies and Playwright
+Chromium as described in [inspector validation](inspector.md), then run:
+
+```sh
+node apps/inspector/tests/docker.mjs
+```
+
+This test requires free host ports 7760 and 8080. It uses a unique Compose project
+and volume, opens the packaged inspector in a real browser, creates an entity,
+recreates both containers and verifies credentials and world state survive. It
+removes only its own containers and volume on exit.
