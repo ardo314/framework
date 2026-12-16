@@ -1,0 +1,20 @@
+package test:typescript@1.0.0;
+interface class {
+    use demo:types/values@1.0.0.{reading};
+    record linked { reading: reading }
+    type value = u64;
+    type value2 = u64;
+    type uint8-array = u8;
+    type object = u8;
+    type constructor-parameters = u8;
+    record collisions {
+        encode: u64, encode2: u64, to-dynamic: u64, to-dynamic2: u64,
+        constructor: u64, constructor2: u64, default: string,
+    }
+    record annotations { empty: tuple<>, single: tuple<u32>, packed: list<u8> }
+    record point { x: f64, y: f64 }
+    record point-copy { x: f64, y: f64 }
+    type nested-alias = point;
+    record wrapped { point: option<point>, outcome: result<point, string>, alias: nested-alias, points: list<point> }
+}
+component empty;

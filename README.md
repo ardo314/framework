@@ -41,7 +41,7 @@ is required.
 cargo run -p framework-schema -- check examples/schemas/sensors.framework
 cargo run -p framework-schema -- compile examples/schemas/sensors.framework
 cargo run -p framework-schema -- compile examples/schemas/sensors.framework --output schema.json
-cargo run -p framework-schema -- link conformance/schemas/linked/types.framework conformance/schemas/linked/api.framework conformance/schemas/linked/device.framework --output bundle.json
+cargo run -p framework-schema -- link schema/tests/fixtures/linked/types.framework schema/tests/fixtures/linked/api.framework schema/tests/fixtures/linked/device.framework --output bundle.json
 cargo run -p framework-schema -- generate-rust examples/schemas/sensors.framework --output bindings.rs
 ```
 
@@ -73,7 +73,7 @@ The independent clients live in `sdks/rust`, `sdks/python` and `sdks/typescript`
 They communicate through the public protocol and canonical schema contracts. No SDK
 depends on the Rust core; another runtime language can implement the same contract.
 The [Rust SDK guide](docs/rust-sdk.md) covers generated and dynamic world APIs.
-Interoperability fixtures in `conformance/rust` launch the standalone runtime
+SDK integration tests in `sdks/rust/tests` launch the standalone runtime
 executable. See [SDK integration](docs/sdk-integration.md) for all SDK test commands.
 
 ## Python SDK

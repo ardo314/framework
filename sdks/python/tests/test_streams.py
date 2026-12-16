@@ -272,7 +272,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             await scope.sender(1)
         registration.active = False
 
-    async def test_real_rust_input_output_and_python_rust_python_duplex(self):
+    async def test_runtime_input_output_and_python_fixture_python_duplex(self):
         plugin = await Client.connect(URL, TOKEN, [Capability.EXECUTE])
         self.addAsyncCleanup(plugin.close)
         local = plugin.world_with_schemas(2, generated.SCHEMAS)
@@ -282,19 +282,19 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         caller = await Client.connect(URL, TOKEN, [Capability.INVOKE])
         self.addAsyncCleanup(caller.close)
         world = caller.world_with_schemas(2, generated.SCHEMAS)
-        rust = self.types.rust_worker.Client(world)
-        async with await rust.start_call('sum', (1,)) as call:
+        fixture = self.types.fixture_worker.Client(world)
+        async with await fixture.start_call('sum', (1,)) as call:
             scope = await call.streams()
             sender = await scope.sender(1)
             for n in range(10):
                 await sender.send(n)
             await sender.close()
             self.assertEqual(await call.wait(), 45)
-        async with await rust.start_call('output', (10,)) as call:
+        async with await fixture.start_call('output', (10,)) as call:
             scope = await call.streams()
             receiver = await scope.receiver(await call.wait())
             self.assertEqual([x async for x in receiver], list(range(10)))
-        async with await rust.start_call('duplex', (1,)) as call:
+        async with await fixture.start_call('duplex', (1,)) as call:
             scope = await call.streams()
             receiver = await scope.receiver(await call.wait())
             sender = await scope.sender(1)

@@ -39,7 +39,7 @@ asyncio.run(main())
 Generate a Python module from the complete, explicitly supplied dependency set:
 
 ```sh
-cargo run -p framework-schema -- generate-python conformance/rust/tests/fixtures/sdk.framework --output bindings.py
+cargo run -p framework-schema -- generate-python sdks/python/tests/fixtures/sdk.framework --output bindings.py
 ```
 
 Output is deterministic and uses LF on every platform. Without `--output`, source
@@ -351,7 +351,7 @@ Unregistration blocks new calls while streams on the connected admitted owner ca
 finish. A completed handler's driver acknowledges subsequent cancellation. Reconnect
 creates fresh contexts with no stream replay/resumption; old endpoint objects remain
 terminal. Forward values across invocations through new channels, as demonstrated by
-the independent Rust bridge in the conformance suite.
+the Python fixture bridge in the conformance suite.
 
 Local `Config` defaults are 128 stream scopes, 256 endpoint entries, 16 total declared
 handles per invocation, receiver window eight and eight concurrent stream requests
@@ -612,9 +612,9 @@ python sdks/python/tests/run_conformance.py
 ```
 
 The runner builds and launches the standalone `framework-runtime` executable and
-an independent Rust SDK plugin, generates fresh Python bindings with the schema
+a Python fixture owner, generates fresh Python bindings with the schema
 compiler, runs the installed Python package's tests, and checks a
-Python-written `u64::MAX` with the Rust SDK. See [SDK integration](sdk-integration.md)
+Python-written `u64::MAX` with the Python fixture owner. See [SDK integration](sdk-integration.md)
 for the process boundary and reproducible commands. Tests cover all 58
 shared vectors using actual reflected schemas, truncated/malformed CBOR, exact
 nominal/world identities, component mutations, revision conflicts, capability
@@ -625,7 +625,7 @@ fingerprint rejection. CI runs on Windows/Linux with Python 3.11 and
 3.14. World/query coverage includes optional typed projections, filters, directed
 paths, declaration diagnostics, lifecycle/report scoping, schema install/refresh,
 capability denials, server result limits and malformed operation replies.
-Execution coverage includes generated/dynamic calls, Python/Rust nested execution,
+Execution coverage includes generated/dynamic calls, Python fixture nested execution,
 domain results, cancellation/deadlines, capacity, malformed dispatch, registration
 cleanup, unregister/replacement, disconnect/reconnect, pause/stop and renewed readiness.
 The Python SDK acceptance scope and merge status are tracked in
@@ -641,18 +641,18 @@ Stream acceptance covers input/output/duplex/self/nested channels, generated nom
 items through alias/option/record shapes, ordered failure after items, credit stalls
 with cancellation at full ordinary admission, interrupted sends and receives, exclusive
 endpoint claims, EOF acknowledgement, owner loss, pause/deadline/disconnect, malformed
-scope/key/credit/sequence/payload frames and real Python/Rust nested duplex bridging.
+scope/key/credit/sequence/payload frames and real Python fixture nested duplex bridging.
 
-HTTP acceptance covers generated/dynamic 2 MiB arguments/results, Python/Rust nested
+HTTP acceptance covers generated/dynamic 2 MiB arguments/results, Python fixture nested
 round trips, inline-only negotiation, incremental blob uploads/ranges/empty content,
 capability and world/connection fencing, integrity failure and disconnect cleanup.
 Adversarial peer tests exercise malformed references, length/hash/status/redirect
 failures, cancelled upload withdrawal before request ID allocation, bounded slow
 downloads with live controls, and dispatch ordering/cancellation during preparation.
 
-Combined conformance uses a separate Python plugin process and an independent Rust
-SDK implementation connected to the same loopback host. Python persists a blob root,
-Rust verifies the decoded nominal entity/blob references against world state and writes
+Combined conformance uses a separate Python plugin process and a Python fixture
+implementation connected to the same loopback host. Python persists a blob root,
+The fixture owner verifies the decoded nominal entity/blob references against world state and writes
 a verification component, and Python returns a 2 MiB nominal result containing a live
 output stream. Typed query and event feeds observe the mutations and publication while
 the call progresses. Repeated calls under a one-scope/one-stream-request configuration

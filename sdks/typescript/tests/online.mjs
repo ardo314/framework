@@ -1,4 +1,4 @@
-// The same installed-package acceptance runs against the Rust host in Node and a browser.
+// The same installed-package acceptance runs against the runtime in Node and a browser.
 export const NATIVE_TOKEN = "typescript-conformance-native-credential-000001";
 export const BROWSER_TOKEN = "typescript-conformance-browser-credential-00001";
 export const READ_TOKEN = "typescript-conformance-read-credential-00000001";

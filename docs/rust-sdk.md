@@ -6,5 +6,5 @@ APIs, canonical reflection, execution, streams and tests.
 
 The Rust, Python and TypeScript SDKs implement the public contract independently
 of the core. Rust SDK applications do not need the runtime or schema compiler.
-Acceptance fixtures in `conformance/rust` launch the standalone runtime executable.
+Integration tests in `sdks/rust/tests` launch the standalone runtime executable.
 See [SDK integration](sdk-integration.md) for build and test commands.

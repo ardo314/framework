@@ -419,11 +419,11 @@ fn recovery_recompiles_exact_dependency_sources_and_checks_fingerprints() {
     let sources = [
         SchemaSource {
             name: "types",
-            text: include_str!("../../../../conformance/schemas/linked/types.framework"),
+            text: include_str!("fixtures/linked/types.framework"),
         },
         SchemaSource {
             name: "api",
-            text: include_str!("../../../../conformance/schemas/linked/api.framework"),
+            text: include_str!("fixtures/linked/api.framework"),
         },
     ];
     let packages = compile_packages(&sources).unwrap();

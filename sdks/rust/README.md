@@ -167,7 +167,7 @@ standalone runtime executable runs with:
 
 ```sh
 cargo build -p framework-runtime --bin framework-runtime --locked
-cargo test -p framework-conformance --test integration --locked
+cargo test -p framework-sdk --test integration --locked
 ```
 
 See [SDK integration](../../docs/sdk-integration.md) for process supervision,

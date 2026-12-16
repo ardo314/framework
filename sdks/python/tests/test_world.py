@@ -184,7 +184,7 @@ class WorldTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(result.rows), 128)
 
     async def test_schema_installation_refresh_and_atomic_failure(self):
-        source = "package test:python-installed@1.0.0; component payload { value: u64 }"
+        source = "// private-schema-comment\npackage test:python-installed@1.0.0; component payload { value: u64 }"
         async with await Client.connect(URL, TOKEN, [Capability.INSTALL_SCHEMA]) as installer:
             local = installer.world_with_schemas(1, generated.SCHEMAS)
             await local.install_schemas([source])
@@ -210,6 +210,34 @@ class WorldTests(unittest.IsolatedAsyncioTestCase):
                 await local.install_schemas([])
         await self.world.refresh_schemas()
         self.assertNotIn("rejected:partial@1.0.0", self.world.schemas.packages)
+
+    async def test_schema_sources_round_trip_exact_fingerprints_and_require_read(self):
+        import json
+        import os
+        from pathlib import Path
+        import tempfile
+        rows = await self.world._request(33, [])
+        expected = sorted((name, self.world.schemas.fingerprint(name)) for name in self.world.schemas.packages)
+        self.assertEqual(sorted((name, fingerprint) for name, fingerprint, _ in rows), expected)
+        with tempfile.TemporaryDirectory(prefix="framework-python-source-") as directory:
+            inputs = []
+            for index, (_, _, source) in enumerate(rows):
+                self.assertIsInstance(source, bytes)
+                self.assertNotIn(b"private-schema-comment", source)
+                path = Path(directory) / f"schema-{index}.framework"
+                path.write_bytes(source)
+                inputs.append(str(path))
+            compiler = await asyncio.create_subprocess_exec(os.environ["FRAMEWORK_SCHEMA_BIN"], "link", *inputs,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+            output, error = await asyncio.wait_for(compiler.communicate(), 15)
+            self.assertEqual(compiler.returncode, 0, error.decode())
+            bundle = json.loads(output)
+            self.assertEqual(sorted((p["schema"]["package"], p["fingerprint"]) for p in bundle["packages"]), expected)
+        async with await Client.connect(URL, TOKEN, [Capability.WRITE]) as writer:
+            local = writer.world_with_schemas(1, generated.SCHEMAS)
+            with self.assertRaises(RemoteError) as error:
+                await local._request(33, [])
+            self.assertEqual(error.exception.code, "forbidden")
 
     async def test_lifecycle_reports_notifications_generations_and_connection_scopes(self):
         async with await Client.connect(URL, TOKEN, [Capability.READ, Capability.WRITE, Capability.LIFECYCLE]) as controller:

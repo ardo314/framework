@@ -1,4 +1,4 @@
-// Node and browser clients against the Rust durable store and independent Rust uploads.
+// Node and browser clients against the Rust durable store and fixture uploads.
 export async function runBlobs(sdk, generated, url, token, handle) {
   let checks = 0;
   const check = (v, message = "blob acceptance failed") => { checks++; if (!v) throw Error(message); };
@@ -26,7 +26,7 @@ export async function runBlobs(sdk, generated, url, token, handle) {
     const world = await client.world(handle), other = await client.world(handle === 1n ? 2n : 1n);
     const seeded = Uint8Array.from({ length: 2 * 1024 * 1024 }, (_, i) => i % 251), seed = new sdk.Blob(world.scope, await hash(seeded));
     const ranges = await consume(() => world.blobs.read(seed)); check(ranges.length === 32 && ranges.every(c => c.length === 65536));
-    check(ranges.every((c, i) => same(c, seeded.subarray(i * 65536, (i + 1) * 65536))), "independent Rust upload content");
+    check(ranges.every((c, i) => same(c, seeded.subarray(i * 65536, (i + 1) * 65536))), "fixture upload content");
     const source = Array.from({ length: 33 }, (_, i) => new Uint8Array(65536).fill((i + Number(handle)) % 256));
     const payload = new Uint8Array(33 * 65536); source.forEach((v, i) => payload.set(v, i * 65536)); let produced = 0;
     async function* chunks() { for (const chunk of source) { await world.lifecycle(); produced++; yield chunk; } }

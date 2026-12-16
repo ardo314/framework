@@ -74,7 +74,7 @@ with Rodrigues' formula, preserving millimetres. It runs locally without a serve
 
 ```sh
 cargo run -p framework-sdk --example standard_geometry
-cargo test -p framework-conformance --test integration standard_geometry
+cargo test -p framework-sdk --test integration standard_geometry
 ```
 
 The example rotates `(100, 0, 0)` mm by `(0, 0, pi/2)` radians and prints approximately
@@ -103,7 +103,7 @@ bindings are regenerated and compared in the SDK acceptance tests:
 
 ```sh
 cargo run -p framework-schema -- generate-rust-sdk schemas/standard/names.framework --output sdks/rust/examples/standard/names_bindings.rs
-cargo test -p framework-conformance --test integration standard_name
+cargo test -p framework-sdk --test integration standard_name
 ```
 
 The runtime tests also compile this example's helper and exercise explicit package

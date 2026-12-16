@@ -132,17 +132,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "framework-conformance"
-version = "0.1.0"
-dependencies = [
- "framework-schema",
- "framework-sdk",
- "serde_json",
- "sha2",
- "tokio",
-]
-
-[[package]]
 name = "framework-runtime"
 version = "0.1.0"
 dependencies = [

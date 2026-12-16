@@ -128,7 +128,7 @@ Each implements `Event<H>` with its owner, payload type and schema member name.
 Inherited events keep the original interface's marker/identity; they are not copied
 or renamed into child interfaces. Publishing, subscription and delivery are SDK work.
 
-The fixtures under [conformance/schemas/rust](../conformance/schemas/rust) exercise
+The fixtures under [schema/tests/fixtures/rust](../schema/tests/fixtures/rust) exercise
 scalar and resource-dependent values, stateless calls, domain/framework errors,
 streams, event payloads, and references retaining their world and concrete identity.
 Tests compile generated source with `rustc -D warnings`, run generated-code fixture

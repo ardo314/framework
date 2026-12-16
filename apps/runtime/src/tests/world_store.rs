@@ -2,7 +2,7 @@ use crate::{Error, Value, ValueError, ValueErrorKind as Kind, WorldId, WorldLimi
 use framework_schema::{CompiledPackages, DeclarationKind, SchemaSource, compile_packages};
 use std::collections::{BTreeMap, BTreeSet};
 
-const SCHEMA: &str = include_str!("../../../../conformance/schemas/world/store.framework");
+const SCHEMA: &str = include_str!("fixtures/world/store.framework");
 const PREFIX: &str = "test:world@1.0.0";
 
 fn compile(sources: &[&str]) -> CompiledPackages {

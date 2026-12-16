@@ -19,21 +19,21 @@ export async function runInvocation(sdk, generated, url, token, handle) {
   let entity, world;
   try {
     world = await client.world(handle); entity = await world.createEntity();
-    const rust = new schema.rust_worker.Client(world), node = new schema.node_worker.Client(world);
-    check(await rust.read() === 42n && await node.read() === 41n);
-    check(await world.callable(EXEC + "rust-worker").call("sum", [3n, 4n]) === 7n);
+    const fixture = new schema.fixture_worker.Client(world), node = new schema.node_worker.Client(world);
+    check(await fixture.read() === 42n && await node.read() === 41n);
+    check(await world.callable(EXEC + "fixture-worker").call("sum", [3n, 4n]) === 7n);
     const value = new schema.values.Reading({ value: 9007199254740993n, owner: entity });
-    const rustEcho = await rust.echo(value), nodeEcho = await node.echo(value);
+    const rustEcho = await fixture.echo(value), nodeEcho = await node.echo(value);
     check(rustEcho instanceof schema.values.Reading && rustEcho.owner.scope === world.scope && rustEcho.value === value.value);
     check(nodeEcho instanceof schema.values.Reading && nodeEcho.value === value.value + 1n);
-    const count = await rust.alias(new schema.values.Count({ value: (1n << 64n) - 1n }));
+    const count = await fixture.alias(new schema.values.Count({ value: (1n << 64n) - 1n }));
     check(count instanceof schema.values.Count && count.value === (1n << 64n) - 1n);
-    check((await rust.domain()).ok === false && (await node.domain()).value === "node-domain");
+    check((await fixture.domain()).ok === false && (await node.domain()).value === "node-domain");
     check(await node.unit() === undefined);
-    check(await node.nested() === 85n, "Node/Rust/nested Node dispatch must keep reading");
+    check(await node.nested() === 85n, "Node/fixture/nested Node dispatch must keep reading");
     const error = await rejects(() => node.fail(), sdk.RemoteError, "implementation_error");
     check(!error.message.includes("fixture-secret"));
-    await rejects(() => rust.sum(1, 2n), sdk.ValueError);
+    await rejects(() => fixture.sum(1, 2n), sdk.ValueError);
     await rejects(() => world.callable(EXEC + "node-worker", entity), sdk.ValueError);
     await rejects(() => world.callable(EXEC + "node-device"), sdk.ValueError);
     await rejects(() => world.callable("test:sdk@1.0.0/counter"), sdk.ValueError);
@@ -41,7 +41,7 @@ export async function runInvocation(sdk, generated, url, token, handle) {
     await rejects(() => new generated.test_sdk_v1_0_0.worker.Client(world).input(1n), sdk.ValueError);
     const reader = await sdk.Client.connect(url, READ_TOKEN, { capabilities: [0, 5] }); clients.push(reader);
     const readWorld = await reader.world(1n);
-    await rejects(() => new schema.rust_worker.Client(readWorld).read(), sdk.RemoteError, "forbidden");
+    await rejects(() => new schema.fixture_worker.Client(readWorld).read(), sdk.RemoteError, "forbidden");
     const abort = new AbortController();
     const waiting = node.wait({ signal: abort.signal }); abort.abort();
     await rejects(() => waiting, sdk.CancelledError);

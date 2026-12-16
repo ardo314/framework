@@ -1,0 +1,24 @@
+package test:sdk@1.0.0;
+interface values {
+    record point { x: f64, y: f64, }
+    type count = u64; type client = u64; type tuple-result = result<tuple<>, _>; type absent-result = result;
+    enum status { idle, active }
+    flags permissions { read, write }
+    variant payload { empty, point(point) }
+}
+component counter { value: u64, }
+component references { owner: entity-ref, content: blob, }
+component callables { device: behaviour-ref<sensor>, worker: service-ref<worker>, }
+interface base {
+    read: func() -> u64;
+    echo: func(data: list<u8>) -> list<u8>;
+    domain: func() -> result<u64, string>;
+    nested: func() -> u64;
+    wait: func() -> u64;
+    input: func(data: stream<u64>) -> u64;
+    output: func() -> stream<u64>;
+    changed: event<u64>;
+}
+interface sensor implements base;
+behaviour device implements sensor { direct: func(value: u64) -> u64; }
+service worker implements base;

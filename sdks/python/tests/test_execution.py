@@ -1,4 +1,4 @@
-"""Inline Python execution, cancellation, ownership and Rust interoperability."""
+"""Inline Python execution, cancellation, ownership and runtime contract."""
 
 import asyncio
 import gc
@@ -14,7 +14,7 @@ from test_runtime import TOKEN, URL
 ROOT = "test:python-execution@1.0.0/"
 WORKER = ROOT + "worker"
 DEVICE = ROOT + "device"
-RUST = ROOT + "rust-worker"
+RUST = ROOT + "fixture-worker"
 
 
 def handlers(value=7, *, started=None, finish=None):
@@ -126,7 +126,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             self.world.callable(self.schema.derived.TYPE_ID)
 
-    async def test_python_to_rust_and_rust_to_python_nested_calls_without_read(self):
+    async def test_python_to_fixture_and_fixture_to_python_nested_calls_without_read(self):
         plugin, local = await self.plugin(world_id=2)
         async with await Client.connect(URL, TOKEN, [Capability.READ, Capability.WRITE, Capability.INVOKE]) as client:
             world = await client.world(2)
@@ -134,11 +134,11 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
             registration = await self.schema.worker.register(local, handlers(91))
             self.addAsyncCleanup(registration.unregister)
             await local.ready()  # Running request is supplied by registration's reply.
-            rust = self.schema.rust_worker.Client(world)
-            self.assertEqual(await rust.read(), 42)
-            self.assertEqual(await rust.echo(value=b"rust"), b"rust")
-            self.assertEqual(await rust.domain(), Result(False, "rust-domain"))
-            self.assertEqual(await rust.nested(), 91)  # Python -> Rust -> Python
+            fixture = self.schema.fixture_worker.Client(world)
+            self.assertEqual(await fixture.read(), 42)
+            self.assertEqual(await fixture.echo(value=b"fixture"), b"fixture")
+            self.assertEqual(await fixture.domain(), Result(False, "fixture-domain"))
+            self.assertEqual(await fixture.nested(), 91)  # caller -> fixture -> implementation
 
     async def test_cancellation_deadline_local_timeout_and_wait_withdrawal(self):
         started, finished = asyncio.Event(), asyncio.Event()

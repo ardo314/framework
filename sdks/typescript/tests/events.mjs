@@ -45,8 +45,8 @@ export async function runEvents(sdk, generated, clone, stale, url, token, handle
     event = await next(counted); check(event.payload instanceof generated.test_sdk_v1_0_0.values.Count && event.payload.value === 9007199254740993n); await counted.close();
     const device = await track(schema.base.Events.Changed.source(world, schema.device.TYPE_ID, world.entity(BigInt(entity))));
     await control("device", "17"); check((await next(device)).payload.value === 17n); await device.close();
-    const rust = await track(schema.diamond.Events.Tick.source(world, schema.rust_emitter.TYPE_ID));
-    await new schema.rust_emitter.Client(world).emit(99n); check((await next(rust)).payload === 99n); await rust.close();
+    const fixture = await track(schema.diamond.Events.Tick.source(world, schema.fixture_emitter.TYPE_ID));
+    await new schema.fixture_emitter.Client(world).emit(99n); check((await next(fixture)).payload === 99n); await fixture.close();
     check(!!(await control("bytes", "20000")).error, "host event payload limit remains authoritative");
     check((await control("bytes", "300000")).invalid === true, "local publication also bounds event payloads");
     await control("pause"); check((await control("publish")).error === "world_inactive");

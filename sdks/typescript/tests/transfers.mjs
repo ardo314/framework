@@ -14,12 +14,12 @@ export async function runTransfers(sdk, generated, url, token, handle) {
     while (!(await world.instances()).reports.every(r => r.status === sdk.PluginState.Ready)) {
       if (performance.now() > deadline) throw Error("HTTP owner not ready"); await new Promise(resolve => setTimeout(resolve, 10));
     }
-    const rust = new schema.rust_worker.Client(world), node = new schema.node_worker.Client(world);
+    const fixture = new schema.fixture_worker.Client(world), node = new schema.node_worker.Client(world);
     const same = (left, right) => left instanceof Uint8Array && left.length === right.length && left.every((v, i) => v === right[i]);
     const small = Uint8Array.of(0, 127, 255), large = Uint8Array.from({ length: 2 * 1024 * 1024 }, (_, i) => i % 251);
-    for (const owner of [rust, node]) check(same(await owner.echo(small), small));
+    for (const owner of [fixture, node]) check(same(await owner.echo(small), small));
     check(requests.length === 0, "small invocation bodies must remain inline");
-    for (const owner of [rust, node]) {
+    for (const owner of [fixture, node]) {
       check(same(await owner.echo(large), large));
       check(same(await owner.relay(large), large));
       check(same(await owner.large(), large));
@@ -30,14 +30,14 @@ export async function runTransfers(sdk, generated, url, token, handle) {
     check(same(await world.callable(schema.node_worker.TYPE_ID).call("echo", [large]), large));
     check(requests.includes("PUT") && requests.includes("GET"));
     const pending = node.echo(large); await world.lifecycle(); check(same(await pending, large), "controls progress during HTTP work");
-    for (const owner of [rust, node]) {
+    for (const owner of [fixture, node]) {
       const controller = new AbortController(), call = owner.wait(large, { signal: controller.signal });
       setTimeout(() => controller.abort(), 50); await rejects(() => call, sdk.CancelledError);
       await rejects(() => owner.wait(large, { deadlineMs: 100, timeoutMs: 2000 }), sdk.RemoteError, "deadline_exceeded");
       check(same(await owner.echo(small), small));
     }
     const legacy = await sdk.Client.connect(url, token, { capabilities: [0, 5], httpTransfers: false }); clients.push(legacy);
-    const old = await legacy.world(handle), legacyRust = new schema.rust_worker.Client(old);
+    const old = await legacy.world(handle), legacyRust = new schema.fixture_worker.Client(old);
     check(same(await legacyRust.echo(small), small));
     await rejects(() => legacyRust.echo(large), sdk.ValueError);
     await rejects(() => legacyRust.large(), sdk.RemoteError, "result_limit");
@@ -61,7 +61,7 @@ export async function startTransferOwner(sdk, native, generated, url, token, han
     await world.declareService(contract.TYPE_ID);
     await native.register(world, contract.CONTRACT, {
       echo: (_context, value) => value, nominal: (_context, value) => value,
-      relay: (context, value) => new schema.rust_worker.Client(context.world).echo(value),
+      relay: (context, value) => new schema.fixture_worker.Client(context.world).echo(value),
       large: () => Uint8Array.from({ length: 2 * 1024 * 1024 }, (_, i) => i % 251),
       wait: async context => { await new Promise(resolve => {
         if (context.signal.aborted) resolve(); else context.signal.addEventListener("abort", resolve, { once: true });

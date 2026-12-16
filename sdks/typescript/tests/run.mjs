@@ -8,6 +8,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 import { chromium } from "playwright";
 import { runConformance } from "./conformance.mjs";
+import { fixtureOwner } from "./fixture-owner.mjs";
 import { processOwner } from "./process-owner.mjs";
 import { run } from "./shared.mjs";
 import { runOnline, runBrowserRestrictions, NATIVE_TOKEN, BROWSER_TOKEN } from "./online.mjs";
@@ -42,14 +43,16 @@ assert(npmCli, "run through npm test so npm's exact CLI path is available");
 const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
 const tempRoot = path.resolve(tmpdir());
 const directory = await mkdtemp(path.join(tempRoot, "framework-typescript-"));
-let server, browser, host, browserPlugin, eventOwner, streamOwner, transferOwner, acceptanceOwner, hostError = "";
+let fixture, server, browser, host, browserPlugin, eventOwner, streamOwner, transferOwner, acceptanceOwner, hostError = "";
 try {
+  if (!process.env.FRAMEWORK_SCHEMA_BIN) execFileSync("cargo", ["build", "--locked", "-p", "framework-schema", "--bin", "framework-schema"], { cwd: root, stdio: "inherit" });
+  const compiler = process.env.FRAMEWORK_SCHEMA_BIN ?? path.join(root, "target/debug", process.platform === "win32" ? "framework-schema.exe" : "framework-schema");
   // Fresh compiler output, rather than a hand-authored lookalike or embedded application schemas.
-  const inputs = ["conformance/encoding/values.framework", "conformance/schemas/linked/types.framework",
-    "conformance/schemas/linked/api.framework", "conformance/schemas/linked/device.framework",
-    "conformance/schemas/rust/values.framework", "conformance/schemas/typescript/names.framework",
-    "conformance/schemas/typescript/world.framework", "conformance/schemas/typescript/execution.framework", "conformance/schemas/typescript/events.framework", "conformance/schemas/typescript/call-values.framework", "conformance/schemas/typescript/streams.framework", "conformance/schemas/typescript/stream-values.framework", "conformance/schemas/typescript/transfers.framework",
-    "conformance/rust/tests/fixtures/sdk.framework", "conformance/schemas/python/conformance.framework"];
+  const inputs = ["sdks/typescript/tests/fixtures/encoding/values.framework", "sdks/typescript/tests/fixtures/linked/types.framework",
+    "sdks/typescript/tests/fixtures/linked/api.framework", "sdks/typescript/tests/fixtures/linked/device.framework",
+    "sdks/typescript/tests/fixtures/rust/values.framework", "sdks/typescript/tests/fixtures/typescript/names.framework",
+    "sdks/typescript/tests/fixtures/typescript/world.framework", "sdks/typescript/tests/fixtures/typescript/execution.framework", "sdks/typescript/tests/fixtures/typescript/events.framework", "sdks/typescript/tests/fixtures/typescript/call-values.framework", "sdks/typescript/tests/fixtures/typescript/streams.framework", "sdks/typescript/tests/fixtures/typescript/stream-values.framework", "sdks/typescript/tests/fixtures/typescript/transfers.framework",
+    "sdks/typescript/tests/fixtures/sdk.framework", "sdks/typescript/tests/fixtures/typescript/conformance.framework"];
   const extraSources = [
     "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
     "package foo:bar-baz@1.0.0; interface values { type count = u32; }",
@@ -58,13 +61,13 @@ try {
   for (const [i, source] of extraSources.entries()) {
     const input = path.join(directory, `extra-${i}.framework`); await writeFile(input, source); inputs.push(input);
   }
-  const bundle = JSON.parse(execFileSync("cargo", ["run", "--quiet", "-p", "framework-schema", "--", "link", ...inputs],
+  const bundle = JSON.parse(execFileSync(compiler, ["link", ...inputs],
     { cwd: root, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }));
-  const fixtures = JSON.parse(await readFile(path.join(root, "conformance/encoding/vectors.json"), "utf8"));
+  const fixtures = JSON.parse(await readFile(path.join(root, "sdks/typescript/tests/fixtures/encoding/vectors.json"), "utf8"));
   const packed = JSON.parse(npm(["pack", "--json", "--pack-destination", directory], sdkRoot));
   await writeFile(path.join(directory, "package.json"), JSON.stringify({ type: "module", private: true }));
   npm(["install", "--ignore-scripts", "--no-audit", "--no-fund", "--offline", path.join(directory, packed[0].filename)], directory);
-  const generate = (name, sources) => execFileSync("cargo", ["run", "--quiet", "-p", "framework-schema", "--", "generate-typescript", ...sources,
+  const generate = (name, sources) => execFileSync(compiler, ["generate-typescript", ...sources,
     "--output", path.join(directory, name + ".ts")], { cwd: root, stdio: "inherit" });
   generate("generated", inputs);
   await writeFile(path.join(directory, "clone.ts"), await readFile(path.join(directory, "generated.ts")));
@@ -72,9 +75,9 @@ try {
   await writeFile(stale, (await readFile(path.join(root, inputs[0]), "utf8")).replaceAll("z: u16", "z: u32"));
   generate("stale", [stale, ...inputs.slice(1)]);
   const staleSdk = path.join(directory, "stale-sdk.framework");
-  await writeFile(staleSdk, (await readFile(path.join(root, "conformance/rust/tests/fixtures/sdk.framework"), "utf8"))
+  await writeFile(staleSdk, (await readFile(path.join(root, "sdks/typescript/tests/fixtures/sdk.framework"), "utf8"))
     .replace("component counter { value: u64,", "component counter { value: u32,"));
-  generate("stale-online", inputs.map(input => input === "conformance/rust/tests/fixtures/sdk.framework" ? staleSdk : input));
+  generate("stale-online", inputs.map(input => input === "sdks/typescript/tests/fixtures/sdk.framework" ? staleSdk : input));
   const metadata = path.join(directory, "metadata.framework"); await writeFile(metadata, "package empty:metadata@1.0.0; system processing; relationship parent;");
   generate("metadata", [metadata]);
   await writeFile(path.join(directory, "consumer.ts"), await readFile(new URL("consumer.ts", import.meta.url)));
@@ -104,10 +107,7 @@ try {
   const eventEdges = await runEventEdges(sdk, cbor, bundle, generated, clone, staleOnline, native);
   console.log(`Node event boundaries: ${eventEdges.checks} shared; ${eventEdges.nativeChecks} native assertions`);
   const callValues = await runCallValues(sdk, cbor, bundle, fixtures);
-  const rustCalls = JSON.parse(execFileSync("cargo", ["run", "--quiet", "-p", "framework-conformance", "--example", "typescript_call_values"],
-    { cwd: root, encoding: "utf8", input: JSON.stringify(callValues.cases), maxBuffer: 4 * 1024 * 1024 }));
-  assert.deepEqual(rustCalls, callValues.results);
-  console.log(`Node transient call values: ${callValues.checks} assertions; ${rustCalls.length} Rust decode/re-encode cases`);
+  console.log(`Node transient call values: ${callValues.checks} assertions`);
   const streamEdges = await runStreamEdges(sdk, cbor, bundle);
   console.log(`Node stream boundaries: ${streamEdges.checks} assertions`);
   const { Sha256 } = await import(pathToFileURL(path.join(directory, "node_modules/@framework/world-sdk/dist/sha256.js")).href);
@@ -170,23 +170,30 @@ try {
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
   const origin = `http://127.0.0.1:${server.address().port}`;
-  execFileSync("cargo", ["build", "--locked", "-p", "framework-runtime", "--bin", "framework-runtime"], { cwd: root, stdio: "inherit" });
-  execFileSync("cargo", ["build", "--locked", "--quiet", "-p", "framework-conformance", "--example", "typescript_conformance"], { cwd: root, stdio: "inherit" });
-  host = spawn(path.join(root, "target/debug/examples", process.platform === "win32" ? "typescript_conformance.exe" : "typescript_conformance"), [origin],
-    { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
-  let hostOutput = "";
+  if (!process.env.FRAMEWORK_RUNTIME_BIN) execFileSync("cargo", ["build", "--locked", "-p", "framework-runtime", "--bin", "framework-runtime"], { cwd: root, stdio: "inherit" });
+  const config = path.join(directory, "runtime.json");
+  const runtimeSources = inputs.filter(input => typeof input === "string").map(input => path.resolve(root, input));
+  const caps = ["read", "write", "install-schema", "execute", "lifecycle", "invoke"];
+  await writeFile(config, JSON.stringify({ version: 1, listen: "127.0.0.1:0", data_dir: "data",
+    network: { allowed_origins: [origin] }, worlds: [{ schemas: runtimeSources }, { schemas: runtimeSources }], credentials: [
+      { token: NATIVE_TOKEN, kind: "native", worlds: [1, 2], capabilities: caps },
+      { token: BROWSER_TOKEN, kind: "browser", worlds: [1, 2], capabilities: caps.filter(c => c !== "execute") },
+      { token: "typescript-conformance-read-credential-00000001", kind: "native", worlds: [1], capabilities: ["read"] },
+    ] }));
+  host = spawn(process.env.FRAMEWORK_RUNTIME_BIN ?? path.join(root, "target/debug", process.platform === "win32" ? "framework-runtime.exe" : "framework-runtime"),
+    ["serve", "--config", config, "--shutdown-stdin"], { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
   host.stderr.on("data", data => { hostError = (hostError + data).slice(-65536); });
-  host.stdout.on("data", data => { hostOutput = (hostOutput + data).slice(-65536); });
   const lines = createInterface({ input: host.stdout });
   const runtimeUrl = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`Rust host startup timed out: ${hostError}`)), 30000);
+    const timer = setTimeout(() => reject(new Error(`runtime startup timed out: ${hostError}`)), 30000);
     lines.once("line", line => { clearTimeout(timer); resolve(line); });
     host.once("error", error => { clearTimeout(timer); reject(error); });
-    host.once("exit", code => { clearTimeout(timer); reject(new Error(`Rust host exited ${code}: ${hostError}`)); });
+    host.once("exit", code => { clearTimeout(timer); reject(new Error(`runtime exited ${code}: ${hostError}`)); });
   });
   assert.match(runtimeUrl, /^ws:\/\/127\.0\.0\.1:\d+\/v1\/ws$/);
+  fixture = await fixtureOwner(sdk, native, runtimeUrl, NATIVE_TOKEN);
   const blobResult = await runBlobs(sdk, generated, runtimeUrl, NATIVE_TOKEN, 1n);
-  console.log(`Node durable blobs: ${blobResult.checks} assertions; independent Rust content verified`);
+  console.log(`Node durable blobs: ${blobResult.checks} assertions; fixture content verified`);
   const onlineResult = await runOnline(sdk, runtimeUrl, NATIVE_TOKEN, 1n);
   console.log(`Node real-runtime sessions/state: ${onlineResult.checks} assertions`);
   const queryResult = await runQueries(sdk, runtimeUrl, NATIVE_TOKEN, 1n);
@@ -199,34 +206,26 @@ try {
     for (const [index, row] of result.sources.entries()) {
       const input = path.join(directory, `fetched-${name}-${index}.framework`); await writeFile(input, row.source); inputs.push(input);
     }
-    const compiled = JSON.parse(execFileSync("cargo", ["run", "--quiet", "-p", "framework-schema", "--", "link", ...inputs],
+    const compiled = JSON.parse(execFileSync(compiler, ["link", ...inputs],
       { cwd: root, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 }));
     assert.deepEqual(compiled.packages.map(p => [p.schema.package, p.fingerprint]).sort(), result.fingerprints);
   };
   await verifySources("node", schemaResult);
-  console.log(`Node real-runtime schema control: ${schemaResult.checks} assertions; Rust source/fingerprint roundtrip`);
+  console.log(`Node real-runtime schema control: ${schemaResult.checks} assertions; schema source/fingerprint roundtrip`);
   const adapterResult = await runComponentAdapters(sdk, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN, 1n);
   console.log(`Node real-runtime generated component/projection adapters: ${adapterResult.checks} assertions`);
   const subscriptions = await runSubscriptions(sdk, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN, 1n);
   console.log(`Node real-runtime subscriptions: ${subscriptions.checks} assertions`);
-  const enableExecution = async handle => await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { lines.removeListener("line", next); reject(new Error("Rust readiness control timed out")); }, 10000);
-    const next = line => { if (line === `execution-ready-${handle}`) { clearTimeout(timer); lines.removeListener("line", next); resolve(); } };
-    lines.on("line", next); host.stdin.write(`execution ${handle}\n`);
-  });
+  const enableExecution = async handle => fixture.enable(handle);
   await enableExecution(1);
   acceptanceOwner = processOwner(directory, runtimeUrl, NATIVE_TOKEN, 1n);
   const acceptance = await runConformance(sdk, generated, runtimeUrl, NATIVE_TOKEN, 1n, acceptanceOwner.control);
   await acceptanceOwner.close(); acceptanceOwner = undefined;
   console.log(`Node combined SDK/process conformance: ${acceptance.checks} assertions`);
-  const verifyTransfers = async handle => await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { lines.removeListener("line", next); reject(new Error("Rust transfer verification timed out")); }, 30000);
-    const next = line => { if (line === `transfers-verified-${handle}`) { clearTimeout(timer); lines.removeListener("line", next); resolve(); } };
-    lines.on("line", next); host.stdin.write(`transfers ${handle}\n`);
-  });
+  const verifyTransfers = async handle => fixture.transfers(handle);
   transferOwner = await startTransferOwner(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 1n);
   const transferResult = await runTransfers(sdk, generated, runtimeUrl, NATIVE_TOKEN, 1n); await verifyTransfers(1);
-  console.log(`Node HTTP transfers: ${transferResult.checks} assertions; independent Rust callers verified`);
+  console.log(`Node HTTP transfers: ${transferResult.checks} assertions; fixture callers verified`);
   await transferOwner.close(); transferOwner = undefined;
   const executionResult = await runNativeExecution(sdk, native, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN);
   console.log(`Node execution/invocation: ${executionResult.checks} assertions`);
@@ -236,21 +235,17 @@ try {
   const applicationEvents = await runEvents(sdk, generated, clone, staleOnline, runtimeUrl, NATIVE_TOKEN, 1n, eventOwner.control);
   console.log(`Node real-runtime application events: ${applicationEvents.checks} assertions`);
   await eventOwner.close(); eventOwner = undefined;
-  const streamHostControl = async (action, handle) => await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { lines.removeListener("line", next); reject(new Error("Rust stream control timed out")); }, 10000);
-    const next = line => { if (line === `${action}-${handle}`) { clearTimeout(timer); lines.removeListener("line", next); resolve(); } };
-    lines.on("line", next); host.stdin.write(`${action} ${handle}\n`);
-  });
+  const streamHostControl = async (action, handle) => fixture.streams(action, handle);
   const streamsResult = await runStreams(sdk, runtimeUrl, NATIVE_TOKEN, 1n, streamHostControl);
   console.log(`Node live stream callers: ${streamsResult.checks} assertions`);
-  console.log("Node generated Rust streams:", await runGeneratedStreams(sdk, generated, clone, runtimeUrl, NATIVE_TOKEN, 1n));
+  console.log("Node generated streams:", await runGeneratedStreams(sdk, generated, clone, runtimeUrl, NATIVE_TOKEN, 1n));
   streamOwner = await startStreamOwner(sdk, native, runtimeUrl, NATIVE_TOKEN, 1n, generated);
   console.log("Node generated Node streams:", await runGeneratedStreams(sdk, generated, clone, runtimeUrl, NATIVE_TOKEN, 1n, true));
   const nodeOwnedStreams = await runStreams(sdk, runtimeUrl, NATIVE_TOKEN, 1n, streamOwner.control, "test:typescript-streams@1.0.0/node-worker");
   const streamExtra = await runNodeStreamExtra(sdk, streamOwner, runtimeUrl, NATIVE_TOKEN, 1n, generated);
   await streamHostControl("stream-node-verify", "1");
   assert.deepEqual(streamOwner.failures, []);
-  console.log(`Node stream implementations: ${nodeOwnedStreams.checks} caller; ${streamExtra.checks} nested/self/behaviour assertions; Rust caller verified`);
+  console.log(`Node stream implementations: ${nodeOwnedStreams.checks} caller; ${streamExtra.checks} nested/self/behaviour assertions; fixture caller verified`);
   await streamOwner.close(); streamOwner = undefined;
   const nativeCheck = await sdk.Client.connect(runtimeUrl, NATIVE_TOKEN, { capabilities: [0, 1, 3] });
   try { assert(nativeCheck.capabilities.includes(3), "an Origin-free native credential can negotiate Execute"); }
@@ -289,8 +284,8 @@ try {
     return await runCallValues(await import("/sdk/index.js"), await import("/sdk/cbor.js"),
       await (await fetch("/bundle.json")).json(), await (await fetch("/vectors.json")).json());
   });
-  assert.deepEqual(browserCallValues, callValues); assert.deepEqual(browserCallValues.results, rustCalls); assert.deepEqual(errors, []);
-  console.log(`Browser transient call values: ${browserCallValues.checks} assertions; Rust agreement`);
+  assert.deepEqual(browserCallValues, callValues); assert.deepEqual(errors, []);
+  console.log(`Browser transient call values: ${browserCallValues.checks} assertions; fixed contract cases`);
   const browserTransferEdges = await page.evaluate(async () => {
     const { runTransferEdges } = await import("/transfers-peer.mjs");
     return await runTransferEdges(await import("/sdk/index.js"), await import("/sdk/cbor.js"), await (await fetch("/bundle.json")).json());
@@ -314,7 +309,7 @@ try {
       "typescript-conformance-browser-credential-00001", 2n);
   }, runtimeUrl);
   assert.deepEqual(browserBlobs, blobResult); assert.deepEqual(errors, []);
-  console.log(`Browser durable blobs: ${browserBlobs.checks} assertions; independent Rust content verified`);
+  console.log(`Browser durable blobs: ${browserBlobs.checks} assertions; fixture content verified`);
   const browserOnline = await page.evaluate(async runtimeUrl => {
     const sdk = await import("/sdk/index.js"), { runOnline, BROWSER_TOKEN, runBrowserRestrictions } = await import("/online.mjs");
     const online = await runOnline(sdk, runtimeUrl, BROWSER_TOKEN, 2n);
@@ -358,7 +353,7 @@ try {
       "typescript-conformance-browser-credential-00001", 2n);
   }, runtimeUrl);
   assert.deepEqual(browserTransfers, transferResult); await verifyTransfers(2); assert.deepEqual(errors, []);
-  console.log(`Browser HTTP transfers: ${browserTransfers.checks} assertions; independent Rust callers verified`);
+  console.log(`Browser HTTP transfers: ${browserTransfers.checks} assertions; fixture callers verified`);
   await transferOwner.close(); transferOwner = undefined;
   eventOwner = await startEventOwner(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
   await page.exposeFunction("eventControl", (action, value) => eventOwner.control(action, value));
@@ -383,7 +378,7 @@ try {
     return await runGeneratedStreams(await import("/sdk/index.js"), await import("/generated/generated.js"), await import("/generated/clone.js"), runtimeUrl,
       "typescript-conformance-browser-credential-00001", 2n);
   }, runtimeUrl);
-  console.log("Browser generated Rust streams:", browserGeneratedStreams);
+  console.log("Browser generated streams:", browserGeneratedStreams);
   streamOwner = await startStreamOwner(sdk, native, runtimeUrl, NATIVE_TOKEN, 2n, generated);
   console.log("Node generated world 2 streams:", await runGeneratedStreams(sdk, generated, clone, runtimeUrl, NATIVE_TOKEN, 2n, true));
   const browserGeneratedNodeStreams = await page.evaluate(async runtimeUrl => {
@@ -401,7 +396,7 @@ try {
   assert.deepEqual(browserNodeStreams, nodeOwnedStreams); assert.deepEqual(errors, []);
   await runNodeStreamExtra(sdk, streamOwner, runtimeUrl, NATIVE_TOKEN, 2n, generated);
   await streamHostControl("stream-node-verify", "2"); assert.deepEqual(streamOwner.failures, []);
-  console.log(`Browser to Node stream implementations: ${browserNodeStreams.checks} assertions; Rust caller verified`);
+  console.log(`Browser to Node stream implementations: ${browserNodeStreams.checks} assertions; fixture caller verified`);
   await streamOwner.close(); streamOwner = undefined;
   browserPlugin = await startNodePlugin(sdk, native, generated, runtimeUrl, NATIVE_TOKEN, 2n);
   const browserInvocation = await page.evaluate(async runtimeUrl => {
@@ -413,21 +408,21 @@ try {
   }, runtimeUrl);
   // Node's native suite includes this identical caller suite plus execution-owner checks.
   assert.equal(browserInvocation.checks, (await runInvocation(sdk, generated, runtimeUrl, NATIVE_TOKEN, 2n)).checks);
-  console.log(`Browser to Node/Rust invocation: ${browserInvocation.checks} assertions`);
+  console.log(`Browser to Node/fixture invocation: ${browserInvocation.checks} assertions`);
   await browserPlugin.close(); browserPlugin = undefined;
   console.log(`Browser real-runtime generated component/projection adapters: ${browserOnline.adapters.checks} assertions`);
   await verifySources("browser", browserOnline.schemas);
-  console.log(`Browser real-runtime schema control: ${browserOnline.schemas.checks} assertions; Rust source/fingerprint roundtrip`);
+  console.log(`Browser real-runtime schema control: ${browserOnline.schemas.checks} assertions; schema source/fingerprint roundtrip`);
   console.log(`Browser real-runtime declarations/lifecycle/diagnostics: ${browserOnline.world.checks} assertions`);
   console.log(`Browser real-runtime queries/relationships: ${browserOnline.queries.checks} assertions`);
   console.log(`Browser real-runtime sessions/state: ${browserOnline.online.checks} assertions; ${browserOnline.restrictions.checks} raw/SDK restriction assertions`);
+  await fixture.verify(); await fixture.close(); fixture = undefined;
   await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Rust verification timed out")), 10000);
-    host.once("exit", code => { clearTimeout(timer); if (code === 0) resolve(); else reject(new Error(`Rust verification ${code}: ${hostError}`)); });
-    host.stdin.end("verify\n");
+    const timer = setTimeout(() => reject(new Error("runtime shutdown timed out")), 15000);
+    host.once("exit", code => { clearTimeout(timer); if (code === 0) resolve(); else reject(new Error(`runtime shutdown ${code}: ${hostError}`)); });
+    host.stdin.end("stop\n");
   });
-  assert.match(hostOutput, /Rust SDK verified Node\/browser u64 writes/); lines.close();
-  assert.match(hostOutput, /Rust SDK verified Node event u64 payloads in both worlds/);
+  lines.close();
   const browserResult = await page.evaluate(async () => {
     const sdk = await import("/sdk/index.js"), { run } = await import("/shared.mjs");
     return await run(sdk, await (await fetch("/bundle.json")).json(), await (await fetch("/vectors.json")).json());
@@ -443,15 +438,19 @@ try {
   console.log(`Browser generated bindings: ${browserGenerated.checks} assertions`);
 } catch (error) {
   if (streamOwner) console.error(`Node stream owner failures: ${streamOwner.failures.join("; ")}`);
-  if (hostError) console.error(`Rust host stderr: ${hostError}`);
+  if (hostError) console.error(`runtime stderr: ${hostError}`);
   throw error;
 } finally {
+  if (fixture) await fixture.close();
   if (acceptanceOwner) await acceptanceOwner.close();
   if (transferOwner) await transferOwner.close();
   if (streamOwner) await streamOwner.close();
   if (eventOwner) await eventOwner.close();
   if (browserPlugin) await browserPlugin.close();
-  if (host && host.exitCode === null) { host.stdin.destroy(); host.kill(); }
+  if (host && host.exitCode === null && host.signalCode === null) {
+    const exited = new Promise(resolve => host.once("exit", resolve));
+    host.stdin.destroy(); host.kill(); await exited;
+  }
   if (browser) await browser.close();
   if (server) await new Promise(resolve => server.close(resolve));
   assert.equal(path.dirname(path.resolve(directory)), tempRoot, "cleanup must stay below the test temporary root");

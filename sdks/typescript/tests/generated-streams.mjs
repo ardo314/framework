@@ -1,4 +1,4 @@
-// Fresh generated clients against independent Rust and Node implementations.
+// Fresh generated clients against fixture and Node implementations.
 export async function runGeneratedStreams(sdk, generated, clone, url, token, handle, node = false) {
   let checks = 0;
   const check = (v, message = "generated stream assertion failed") => { checks++; if (!v) throw Error(message); };
