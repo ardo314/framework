@@ -15,7 +15,7 @@ fn sdk_generation_fixture_is_current() {
 fn standard_name_example_uses_current_generated_bindings() {
     let packages = framework_schema::compile_packages(&[framework_schema::SchemaSource {
         name: "names.framework",
-        text: include_str!("../../schemas/standard/names.framework"),
+        text: include_str!("../../examples/schemas/names.framework"),
     }])
     .unwrap();
     assert_eq!(
@@ -38,8 +38,8 @@ fn sdk_reflection_fixture_matches_compiler_artifact() {
 }
 
 const GEOMETRY_SOURCES: &[&str] = &[
-    include_str!("../../schemas/standard/units.framework"),
-    include_str!("../../schemas/standard/geometry.framework"),
+    include_str!("../../examples/schemas/units.framework"),
+    include_str!("../../examples/schemas/geometry.framework"),
     include_str!("../../examples/schemas/spatial-reading.framework"),
 ];
 

@@ -1,6 +1,6 @@
 # Standard schema packages
 
-Standard contracts are ordinary versioned packages under `schemas/standard/`.
+Standard contracts are ordinary versioned packages under `examples/schemas/`.
 Hosts install them explicitly in each world through the normal schema installation
 path. Entity identity and runtime fields remain independent of these packages.
 
@@ -23,10 +23,10 @@ configured value/message limits.
 Compile the package or generate bindings with the existing compiler:
 
 ```sh
-cargo run -p framework-schema -- check schemas/standard/names.framework
-cargo run -p framework-schema -- generate-rust-sdk schemas/standard/names.framework --output out/standard-names.rs
-cargo run -p framework-schema -- generate-python schemas/standard/names.framework --output out/standard_names.py
-cargo run -p framework-schema -- generate-typescript schemas/standard/names.framework --output out/standard-names.ts
+cargo run -p framework-schema -- check examples/schemas/names.framework
+cargo run -p framework-schema -- generate-rust-sdk examples/schemas/names.framework --output out/standard-names.rs
+cargo run -p framework-schema -- generate-python examples/schemas/names.framework --output out/standard_names.py
+cargo run -p framework-schema -- generate-typescript examples/schemas/names.framework --output out/standard-names.ts
 ```
 
 List schema source paths in each configured world's `schemas` array in the
@@ -63,10 +63,10 @@ standard records introduce no intrinsic world coordinate frame or runtime fields
 Supply the complete dependency graph explicitly:
 
 ```sh
-cargo run -p framework-schema -- link schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output out/standard-geometry.json
-cargo run -p framework-schema -- generate-rust-sdk schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output sdks/rust/examples/standard/geometry_bindings.rs
-cargo run -p framework-schema -- generate-python schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output out/standard_geometry.py
-cargo run -p framework-schema -- generate-typescript schemas/standard/units.framework schemas/standard/geometry.framework examples/schemas/spatial-reading.framework --output out/standard-geometry.ts
+cargo run -p framework-schema -- link examples/schemas/units.framework examples/schemas/geometry.framework examples/schemas/spatial-reading.framework --output out/standard-geometry.json
+cargo run -p framework-schema -- generate-rust-sdk examples/schemas/units.framework examples/schemas/geometry.framework examples/schemas/spatial-reading.framework --output sdks/rust/examples/standard/geometry_bindings.rs
+cargo run -p framework-schema -- generate-python examples/schemas/units.framework examples/schemas/geometry.framework examples/schemas/spatial-reading.framework --output out/standard_geometry.py
+cargo run -p framework-schema -- generate-typescript examples/schemas/units.framework examples/schemas/geometry.framework examples/schemas/spatial-reading.framework --output out/standard-geometry.ts
 ```
 
 The Rust `standard_geometry` example applies the rotation vector to a position
@@ -102,7 +102,7 @@ attaches the component through the ordinary SDK operations. The checked-in examp
 bindings are regenerated and compared in the SDK acceptance tests:
 
 ```sh
-cargo run -p framework-schema -- generate-rust-sdk schemas/standard/names.framework --output sdks/rust/examples/standard/names_bindings.rs
+cargo run -p framework-schema -- generate-rust-sdk examples/schemas/names.framework --output sdks/rust/examples/standard/names_bindings.rs
 cargo test -p framework-sdk --test integration standard_name
 ```
 
