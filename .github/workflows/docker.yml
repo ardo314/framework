@@ -1,0 +1,21 @@
+name: Docker applications
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: apps/inspector/package-lock.json
+      - run: npm ci --prefix apps/inspector
+      - run: npx --prefix apps/inspector playwright install --with-deps chromium
+      - run: docker compose config --quiet
+      - run: docker compose build
+      - run: node apps/inspector/tests/docker.mjs

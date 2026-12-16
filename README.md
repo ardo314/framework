@@ -2,6 +2,15 @@
 
 A schema-driven framework for independent plugins and inspectable, portable worlds.
 
+Start the runtime and browser inspector together with Docker:
+
+```sh
+docker compose up --build -d --wait
+```
+
+Open `http://127.0.0.1:8080`. See [Docker setup](docs/docker.md) for the browser
+credential, persistent storage, image builds and configuration.
+
 Architectural decisions are in [docs/ARCHITECTURE](docs/ARCHITECTURE). The complete
 handoff is tracked in [Milestone 1](https://github.com/ardo314/framework/issues/31).
 Each feature issue records its dependencies, acceptance criteria and continuation
