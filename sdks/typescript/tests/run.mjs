@@ -67,7 +67,7 @@ try {
   const fixtures = JSON.parse(await readFile(path.join(root, "sdks/typescript/tests/fixtures/encoding/vectors.json"), "utf8"));
   const packed = JSON.parse(npm(["pack", "--json", "--pack-destination", directory], sdkRoot));
   await writeFile(path.join(directory, "package.json"), JSON.stringify({ type: "module", private: true }));
-  npm(["install", "--ignore-scripts", "--no-audit", "--no-fund", "--offline", path.join(directory, packed[0].filename)], directory);
+  npm(["install", "--ignore-scripts", "--no-audit", "--no-fund", "--offline", "--cache", path.join(directory, "npm-cache"), path.join(directory, packed[0].filename)], directory);
   const generate = (name, sources) => execFileSync(compiler, ["generate-typescript", ...sources,
     "--output", path.join(directory, name + ".ts")], { cwd: root, stdio: "inherit" });
   generate("generated", inputs);

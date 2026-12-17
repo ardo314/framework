@@ -27,12 +27,10 @@
     "test": "npm run build && node tests/run.mjs"
   },
   "devDependencies": {
+    "@nats-io/nats-core": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
     "esbuild": "^0.28.2",
     "playwright": "1.66.0",
     "typescript": "7.0.2"
-  },
-  "dependencies": {
-    "@nats-io/nats-core": "^3.5.0",
-    "@nats-io/transport-node": "^3.5.0"
   }
 }
