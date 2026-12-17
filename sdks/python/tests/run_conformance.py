@@ -50,11 +50,13 @@ async def run(generated):
         "credentials": [
             {"token": TOKEN, "kind": "native", "worlds": [1, 2], "capabilities": ["read", "write", "install-schema", "execute", "lifecycle", "invoke"]},
             {"token": READ_TOKEN, "kind": "native", "worlds": [1], "capabilities": ["read"]}]}), encoding="utf-8")
+    from nats_fixture import configure
+    broker = await configure(runtime_bin, config_path)
     host = await asyncio.create_subprocess_exec(runtime_bin, "serve", "--config", str(config_path), "--shutdown-stdin",
         cwd=ROOT, stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE)
     try:
         url = (await asyncio.wait_for(host.stdout.readline(), 15)).decode().strip()
-        if not url.startswith("ws://127.0.0.1:"):
+        if not url.startswith(("ws://127.0.0.1:", "http://127.0.0.1:")):
             raise RuntimeError("invalid loopback host startup")
         await owner.start(url, TOKEN)
         env = dict(os.environ, FRAMEWORK_TEST_URL=url, FRAMEWORK_BINDINGS_DIR=generated, FRAMEWORK_SCHEMA_BIN=str(compiler_path))
@@ -84,6 +86,9 @@ async def run(generated):
         if host.returncode is None:
             host.kill()
             await host.wait()
+        if broker is not None and broker.returncode is None:
+            broker.kill()
+            await broker.wait()
         runtime_dir.cleanup()
 
 

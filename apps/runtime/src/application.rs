@@ -30,7 +30,7 @@ use tokio::{
     time::timeout,
 };
 
-const USAGE: &str = "framework-runtime [init|serve] [--config FILE] [--shutdown-stdin]\n\ninit creates a local configuration with fresh credentials (never overwrites).\nserve is the default; config defaults to runtime.local.json. Ctrl+C/SIGTERM stops\nthe host and checkpoints state. --shutdown-stdin selects line/EOF shutdown instead\nof console signals for supervised runs.";
+const USAGE: &str = "framework-runtime [init|init-nats|serve|nats-config] [--config FILE] [--shutdown-stdin]\n\ninit creates a local configuration with fresh credentials (never overwrites).\ninit-nats creates a configuration for Core NATS sessions.\nnats-config prints a broker configuration for a runtime with NATS configured.\nserve is the default; config defaults to runtime.local.json. Ctrl+C/SIGTERM stops\nthe host and checkpoints state. --shutdown-stdin selects line/EOF shutdown instead\nof console signals for supervised runs.";
 const CONFIG_BYTES: usize = 1024 * 1024;
 const SCHEMA_BYTES: usize = 16 * 1024 * 1024;
 
@@ -52,6 +52,8 @@ pub enum Error {
     Schema(#[from] framework_schema::PackageError),
     #[error("runtime worker failed")]
     Worker,
+    #[error(transparent)]
+    Nats(#[from] crate::network::nats::Error),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -65,6 +67,8 @@ struct Config {
     credentials: Vec<Credential>,
     #[serde(default)]
     network: ServerConfig,
+    #[serde(default)]
+    nats: Option<crate::network::nats::Config>,
     #[serde(default)]
     snapshots: SnapshotLimits,
     #[serde(default)]
@@ -114,6 +118,14 @@ impl Config {
             ));
         }
         self.network.validate()?;
+        if self.nats.is_none() {
+            return Err(Error::Configuration(
+                "NATS configuration required; see docs/nats.md to migrate an existing configuration",
+            ));
+        }
+        if let Some(nats) = &self.nats {
+            nats.validate()?;
+        }
         for millis in [self.checkpoint_interval_ms, self.shutdown_timeout_ms] {
             if millis == 0 || millis > 3_600_000 {
                 return Err(Error::Configuration(
@@ -185,11 +197,14 @@ fn token() -> Result<String, Error> {
     }
     Ok(token)
 }
-fn initialize(path: &Path) -> Result<(), Error> {
-    let value = json!({"version":1,"listen":"127.0.0.1:7760","data_dir":"framework-data","worlds":[{"schemas":[]}],"credentials":[
+fn initialize(path: &Path, nats: bool) -> Result<(), Error> {
+    let mut value = json!({"version":1,"listen":"127.0.0.1:7760","data_dir":"framework-data","worlds":[{"schemas":[]}],"credentials":[
         {"token":token()?,"kind":"native","worlds":[1],"capabilities":["read","write","install-schema","execute","lifecycle","invoke"]},
         {"token":token()?,"kind":"browser","worlds":[1],"capabilities":["read","write","install-schema","lifecycle","invoke"]}
     ],"network":{"allowed_origins":["http://127.0.0.1:8080"]},"checkpoint_interval_ms":5000,"shutdown_timeout_ms":5000});
+    if nats {
+        value["nats"] = json!({"url":"nats://127.0.0.1:4222","browser_url":"ws://127.0.0.1:9222","service_user":"framework-runtime","service_password":token()?,"issuer_seed":nkeys::KeyPair::new_account().seed().map_err(|_|Error::Configuration("cannot create NATS issuer"))?});
+    }
     let bytes = serde_json::to_vec_pretty(&value)
         .map_err(|_| Error::Configuration("cannot encode initial configuration"))?;
     let mut options = OpenOptions::new();
@@ -349,6 +364,14 @@ async fn serve(config: Config, base: PathBuf, stdin: bool) -> Result<(), Error> 
         )?);
     }
     let server = Server::with_blobs(prepared.store, prepared.blobs, grants, config.network)?;
+    let nats = crate::network::nats::Transport::start(
+        &server,
+        config
+            .nats
+            .ok_or(Error::Configuration("NATS configuration required"))?,
+    )
+    .await?;
+    let mut nats_status = nats.status();
     let persistence = server.start_persistence(
         prepared.checkpoints,
         Duration::from_millis(config.checkpoint_interval_ms),
@@ -371,7 +394,7 @@ async fn serve(config: Config, base: PathBuf, stdin: bool) -> Result<(), Error> 
     let closing = Arc::new(AtomicBool::new(false));
     let health_closing = closing.clone();
     let health_progress = persistence.status();
-    let router = server.router().route(
+    let router = server.http_router().merge(nats.router()).route(
         "/health",
         get(move || {
             let closing = health_closing.load(Ordering::Acquire);
@@ -387,7 +410,7 @@ async fn serve(config: Config, base: PathBuf, stdin: bool) -> Result<(), Error> 
             })
             .await
     });
-    println!("ws://{address}/v1/ws");
+    println!("http://{address}/v2/sessions");
     std::io::stdout().flush()?;
     event(
         "ready",
@@ -396,6 +419,7 @@ async fn serve(config: Config, base: PathBuf, stdin: bool) -> Result<(), Error> 
     let (finished, mut failure) = tokio::select! {
         result=&mut shutdown=>(false,result.err()),
         result=&mut serving=>(true,Some(match result {Ok(Err(e))=>Error::Io(e),_=>Error::Configuration("network listener stopped unexpectedly")})),
+        _=async { if !*nats_status.borrow() { let _ = nats_status.changed().await; } } => (false,Some(Error::Configuration("NATS connection lost; sessions retired"))),
     };
     event("shutdown_started", json!({}));
     closing.store(true, Ordering::Release);
@@ -433,6 +457,8 @@ async fn serve(config: Config, base: PathBuf, stdin: bool) -> Result<(), Error> 
 pub async fn main(args: Vec<OsString>) -> Result<(), Error> {
     let mut path = PathBuf::from("runtime.local.json");
     let mut command = None;
+    let mut broker_config = false;
+    let mut initialize_nats = false;
     let mut stdin = false;
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
@@ -441,8 +467,10 @@ pub async fn main(args: Vec<OsString>) -> Result<(), Error> {
                 println!("{USAGE}");
                 return Ok(());
             }
-            Some("init" | "serve") => {
-                if command.replace(arg == "init").is_some() {
+            Some("init" | "init-nats" | "serve" | "nats-config") => {
+                broker_config = arg == "nats-config";
+                initialize_nats = arg == "init-nats" || arg == "init";
+                if command.replace(arg == "init" || initialize_nats).is_some() {
                     return Err(Error::Configuration("supply only one runtime command"));
                 }
             }
@@ -462,9 +490,20 @@ pub async fn main(args: Vec<OsString>) -> Result<(), Error> {
                 "--shutdown-stdin applies only to serve",
             ));
         }
-        return initialize(&path);
+        return initialize(&path, initialize_nats);
     }
     let settings = config(&path)?;
+    if broker_config {
+        let nats = settings
+            .nats
+            .as_ref()
+            .ok_or(Error::Configuration("NATS is not configured"))?;
+        println!(
+            "{}",
+            crate::network::nats::broker_config(nats, &settings.network)?
+        );
+        return Ok(());
+    }
     let path = std::fs::canonicalize(path)?;
     let base = path
         .parent()

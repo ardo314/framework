@@ -6,7 +6,7 @@ export async function runTransfers(sdk, generated, url, token, handle) {
     try { await action(); } catch (error) { check(error instanceof type, `expected ${type.name}, got ${error}`); if (code) check(error.code === code); return; } throw Error(`expected ${type.name}`);
   };
   const schema = generated.test_typescript_transfers_v1_0_0, clients = [], original = globalThis.fetch, requests = [];
-  globalThis.fetch = (url, options) => { requests.push(options.method); return original(url, options); };
+  globalThis.fetch = (url, options) => { if (new URL(url).pathname.startsWith("/v1/transfers/")) requests.push(options.method); return original(url, options); };
   try {
     const client = await sdk.Client.connect(url, token, { capabilities: [0, 4, 5] }); clients.push(client);
     const world = await client.world(handle); await world.lifecycle(sdk.LifecycleAction.Start);

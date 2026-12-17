@@ -1,4 +1,4 @@
-/** Authenticated sessions shared by native Node and browser WebSockets. */
+/** Authenticated NATS sessions shared by native Node and browsers. */
 import { decode, encode, limits } from "./cbor.js";
 import type { Limits, Wire } from "./cbor.js";
 import { BusyError, CancelledError, ClosedError, ProtocolError, RemoteError, TimeoutError, ValueError } from "./errors.js";
@@ -21,6 +21,7 @@ import type { InstanceSubscription, LifecycleObservation, QuerySubscription } fr
 import { Blobs } from "./blobs.js";
 import { Streams } from "./streams.js";
 import { BULK, HTTP_PROFILE, Transfers } from "./transfers.js";
+import { NatsSocket } from "./nats.js";
 
 export const Capability = Object.freeze({ Read: 0, Write: 1, InstallSchema: 2, Execute: 3, Lifecycle: 4, Invoke: 5 } as const);
 export type Capability = typeof Capability[keyof typeof Capability];
@@ -78,14 +79,14 @@ function validateReply(operation: number, body: Wire): void {
 
 /** A fresh session owns its reference scopes. Closing never reconnects or replays work. */
 export class Client {
-  #socket: WebSocket; #limits: Limits; #maxPending: number; #timeout: number;
+  #socket: WebSocket | NatsSocket; #limits: Limits; #maxPending: number; #timeout: number;
   #pending = new Map<bigint, Pending>(); #next = 1n; #closed = false; #ready = false;
   #caps: readonly Capability[] = []; #handles: readonly bigint[] = [];
   #worlds = new Map<bigint, World>();
   #execution: ExecutionDriver | undefined; #controls = 0; #session: SessionControl;
   #observations: Observations;
   #streams: Streams; #streamRequests = 0; #http: Transfers | undefined; #callLimits: Limits;
-  private constructor(socket: WebSocket, options: ClientOptions) {
+  private constructor(socket: WebSocket | NatsSocket, options: ClientOptions) {
     this.#socket = socket; this.#limits = limits(options.limits); this.#timeout = timeout(options.timeoutMs);
     this.#maxPending = options.maxPending ?? 32; this.#callLimits = this.#limits;
     const owner = this;
@@ -106,18 +107,19 @@ export class Client {
       throw new ValueError("invalid pending request limit");
     socket.binaryType = "arraybuffer";
     socket.addEventListener("message", event => {
-      try { this.#receive(event.data); }
+      try { this.#receive((event as MessageEvent).data); }
       catch (error) { this.#fail(error instanceof ProtocolError ? error : new ProtocolError("invalid server message")); }
     });
     socket.addEventListener("close", () => this.#fail(new ClosedError("connection closed")));
-    socket.addEventListener("error", () => this.#fail(new ClosedError("connection failed")));
+    socket.addEventListener("error", event => this.#fail((event as CustomEvent).detail instanceof RemoteError ? (event as CustomEvent<RemoteError>).detail : new ClosedError("connection failed")));
   }
   static async connect(url: string, token: string, options: ClientOptions = {}): Promise<Client> {
     // Validate before allocating a socket or retaining the credential in a request.
     let address: URL;
-    try { address = new URL(url); } catch { throw new ValueError("invalid WebSocket URL"); }
-    if (!["ws:", "wss:"].includes(address.protocol) || address.username || address.password || address.hash)
-      throw new ValueError("invalid WebSocket URL");
+    try { address = new URL(url); } catch { throw new ValueError("invalid runtime session URL"); }
+    if (!["ws:", "wss:", "http:", "https:"].includes(address.protocol) || address.username || address.password || address.hash
+      || (["http:", "https:"].includes(address.protocol) && (address.pathname !== "/v2/sessions" || address.search)))
+      throw new ValueError("invalid runtime session URL");
     if (typeof token !== "string" || !/^[\x21-\x7e]{32,512}$/.test(token)) throw new ValueError("invalid credential");
     const caps = [...(options.capabilities ?? [Capability.Read, Capability.Write])];
     if (caps.length > 6 || new Set(caps).size !== caps.length || caps.some(c => !Number.isInteger(c) || c < 0 || c > 5))
@@ -125,8 +127,8 @@ export class Client {
     limits(options.limits); timeout(options.timeoutMs); signal(options.signal); transferOptions(options);
     if (!Number.isSafeInteger(options.maxPending ?? 32) || (options.maxPending ?? 32) < 1 || (options.maxPending ?? 32) > 65535)
       throw new ValueError("invalid pending request limit");
-    let socket: WebSocket;
-    try { socket = new WebSocket(address.href); } catch { throw new ClosedError("could not create WebSocket"); }
+    let socket: WebSocket | NatsSocket;
+    try { socket = address.protocol.startsWith("http") ? new NatsSocket(address.href, limits(options.limits).maxBytes, timeout(options.timeoutMs)) : new WebSocket(address.href); } catch { throw new ClosedError("could not create transport"); }
     const client = new Client(socket, options);
     try {
       await new Promise<void>((resolve, reject) => {

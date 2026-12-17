@@ -1,5 +1,9 @@
 # Browser inspector
 
+Core NATS sessions use the runtime's HTTP session endpoint. See
+[Core NATS setup and transport contract](nats.md) for deployment and SDK connection
+configuration.
+
 Build the public TypeScript SDK and inspector, then run its Node backend from
 the repository root:
 
@@ -19,7 +23,7 @@ not start an authoritative world runtime. `--listen IP:port` changes its binding
 Files are snapshotted at startup; rebuild and restart to apply changes. Pass host
 options after `--`, for example `npm start --prefix apps/inspector -- --listen 127.0.0.1:8082`.
 
-Start the separate [standalone runtime](runtime.md), then enter its printed WebSocket
+Start the separate [standalone runtime](runtime.md), then enter its printed HTTP session
 endpoint and the generated browser credential from `runtime.local.json`. The default
 runtime configuration allows this inspector's `http://127.0.0.1:8080` origin.
 

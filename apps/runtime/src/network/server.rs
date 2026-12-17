@@ -1,31 +1,33 @@
 use crate::WorldStore;
+use crate::network::{ConfigError, CredentialGrant, ServerConfig, state::Host};
+#[cfg(test)]
 use crate::network::{
-    ConfigError, CredentialGrant, ServerConfig,
     protocol::{Envelope, Kind, ProtocolError, op},
-    state::Host,
     task::AbortOnDrop,
 };
+use axum::{Router, http::StatusCode, routing::get};
+#[cfg(test)]
 use axum::{
-    Router,
     extract::{
         State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::{HeaderMap, StatusCode},
+    http::HeaderMap,
     response::{IntoResponse, Response},
-    routing::get,
 };
+#[cfg(test)]
 use futures_util::{SinkExt, StreamExt};
 use std::sync::{Arc, atomic::Ordering};
+#[cfg(test)]
 use tokio::{
     sync::{OwnedSemaphorePermit, mpsc, watch},
     time::{Instant, MissedTickBehavior, interval_at, timeout},
 };
 
-/// Embeddable WebSocket adapter with temporary HTTP operation-body transfer.
+/// HTTP host for temporary operation bodies and durable content.
 #[derive(Clone)]
 pub struct Server {
-    host: Arc<Host>,
+    pub(super) host: Arc<Host>,
 }
 impl Server {
     /// Explicitly retires an inactive source world. Sessions granted that world
@@ -149,9 +151,14 @@ impl Server {
         })
     }
     /// Creates a router for an embedding host's HTTP listener/TLS boundary.
+    #[cfg(test)]
     pub fn router(&self) -> Router {
+        self.http_router()
+            .route("/v1/ws", get(upgrade).with_state(self.host.clone()))
+    }
+    /// HTTP bulk/blob access, without the legacy WebSocket session endpoint.
+    pub fn http_router(&self) -> Router {
         Router::new()
-            .route("/v1/ws", get(upgrade))
             .route(
                 "/v1/blobs/{world}/{digest}",
                 get(crate::network::blobs::read)
@@ -197,6 +204,7 @@ impl Server {
     }
 }
 
+#[cfg(test)]
 async fn upgrade(
     State(host): State<Arc<Host>>,
     headers: HeaderMap,
@@ -231,9 +239,9 @@ async fn upgrade(
         .on_upgrade(move |socket| session(host, socket, browser, slot))
 }
 
-struct SessionLease {
-    host: Arc<Host>,
-    id: Option<Vec<u8>>,
+pub(super) struct SessionLease {
+    pub(super) host: Arc<Host>,
+    pub(super) id: Option<Vec<u8>>,
 }
 impl Drop for SessionLease {
     fn drop(&mut self) {
@@ -243,6 +251,7 @@ impl Drop for SessionLease {
     }
 }
 
+#[cfg(test)]
 async fn send(
     host: &Host,
     socket: &mut WebSocket,
@@ -252,6 +261,7 @@ async fn send(
     send_message(host, socket, Message::Binary(bytes.into())).await
 }
 
+#[cfg(test)]
 async fn send_message(
     host: &Host,
     socket: &mut WebSocket,
@@ -263,6 +273,7 @@ async fn send_message(
         .map_err(|_| ProtocolError::new("disconnected", "socket write failed"))
 }
 
+#[cfg(test)]
 async fn session(
     host: Arc<Host>,
     mut socket: WebSocket,

@@ -1,11 +1,15 @@
 # TypeScript SDK
 
+Core NATS sessions use the runtime's HTTP session endpoint. See
+[Core NATS setup and transport contract](nats.md) for deployment and SDK connection
+configuration.
+
 `@framework/world-sdk` is an ESM package for Node 22+ and modern browsers with
 BigInt, Web Crypto, structuredClone, TextEncoder/TextDecoder and DataView support.
 It has no runtime dependencies. The shared entry point has no Node-specific imports;
 `@framework/world-sdk/node` is a separate Node-only entry point in the same package.
 It implements authenticated
-WebSocket sessions, component state, structural queries, relationships,
+NATS sessions, component state, structural queries, relationships,
 generated/dynamic ordinary values, persistent declarations, lifecycle targets and
 instance diagnostics, lifecycle observation, query/instance subscriptions, schema control,
 ordinary invocation, typed application events and Node implementation registration/dispatch.
@@ -34,7 +38,7 @@ The package has not been published to a registry by this workflow.
 ## Authenticated world state
 
 Node and browsers use the same `Client` and `World` APIs and the platform's native
-WebSocket. A host supplies the endpoint, bearer credential and authorized world
+NATS. A host supplies the endpoint, bearer credential and authorized world
 handles. Credentials are sent in Hello, never in the URL. The default requested
 capabilities are Read and Write; the host determines the granted intersection.
 Browser credentials and any connection carrying an Origin cannot gain Execute,
@@ -298,7 +302,7 @@ convert typed models as described below. World-scoped durable content uses the b
 
 Dynamic/generated Node/browser callers and Node implementations transparently use
 HTTP for Invoke/Dispatch arguments and results whose encoded operation bodies exceed
-half the negotiated WebSocket frame limit. Smaller bodies stay inline. HTTP transports
+half the negotiated inline message limit. Smaller bodies stay inline. HTTP transports
 the entire finite operation body with its normal metadata and schema value bytes.
 This preserves IDL types, generated nominal classes, bigint and scoped references.
 Finite arguments/results of stream-bearing methods can use HTTP too; individual
@@ -331,7 +335,7 @@ starting after preparation/admission. Cancelling an admitted call sends its orig
 request ID and aborts any active result download. Closing the client aborts HTTP I/O.
 No redirect, automatic retry, request replay or reconnect resume occurs.
 
-The HTTP authority comes only from the WebSocket URL (`ws`?`http`, `wss`?`https`),
+The HTTP authority comes only from the HTTP session URL (its `http` or `https` authority),
 without its path/query. Each request carries the negotiated session credential in a
 header; grant credentials stay in Hello. Single-use transfer references are checked
 for world, direction, operation, nonzero ID, token size and bounded body length before

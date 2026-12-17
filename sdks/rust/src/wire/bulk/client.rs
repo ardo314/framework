@@ -60,7 +60,7 @@ impl Client {
         config: &crate::wire::PeerConfig,
     ) -> Result<Self, PeerError> {
         let uri: hyper::Uri = url.parse().map_err(|_| PeerError::Transport)?;
-        if uri.scheme_str() != Some("ws") {
+        if !matches!(uri.scheme_str(), Some("ws" | "http")) {
             return Err(PeerError::Transport);
         }
         let authority = uri

@@ -33,10 +33,10 @@ def length_header(headers):
 class Http:
     def __init__(self, client, url, session):
         parsed = urlsplit(url)
-        if parsed.scheme not in ("ws", "wss") or parsed.username or parsed.password or not parsed.hostname:
+        if parsed.scheme not in ("ws", "wss", "http", "https") or parsed.username or parsed.password or not parsed.hostname:
             raise ValueError("HTTP transfers require a ws/wss authority without user information")
         self.client = client
-        self.base = ("https" if parsed.scheme == "wss" else "http") + "://" + parsed.netloc
+        self.base = ("https" if parsed.scheme in ("wss", "https") else "http") + "://" + parsed.netloc
         self._session = session.hex()
         self._transport = None
         self.active = {}

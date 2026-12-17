@@ -92,7 +92,7 @@ pub(crate) fn valid_token(token: &str) -> bool {
 #[serde(default, deny_unknown_fields)]
 pub struct ServerConfig {
     pub max_message_bytes: usize,
-    /// Maximum encoded finite operation body, distinct from WebSocket frame size.
+    /// Maximum encoded finite operation body, distinct from the inline message size.
     pub max_bulk_bytes: usize,
     /// Reserved bytes across uploads, downloads and slow HTTP consumers.
     pub bulk_total_bytes: usize,

@@ -12,7 +12,7 @@ pub const VALUE_PROFILE: &str = "framework-value-cbor-v1";
 pub const BULK_PROFILE: &str = "framework-value-cbor-v1+http-v1";
 pub const BULK_BIT: u16 = 0x8000;
 
-/// Message direction/purpose. IDs are correlated within each WebSocket session.
+/// Message direction/purpose. IDs are correlated within each authenticated session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Kind {
@@ -76,7 +76,7 @@ impl Protocol {
     pub fn new(max_bytes: usize) -> Result<Self, ProtocolError> {
         Self::with_body_limit(max_bytes, max_bytes)
     }
-    /// Keeps assembled WebSocket frames bounded independently of finite HTTP bodies.
+    /// Keeps inline message bodies bounded independently of finite HTTP bodies.
     pub fn with_body_limit(frame_limit: usize, max_bytes: usize) -> Result<Self, ProtocolError> {
         let world = SchemaContext::new().map_err(|_| ProtocolError::malformed())?;
         Ok(Self {

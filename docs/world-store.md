@@ -187,7 +187,7 @@ assert_eq!(world.behaviour_status(&behaviour)?, InstanceStatus::Unavailable);
 # }
 ```
 
-These are local engine operations. The [WebSocket adapter](protocol.md) invokes
+These are local engine operations. The [NATS adapter](protocol.md) invokes
 disconnect on session loss; dropping a copied core connection handle does not do so.
 The core itself owns no callbacks, network sessions, health probes or dispatch.
 Invocation routing is issue #12. The local [lifecycle API](lifecycle.md) separates

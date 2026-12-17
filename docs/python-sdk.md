@@ -1,5 +1,9 @@
 # Asynchronous Python world client
 
+Core NATS sessions use the runtime's HTTP session endpoint. See
+[Core NATS setup and transport contract](nats.md) for deployment and SDK connection
+configuration.
+
 The `framework-world-sdk` package requires Python 3.11 or newer. It uses
 `asyncio`, `websockets` 15.x and `httpx` 0.28.x. Install the local distribution from the repository:
 
@@ -17,7 +21,7 @@ from framework_sdk import Client
 
 async def main():
     async with await Client.connect(
-        "ws://127.0.0.1:7760/v1/ws", os.environ["FRAMEWORK_TOKEN"]
+        "http://127.0.0.1:7760/v2/sessions", os.environ["FRAMEWORK_TOKEN"]
     ) as client:
         world = await client.world(client.worlds[0])
         # Requires this exact schema already installed by the host.
@@ -217,15 +221,14 @@ The encoding limits for finite invocation bodies allow `Config.max_bulk_bytes`
 API and can allocate several bounded full-value copies. Use streams or blobs for
 incremental application processing.
 
-The HTTP authority comes from the WebSocket endpoint (`ws` becomes `http`, `wss`
-becomes `https`); redirects, proxies, retries and reconnect resume are disabled.
+The HTTP authority comes from the HTTP session endpoint (the configured `http` or `https` authority); redirects, proxies, retries and reconnect resume are disabled.
 HTTPS uses ordinary certificate verification. Every HTTP operation authenticates
 with the live negotiated session, and temporary bodies bind to exact world,
 direction, operation and request identity. Downloads verify length and SHA-256
 before decoding. Failed downloads fail the affected caller wait or report a
 dispatch failure; they never reroute/replay execution. `HttpError.status` exposes
 an HTTP rejection (zero for a transport failure), without returning response bodies
-or credentials. Malformed WebSocket reference context closes the session.
+or credentials. Malformed session reference context closes the session.
 
 `Config.max_transfers` bounds concurrent HTTP operations (eight by default), with
 immediate `BusyError` at capacity. The request timeout bounds each operation,
@@ -536,7 +539,7 @@ and a 10-second request timeout. Negotiation can lower frame and pending-request
 The codec additionally bounds depth (32), items (32,768), arrays (4,096) and UTF-8
 strings (256 KiB). It builds a bounded intermediate CBOR tree before applying schema
 checks. HTTP invocation bodies have a separate negotiated byte bound. Proxy auto-discovery is disabled;
-the supplied endpoint is connected directly. `wss://` uses the WebSocket library's
+the supplied endpoint is connected directly. HTTPS uses HTTPX's
 normal TLS verification.
 
 A cancelled or locally timed-out sent request retains admission until its reply or

@@ -35,6 +35,7 @@ import { runBlobs } from "./blobs.mjs";
 import { runTransferEdges } from "./transfers-peer.mjs";
 import { runTransfers, startTransferOwner } from "./transfers.mjs";
 import { runCalleeEdges } from "./stream-callee-peer.mjs";
+import { configureNats } from "../../../tools/testing/nats.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
 const root = path.resolve(sdkRoot, "../..");
@@ -43,7 +44,7 @@ assert(npmCli, "run through npm test so npm's exact CLI path is available");
 const npm = (args, cwd) => execFileSync(process.execPath, [npmCli, ...args], { cwd, encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
 const tempRoot = path.resolve(tmpdir());
 const directory = await mkdtemp(path.join(tempRoot, "framework-typescript-"));
-let fixture, server, browser, host, browserPlugin, eventOwner, streamOwner, transferOwner, acceptanceOwner, hostError = "";
+let fixture, server, browser, host, broker, browserPlugin, eventOwner, streamOwner, transferOwner, acceptanceOwner, hostError = "";
 try {
   if (!process.env.FRAMEWORK_SCHEMA_BIN) execFileSync("cargo", ["build", "--locked", "-p", "framework-schema", "--bin", "framework-schema"], { cwd: root, stdio: "inherit" });
   const compiler = process.env.FRAMEWORK_SCHEMA_BIN ?? path.join(root, "target/debug", process.platform === "win32" ? "framework-schema.exe" : "framework-schema");
@@ -180,7 +181,9 @@ try {
       { token: BROWSER_TOKEN, kind: "browser", worlds: [1, 2], capabilities: caps.filter(c => c !== "execute") },
       { token: "typescript-conformance-read-credential-00000001", kind: "native", worlds: [1], capabilities: ["read"] },
     ] }));
-  host = spawn(process.env.FRAMEWORK_RUNTIME_BIN ?? path.join(root, "target/debug", process.platform === "win32" ? "framework-runtime.exe" : "framework-runtime"),
+  const runtimeBinary = process.env.FRAMEWORK_RUNTIME_BIN ?? path.join(root, "target/debug", process.platform === "win32" ? "framework-runtime.exe" : "framework-runtime");
+  broker = await configureNats(runtimeBinary, config);
+  host = spawn(runtimeBinary,
     ["serve", "--config", config, "--shutdown-stdin"], { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
   host.stderr.on("data", data => { hostError = (hostError + data).slice(-65536); });
   const lines = createInterface({ input: host.stdout });
@@ -190,7 +193,19 @@ try {
     host.once("error", error => { clearTimeout(timer); reject(error); });
     host.once("exit", code => { clearTimeout(timer); reject(new Error(`runtime exited ${code}: ${hostError}`)); });
   });
-  assert.match(runtimeUrl, /^ws:\/\/127\.0\.0\.1:\d+\/v1\/ws$/);
+  assert.match(runtimeUrl, /^(ws:\/\/127\.0\.0\.1:\d+\/v1\/ws|http:\/\/127\.0\.0\.1:\d+\/v2\/sessions)$/);
+  {
+    const { wsconnect } = await import("../dist/nats-client.js");
+    const ticket = async caps => {
+      const hello = cbor.encode([1n,0n,1n,[],0n,cbor.encode([NATIVE_TOKEN,[1n],["framework-value-cbor-v1"],new Uint8Array(caps)])]);
+      const response = await fetch(runtimeUrl,{method:"POST",body:hello}); assert.equal(response.status,200); return await response.json();
+    };
+    const ordinary = await ticket([0]), connection = await wsconnect({servers:ordinary.browser_url,token:ordinary.token,reconnect:false});
+    await connection.close();
+    const nativeTicket = await ticket([0,3]);
+    await assert.rejects(wsconnect({servers:nativeTicket.browser_url,token:nativeTicket.token,reconnect:false}));
+    console.log("Broker native-only execution credential: accepted over native transport; rejected by WebSocket listener");
+  }
   fixture = await fixtureOwner(sdk, native, runtimeUrl, NATIVE_TOKEN);
   const blobResult = await runBlobs(sdk, generated, runtimeUrl, NATIVE_TOKEN, 1n);
   console.log(`Node durable blobs: ${blobResult.checks} assertions; fixture content verified`);
@@ -450,6 +465,9 @@ try {
   if (host && host.exitCode === null && host.signalCode === null) {
     const exited = new Promise(resolve => host.once("exit", resolve));
     host.stdin.destroy(); host.kill(); await exited;
+  }
+  if (broker && broker.exitCode === null && broker.signalCode === null) {
+    const exited = new Promise(resolve => broker.once("exit", resolve)); broker.kill(); await exited;
   }
   if (browser) await browser.close();
   if (server) await new Promise(resolve => server.close(resolve));

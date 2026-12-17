@@ -24,7 +24,7 @@ async function loadAssets(assetsRoot, sdkRoot) {
   }
   async function modules(directory, prefix) {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
-      if ((!entry.isFile() && !entry.isSymbolicLink()) || !/^[a-z0-9-]+\.js$/.test(entry.name) || entry.name === "node.js") continue;
+      if ((!entry.isFile() && !entry.isSymbolicLink()) || !/^[a-z0-9-]+\.js$/.test(entry.name) || ["node.js", "nats-client-node.js"].includes(entry.name)) continue;
       await add(`${prefix}/${entry.name}`, path.join(directory, entry.name), "text/javascript; charset=utf-8");
     }
   }

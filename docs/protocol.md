@@ -1,7 +1,8 @@
-# WebSocket protocol and authenticated world operations
+# session protocol and authenticated world operations
 
 The standalone runtime executable hosts the world engine's public network protocol.
-It provides `/v1/ws` and temporary HTTP bodies at `/v1/transfers/{token}`;
+It provides authenticated [NATS sessions](nats.md) through `/v2/sessions`, and
+temporary HTTP bodies at `/v1/transfers/{token}`;
 there is no duplicate REST world API. Finite typed invocation transfers are described
 in [http-values.md](http-values.md); durable content is described in [blobs.md](blobs.md).
 Reactive query and instance subscriptions are described in
@@ -19,7 +20,7 @@ Fine-grained ACLs, credential rotation and revocation policy remain separate wor
 
 ## Envelope and handshake
 
-Each WebSocket binary message contains one CBOR array:
+Each ordinary NATS message payload contains one CBOR array:
 
 `[version:u16, kind:u8, id:u64, world:option<u64>, operation:u16, body:bytes]`
 
@@ -39,7 +40,9 @@ and operation without consuming client request IDs. Client notifications are rej
 There is no response cache or automatic replay. For example, a CreateEntity request
 with ID 1, world handle 1 and empty-tuple body has exact hex `860100018101044180`.
 
-The first request must be Hello (operation 0), version 1 and world None. Its body is:
+The first request is Hello (operation 0), version 1 and world None, posted to the
+HTTP session endpoint. The ready handshake and sequence headers are specified in
+[the NATS contract](nats.md). The Hello body is:
 
 `[token:text, offered_versions:list<u16>, value_profiles:list<text>, requested_caps:list<u8>]`
 
@@ -69,9 +72,9 @@ HTTP uses the independently random live session credential in a header; transfer
 tokens in paths never authorize access on their own. Grants
 store token hashes and compare fixed-size digests in constant time. Debug output
 omits envelope bodies and credential hashes; handshake buffers are released after
-authentication. Invalid authentication/negotiation closes the socket after an error
-when a valid envelope is available. Malformed envelopes/text frames close it without
-attempting to recover a request ID.
+authentication. Invalid authentication/negotiation rejects bootstrap with a bounded
+error when a valid envelope is available. Malformed subsequent messages retire the
+session without attempting to recover a request ID.
 
 Browser credentials can never grant Execute, even when used without Origin. Any
 connection supplying an Origin must match the host's exact allowlist and is further
@@ -215,17 +218,17 @@ to 4096 and strings to at most 256 KiB. Core query work remains bounded; encoded
 reflection and instance payloads reserve half the message budget before cloning data.
 Application inline values use the core codec with the configured message byte limit.
 
-Handshake timeout is 5 seconds and each socket write timeout is 10 seconds. Pings are
-sent every 15 seconds; a matching Pong must arrive before the following interval or
-the session is disconnected. Clients must keep driving their WebSocket reader/control
-frames. These are transport liveness signals, not proof of plugin health or physical
+Handshake timeout is 5 seconds and each publish timeout is 10 seconds. NATS session
+Pings default to one second; a matching Pong must arrive before the following interval
+or the session is disconnected. Clients must keep driving their message reader/control
+messages. These are transport liveness signals, not proof of plugin health or physical
 shutdown. Configured intervals/timeouts must be positive and no longer than one hour.
 
 No per-message task is spawned: each connection has independent reader/writer tasks.
 State access is synchronous and released before queued output or application work.
 Invoke queues a bounded dispatch and resumes reading immediately; replies can complete
 out of order and notifications can precede operation acknowledgements. Clients must
-correlate by direction, ID, world and operation. TCP/WebSocket flow control and
+correlate by direction, ID, world and operation. TCP/NATS flow control and
 timeouts bound a stalled peer. State subscription queues end with explicit resync-required
 on overflow; application event feeds end with an unrecoverable gap. A full shared output queue for ordinary replies, calls or lifecycle
 notifications still disconnects the session and immediately releases its registrations.
@@ -247,7 +250,9 @@ IDL domain results belong to invocation Reply payloads and are not framework err
 
 ## Validation and continuation
 
-`cargo test -p framework-runtime tests::network` exercises actual loopback WebSockets, including
+`cargo test -p framework-runtime tests::network` uses an internal test-only WebSocket
+harness for the version-1 operation envelopes. Independent SDK and inspector suites
+exercise the production NATS transport with real brokers, including
 schema/state/query round trips, exact fingerprints, lost-update prevention, raw browser
 registration denial, Origin restrictions, cross-world attempts, reconnect ownership,
 stale lifecycle reports, unsolicited notifications, atomic subscription/write races,

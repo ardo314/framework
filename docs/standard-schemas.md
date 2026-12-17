@@ -93,7 +93,7 @@ have the package installed. Supply a credential granting Read and Write through
 the `FRAMEWORK_CREDENTIAL` environment variable, then run:
 
 ```sh
-cargo run -p framework-sdk --example standard_names -- ws://127.0.0.1:8081/v1/ws 1 "Inspection camera"
+cargo run -p framework-sdk --example standard_names -- http://127.0.0.1:7760/v2/sessions 1 "Inspection camera"
 ```
 
 The URL is illustrative: use the endpoint printed by the standalone runtime. The example

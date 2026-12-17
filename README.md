@@ -20,15 +20,20 @@ state. See [AGENTS.md](AGENTS.md) before resuming development.
 
 ```sh
 cargo run -p framework-runtime -- init
-cargo run -p framework-runtime -- serve
+cargo run -p framework-runtime -- nats-config > runtime.nats.conf
+nats-server -c runtime.nats.conf
 ```
 
 Setup writes `runtime.local.json` with fresh native/browser credentials. The runtime
-listens at `ws://127.0.0.1:7760/v1/ws`, stores worlds and blobs in `framework-data`,
+listens at `http://127.0.0.1:7760/v2/sessions`, stores worlds and blobs in `framework-data`,
 and reports health at `http://127.0.0.1:7760/health`. SDKs and the inspector connect
 to this independent process. Ctrl+C checkpoints state and stops it. See
 [runtime configuration and operations](docs/runtime.md) for credentials, schemas,
 quotas, recovery and browser origins.
+
+With the broker running, start `cargo run -p framework-runtime -- serve` in another
+terminal. See [Core NATS sessions](docs/nats.md) for deployment, existing configuration
+migration and the transport contract.
 
 ## Schema compiler
 
@@ -131,7 +136,7 @@ The [lifecycle reference](docs/lifecycle.md) explains inactive worlds, immediate
 per-plugin readiness and cooperative pause/stop behavior.
 The [value encoding reference](docs/value-encoding.md) specifies schema-directed CBOR,
 resource limits and shared Rust/Python/TypeScript conformance vectors.
-The runtime executable exposes authenticated `/v1/ws` operations for schema reflection,
+The runtime executable exposes authenticated NATS operations for schema reflection,
 world state, structural queries and subscriptions, typed application events, registration,
 lifecycle messages and bounded behaviour/service invocation with typed duplex streams.
 The runtime has no Rust library target or embedding entrypoint.

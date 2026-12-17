@@ -15,7 +15,7 @@ use framework_sdk::{Capability, Client, Diagnostic, PeerConfig, Result};
 async fn main() -> Result<()> {
     let token = std::env::var("FRAMEWORK_TOKEN").expect("host credential");
     let (client, mut diagnostics) = Client::connect(
-        "ws://127.0.0.1:7760/v1/ws", &token,
+        "http://127.0.0.1:7760/v2/sessions", &token,
         &[Capability::Read, Capability::Write], PeerConfig::default(),
     ).await?;
     let monitor = tokio::spawn(async move {

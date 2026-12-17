@@ -1,5 +1,9 @@
 # Native Rust SDK
 
+Core NATS sessions use the runtime's HTTP session endpoint. See
+[Core NATS setup and transport contract](nats.md) for deployment and SDK connection
+configuration.
+
 The SDK lives in [`sdks/rust`](../sdks/rust). Its self-contained
 [guide](../sdks/rust/README.md) covers installation, generated and dynamic world
 APIs, canonical reflection, execution, streams and tests.

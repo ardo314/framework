@@ -8,7 +8,7 @@ to private app/test code, not an importable library API. Applications use the
 item. The caller supplies its exact installed schema type and world context. There
 is no automatic schema guessing, embedded format prefix or nominal type wrapper.
 Before decoding, a transport adapter must establish the profile, exact schema identity
-and matching fingerprint. The [WebSocket adapter](protocol.md) negotiates the value
+and matching fingerprint. The [NATS adapter](protocol.md) negotiates the value
 profile and requires exact package fingerprints for component values. These bytes
 remain application values inside a separate protocol envelope.
 
@@ -146,7 +146,7 @@ These are inline-value limits, not large-value transport policy. Large typed tra
 is #16; opaque HTTP/blob bytes are not silently parsed as CBOR, and a typed `list<u8>`
 is distinct from a durable blob reference. This profile does not select envelope
 encoding, content negotiation, session/world addressing or persistence framing; the
-WebSocket reference defines the implemented session/envelope boundary separately.
+session reference defines the implemented session/envelope boundary separately.
 
 ## Encoding contract tests
 

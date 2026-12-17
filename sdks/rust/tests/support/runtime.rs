@@ -74,7 +74,15 @@ impl Drop for Directory {
     }
 }
 
+struct Broker(Child);
+impl Drop for Broker {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 pub struct Runtime {
+    _broker: Option<Broker>,
     child: Option<Child>,
     directory: Directory,
     binary: PathBuf,
@@ -86,6 +94,15 @@ impl Runtime {
         worlds: usize,
         credentials: Vec<Value>,
         network: Value,
+    ) -> Result<Self, Error> {
+        Self::start_with_nats(sources, worlds, credentials, network, None).await
+    }
+    pub async fn start_with_nats(
+        sources: &[&str],
+        worlds: usize,
+        credentials: Vec<Value>,
+        network: Value,
+        nats: Option<Value>,
     ) -> Result<Self, Error> {
         let binary = executable()?;
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -102,12 +119,58 @@ impl Runtime {
             fs::write(directory.0.join(&name), source)?;
             schemas.push(name);
         }
-        let config = json!({"version":1,"listen":"127.0.0.1:0","data_dir":"data","credentials":credentials,"network":network,"worlds":(0..worlds).map(|_|json!({"schemas":schemas})).collect::<Vec<_>>()});
+        let mut config = json!({"version":1,"listen":"127.0.0.1:0","data_dir":"data","credentials":credentials,"network":network,"nats":nats,"worlds":(0..worlds).map(|_|json!({"schemas":schemas})).collect::<Vec<_>>()});
+        let broker_port = if config["nats"].is_null() {
+            let port = || -> std::io::Result<u16> {
+                Ok(std::net::TcpListener::bind("127.0.0.1:0")?
+                    .local_addr()?
+                    .port())
+            };
+            let native = port()?;
+            config["nats"] = json!({"url":format!("nats://127.0.0.1:{native}"),"browser_url":format!("ws://127.0.0.1:{}",port()?),"service_user":"runtime","service_password":"fixture-runtime-password","issuer_seed":nkeys::KeyPair::new_account().seed()?});
+            Some(native)
+        } else {
+            None
+        };
         fs::write(
             directory.0.join("runtime.json"),
             serde_json::to_vec(&config)?,
         )?;
+        let broker = if let Some(port) = broker_port {
+            let rendered = Command::new(&binary)
+                .args(["nats-config", "--config"])
+                .arg(directory.0.join("runtime.json"))
+                .output()?;
+            if !rendered.status.success() {
+                return Err("could not generate NATS fixture configuration".into());
+            }
+            fs::write(directory.0.join("nats.conf"), rendered.stdout)?;
+            let broker = Broker(
+                Command::new(
+                    std::env::var_os("NATS_SERVER_BIN").unwrap_or_else(|| "nats-server".into()),
+                )
+                .arg("-c")
+                .arg(directory.0.join("nats.conf"))
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()?,
+            );
+            timeout(Duration::from_secs(5), async {
+                while tokio::net::TcpStream::connect(("127.0.0.1", port))
+                    .await
+                    .is_err()
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await?;
+            Some(broker)
+        } else {
+            None
+        };
         let mut runtime = Self {
+            _broker: broker,
             child: None,
             directory,
             binary,
@@ -137,7 +200,7 @@ impl Runtime {
             }),
         )
         .await???;
-        if !url.starts_with("ws://127.0.0.1:") {
+        if !url.starts_with("ws://127.0.0.1:") && !url.starts_with("http://127.0.0.1:") {
             return Err(format!(
                 "runtime startup failed: {}",
                 fs::read_to_string(self.directory.0.join("runtime.log"))?
@@ -208,6 +271,7 @@ pub async fn upload_blob(
     }
     let address = url
         .strip_prefix("ws://")
+        .or_else(|| url.strip_prefix("http://"))
         .and_then(|v| v.split('/').next())
         .ok_or("expected loopback WebSocket endpoint")?;
     timeout(Duration::from_secs(15), async {

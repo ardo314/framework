@@ -74,7 +74,7 @@ assert_eq!(destination.world(restored)?.state(), crate::WorldState::Inactive);
 The transport exposes host-only `Server::prepare_world_export` on a blocking worker.
 It releases world access before returning the owned plan. Run `write_to` and
 `read_from` on blocking workers inside the application.
-No new WebSocket client operation, session grant, native registration permission or
+No new session operation, session grant, native registration permission or
 public SDK convenience is implied. Restore into host-owned stores before starting
 the destination server and issue credentials for its fresh world identities.
 

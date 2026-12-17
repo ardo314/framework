@@ -1,4 +1,4 @@
-//! Bounded authenticated WebSocket world operations and owner-bound duplex invocation.
+//! Bounded authenticated NATS world operations and owner-bound duplex invocation.
 
 #![doc = include_str!("../../../../docs/protocol.md")]
 
@@ -8,6 +8,7 @@ mod config;
 mod contracts;
 mod events;
 mod method_schema;
+pub(crate) mod nats;
 mod operations;
 mod persistence;
 pub use persistence::{PersistenceStatus, PersistenceTask};

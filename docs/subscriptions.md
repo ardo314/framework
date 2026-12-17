@@ -1,6 +1,6 @@
 # Reactive queries and instance subscriptions
 
-The WebSocket adapter provides bounded live observations of hosted worlds. These
+The NATS adapter provides bounded live observations of hosted worlds. These
 are runtime notifications, separate from typed application events. Both subscription
 operations require Read and an authorized world; browsers can subscribe.
 [Application event feeds](events.md) share subscription admission, queues and cancellation

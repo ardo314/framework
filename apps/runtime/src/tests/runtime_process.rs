@@ -55,7 +55,18 @@ impl Directory {
             .output()
             .unwrap();
         assert!(result.status.success());
-        serde_json::from_slice(&fs::read(self.config()).unwrap()).unwrap()
+        let mut config: Json = serde_json::from_slice(&fs::read(self.config()).unwrap()).unwrap();
+        let port = || {
+            std::net::TcpListener::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port()
+        };
+        config["nats"]["url"] = json!(format!("nats://127.0.0.1:{}", port()));
+        config["nats"]["browser_url"] = json!(format!("ws://127.0.0.1:{}", port()));
+        self.write(&config);
+        config
     }
     fn write(&self, config: &Json) {
         fs::write(self.config(), serde_json::to_vec(config).unwrap()).unwrap();
@@ -71,6 +82,7 @@ impl Drop for Directory {
 }
 struct Process {
     child: Child,
+    broker: Child,
     url: String,
 }
 impl Process {
@@ -78,6 +90,36 @@ impl Process {
         Self::start_mode(directory, true).await
     }
     async fn start_mode(directory: &Directory, stdin: bool) -> Self {
+        let broker_config = Command::new(runtime_executable())
+            .args(["nats-config", "--config"])
+            .arg(directory.config())
+            .output()
+            .unwrap();
+        assert!(broker_config.status.success());
+        fs::write(directory.0.join("nats.conf"), broker_config.stdout).unwrap();
+        let broker = Command::new(
+            std::env::var_os("NATS_SERVER_BIN").unwrap_or_else(|| "nats-server".into()),
+        )
+        .arg("-c")
+        .arg(directory.0.join("nats.conf"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .expect("install nats-server or set NATS_SERVER_BIN");
+        let config: Json = serde_json::from_slice(&fs::read(directory.config()).unwrap()).unwrap();
+        let address = config["nats"]["url"]
+            .as_str()
+            .unwrap()
+            .strip_prefix("nats://")
+            .unwrap();
+        timeout(Duration::from_secs(5), async {
+            while tokio::net::TcpStream::connect(address).await.is_err() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
         let log = fs::File::create(directory.0.join("runtime.log")).unwrap();
         let mut command = Command::new(runtime_executable());
         command.args(["serve", "--config"]).arg(directory.config());
@@ -93,6 +135,7 @@ impl Process {
         let output = child.stdout.take().unwrap();
         let mut process = Self {
             child,
+            broker,
             url: String::new(),
         };
         process.url = timeout(
@@ -107,7 +150,7 @@ impl Process {
         .unwrap()
         .unwrap();
         assert!(
-            process.url.starts_with("ws://127.0.0.1:"),
+            process.url.starts_with("http://127.0.0.1:"),
             "{}",
             fs::read_to_string(directory.0.join("runtime.log")).unwrap()
         );
@@ -136,11 +179,13 @@ impl Drop for Process {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = self.broker.kill();
+        let _ = self.broker.wait();
     }
 }
 async fn health(url: &str) -> String {
     let address = url
-        .strip_prefix("ws://")
+        .strip_prefix("http://")
         .unwrap()
         .split('/')
         .next()

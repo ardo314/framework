@@ -78,7 +78,7 @@ Keep draining the event receiver. A full event/write queue or excess incoming ca
 closes the peer instead of blocking its reader. Pending waits fail on disconnect and
 incoming cancellation signals receive `transport_disconnected`. `Peer::close()` ends
 the local driver; reconnect is a fresh authenticated session without restored calls,
-registrations or readiness. The current connector supports `ws://`; TLS termination
+registrations or readiness. The current connector uses the runtime's HTTP session endpoint; TLS termination
 and deployment remain host responsibilities.
 
 The loopback [invocation tests](../apps/runtime/tests/network/invocations.rs) demonstrate
