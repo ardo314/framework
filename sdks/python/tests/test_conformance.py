@@ -10,6 +10,7 @@ from framework_sdk import (Availability, Blob, BusyError, Capability, Client, Cl
                            StreamError, SubscriptionEnded, ValueError)
 from test_generated import generated
 from test_runtime import TOKEN, URL
+from test_transfers import retry_blob_busy
 
 ROOT = "test:python-conformance@1.0.0/"
 
@@ -87,7 +88,7 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
         payload = bytes(range(256)) * (8192 if large else 4)
         entity = await world.create_entity()
         self.addAsyncCleanup(world.delete_entity, entity)
-        blob = await world.blobs.upload_bytes(payload)
+        blob = await retry_blob_busy(lambda: world.blobs.upload_bytes(payload))
         return self.types.values.Asset(entity=entity, content=blob, payload=payload, edition=edition)
 
     async def next(self, feed):

@@ -14,7 +14,7 @@ use std::{
     ffi::OsString,
     fs::{File, OpenOptions},
     future::Future,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Write},
     net::SocketAddr,
     path::{Path, PathBuf},
     pin::Pin,
@@ -24,11 +24,7 @@ use std::{
     },
     time::Duration,
 };
-use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, BufReader},
-    sync::oneshot,
-    time::timeout,
-};
+use tokio::{sync::oneshot, time::timeout};
 
 const USAGE: &str = "framework-runtime [init|init-nats|serve|nats-config] [--config FILE] [--shutdown-stdin]\n\ninit creates a local configuration with fresh credentials (never overwrites).\ninit-nats creates a configuration for Core NATS sessions.\nnats-config prints a broker configuration for a runtime with NATS configured.\nserve is the default; config defaults to runtime.local.json. Ctrl+C/SIGTERM stops\nthe host and checkpoints state. --shutdown-stdin selects line/EOF shutdown instead\nof console signals for supervised runs.";
 const CONFIG_BYTES: usize = 1024 * 1024;
@@ -312,16 +308,24 @@ fn health(closing: bool, status: &PersistenceStatus) -> (StatusCode, Json<serde_
 type Shutdown = Pin<Box<dyn Future<Output = Result<(), Error>> + Send>>;
 fn shutdown_signal(stdin: bool) -> Result<Shutdown, Error> {
     if stdin {
-        return Ok(Box::pin(async {
-            let mut line = Vec::new();
-            BufReader::new(tokio::io::stdin())
-                .take(1025)
-                .read_until(b'\n', &mut line)
-                .await?;
-            if line.len() > 1024 {
-                return Err(Error::Configuration("shutdown stdin line exceeds limit"));
-            }
-            Ok(())
+        // A console read cannot be cancelled. Keep it outside Tokio's blocking
+        // pool so runtime shutdown never waits for a supervisor to close stdin.
+        let (sender, receiver) = oneshot::channel();
+        std::thread::Builder::new()
+            .name("shutdown-stdin".into())
+            .spawn(move || {
+                let result = (|| {
+                    let mut line = Vec::new();
+                    BufReader::new(std::io::stdin().take(1025)).read_until(b'\n', &mut line)?;
+                    if line.len() > 1024 {
+                        return Err(Error::Configuration("shutdown stdin line exceeds limit"));
+                    }
+                    Ok(())
+                })();
+                let _ = sender.send(result);
+            })?;
+        return Ok(Box::pin(async move {
+            receiver.await.map_err(|_| Error::Worker)?
         }));
     }
     // Register before publishing readiness, so an immediate signal cannot bypass

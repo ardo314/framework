@@ -27,14 +27,9 @@ impl Broker {
             key.public_key()
         ));
         std::fs::create_dir(&directory).unwrap();
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
         let conf = format!(
             r#"
-listen: "127.0.0.1:{port}"
+listen: "127.0.0.1:-1"
 system_account: SYS
 accounts {{ SYS {{ exports: [{{stream: "$SYS.ACCOUNT.FRAMEWORK.DISCONNECT", accounts: [FRAMEWORK]}}] }}, FRAMEWORK {{ imports: [{{stream: {{account: SYS, subject: "$SYS.ACCOUNT.FRAMEWORK.DISCONNECT"}}}}], users: [{{user: runtime, password: "test-runtime-password"}}] }} }}
 authorization {{ auth_callout {{ issuer: "{}", auth_users: [runtime], account: FRAMEWORK }} }}
@@ -47,6 +42,8 @@ max_payload: 1049600
         let child = Command::new(binary)
             .arg("-c")
             .arg(directory.join("nats.conf"))
+            .arg("--ports_file_dir")
+            .arg(&directory)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::from(
@@ -54,27 +51,20 @@ max_payload: 1049600
             ))
             .spawn()
             .expect("install nats-server or set NATS_SERVER_BIN");
-        let config = json!({"url":format!("nats://127.0.0.1:{port}"),"browser_url":"ws://127.0.0.1:9222","service_user":"runtime","service_password":"test-runtime-password","issuer_seed":key.seed().unwrap()});
-        let broker = Self {
+        let mut broker = Self {
             child,
             directory,
-            config,
+            config: json!({"browser_url":"ws://127.0.0.1:9222","service_user":"runtime","service_password":"test-runtime-password","issuer_seed":key.seed().unwrap()}),
         };
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while tokio::net::TcpStream::connect(("127.0.0.1", port))
-                .await
-                .is_err()
-            {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
-        .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "broker startup: {}",
-                std::fs::read_to_string(broker.directory.join("nats.log")).unwrap()
-            )
-        });
+        let addresses = runtime::broker_addresses(&mut broker.child, &broker.directory)
+            .await
+            .unwrap_or_else(|error| {
+                panic!(
+                    "broker startup: {error}: {}",
+                    std::fs::read_to_string(broker.directory.join("nats.log")).unwrap()
+                )
+            });
+        broker.config["url"] = addresses["nats"][0].clone();
         broker
     }
 }
@@ -86,6 +76,17 @@ impl Drop for Broker {
         // parent or workspace tree is recursively removed.
         let _ = std::fs::remove_file(self.directory.join("nats.conf"));
         let _ = std::fs::remove_file(self.directory.join("nats.log"));
+        if let Ok(entries) = std::fs::read_dir(&self.directory) {
+            for entry in entries.flatten() {
+                if entry
+                    .path()
+                    .extension()
+                    .is_some_and(|extension| extension == "ports")
+                {
+                    let _ = std::fs::remove_file(entry.path());
+                }
+            }
+        }
         let _ = std::fs::remove_dir(&self.directory);
     }
 }
@@ -397,7 +398,7 @@ async fn broker_loss_ends_clients_and_stops_the_runtime_without_replay() {
     .await
     .expect("broker loss must end the current session");
     assert!(
-        runtime.stop().await.is_err(),
+        !runtime.wait_for_exit().await.unwrap().success(),
         "broker loss is an observable runtime failure"
     );
 }
