@@ -74,7 +74,42 @@ impl Drop for Directory {
     }
 }
 
+struct Broker(Child);
+impl Drop for Broker {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// Read only this broker's port file, after NATS has bound its listeners.
+pub async fn broker_addresses(child: &mut Child, directory: &Path) -> Result<Value, Error> {
+    timeout(Duration::from_secs(5), async {
+        loop {
+            if let Some(status) = child.try_wait()? {
+                return Err(format!("broker exited during startup: {status}").into());
+            }
+            for entry in fs::read_dir(directory)? {
+                let path = entry?.path();
+                if path
+                    .extension()
+                    .is_some_and(|extension| extension == "ports")
+                {
+                    // NATS may still be writing the file on this iteration.
+                    if let Ok(value) = serde_json::from_slice::<Value>(&fs::read(path)?) {
+                        if value["nats"][0].as_str().is_some() {
+                            return Ok(value);
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await?
+}
 pub struct Runtime {
+    _broker: Option<Broker>,
     child: Option<Child>,
     directory: Directory,
     binary: PathBuf,
@@ -86,6 +121,15 @@ impl Runtime {
         worlds: usize,
         credentials: Vec<Value>,
         network: Value,
+    ) -> Result<Self, Error> {
+        Self::start_with_nats(sources, worlds, credentials, network, None).await
+    }
+    pub async fn start_with_nats(
+        sources: &[&str],
+        worlds: usize,
+        credentials: Vec<Value>,
+        network: Value,
+        nats: Option<Value>,
     ) -> Result<Self, Error> {
         let binary = executable()?;
         let timestamp = SystemTime::now().duration_since(UNIX_EPOCH)?.as_nanos();
@@ -102,12 +146,53 @@ impl Runtime {
             fs::write(directory.0.join(&name), source)?;
             schemas.push(name);
         }
-        let config = json!({"version":1,"listen":"127.0.0.1:0","data_dir":"data","credentials":credentials,"network":network,"worlds":(0..worlds).map(|_|json!({"schemas":schemas})).collect::<Vec<_>>()});
+        let mut config = json!({"version":1,"listen":"127.0.0.1:0","data_dir":"data","credentials":credentials,"network":network,"nats":nats,"worlds":(0..worlds).map(|_|json!({"schemas":schemas})).collect::<Vec<_>>()});
+        let own_broker = config["nats"].is_null();
+        if own_broker {
+            config["nats"] = json!({"url":"nats://127.0.0.1:4222","browser_url":"ws://127.0.0.1:9222","service_user":"runtime","service_password":nkeys::KeyPair::new_user().seed()?,"issuer_seed":nkeys::KeyPair::new_account().seed()?});
+        }
         fs::write(
             directory.0.join("runtime.json"),
             serde_json::to_vec(&config)?,
         )?;
+        let broker = if own_broker {
+            let rendered = Command::new(&binary)
+                .args(["nats-config", "--config"])
+                .arg(directory.0.join("runtime.json"))
+                .output()?;
+            if !rendered.status.success() {
+                return Err("could not generate NATS fixture configuration".into());
+            }
+            let rendered = String::from_utf8(rendered.stdout)?
+                .replace("127.0.0.1:4222", "127.0.0.1:-1")
+                .replace("127.0.0.1:9222", "127.0.0.1:-1");
+            fs::write(directory.0.join("nats.conf"), rendered)?;
+            let mut broker = Broker(
+                Command::new(
+                    std::env::var_os("NATS_SERVER_BIN").unwrap_or_else(|| "nats-server".into()),
+                )
+                .arg("-c")
+                .arg(directory.0.join("nats.conf"))
+                .arg("--ports_file_dir")
+                .arg(&directory.0)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::from(fs::File::create(directory.0.join("nats.log"))?))
+                .spawn()?,
+            );
+            let addresses = broker_addresses(&mut broker.0, &directory.0).await?;
+            config["nats"]["url"] = addresses["nats"][0].clone();
+            config["nats"]["browser_url"] = addresses["websocket"][0].clone();
+            fs::write(
+                directory.0.join("runtime.json"),
+                serde_json::to_vec(&config)?,
+            )?;
+            Some(broker)
+        } else {
+            None
+        };
         let mut runtime = Self {
+            _broker: broker,
             child: None,
             directory,
             binary,
@@ -137,7 +222,7 @@ impl Runtime {
             }),
         )
         .await???;
-        if !url.starts_with("ws://127.0.0.1:") {
+        if !url.starts_with("ws://127.0.0.1:") && !url.starts_with("http://127.0.0.1:") {
             return Err(format!(
                 "runtime startup failed: {}",
                 fs::read_to_string(self.directory.0.join("runtime.log"))?
@@ -176,6 +261,18 @@ impl Runtime {
         self.stop().await?;
         self.launch().await
     }
+    pub async fn wait_for_exit(&mut self) -> Result<std::process::ExitStatus, Error> {
+        let child = self.child.as_mut().ok_or("runtime already stopped")?;
+        timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(status) = child.try_wait()? {
+                    return Ok(status);
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await?
+    }
 }
 impl Drop for Runtime {
     fn drop(&mut self) {
@@ -208,6 +305,7 @@ pub async fn upload_blob(
     }
     let address = url
         .strip_prefix("ws://")
+        .or_else(|| url.strip_prefix("http://"))
         .and_then(|v| v.split('/').next())
         .ok_or("expected loopback WebSocket endpoint")?;
     timeout(Duration::from_secs(15), async {

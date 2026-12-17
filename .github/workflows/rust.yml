@@ -13,6 +13,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python tools/testing/install-nats.py
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: ${{ matrix.toolchain }}
@@ -54,6 +58,7 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: python -m pip install ./sdks/python
+      - run: python tools/testing/install-nats.py
       - run: python sdks/python/tests/run_conformance.py
 
   typescript-sdk:
@@ -73,6 +78,11 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
           cache-dependency-path: sdks/typescript/package-lock.json
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python tools/testing/install-nats.py
+        working-directory: ${{ github.workspace }}
       - run: npm ci
       - if: runner.os == 'Linux'
         run: npx playwright install --with-deps chromium
@@ -92,6 +102,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: python tools/testing/install-nats.py
       - run: npm ci --prefix sdks/typescript
       - run: npm run build --prefix sdks/typescript
       - run: npm ci --prefix apps/inspector

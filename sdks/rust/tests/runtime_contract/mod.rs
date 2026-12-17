@@ -377,6 +377,7 @@ async fn durable_blob_http_contract_checks_integrity_ranges_and_session_world_au
     let address = runtime
         .url
         .strip_prefix("ws://")
+        .or_else(|| runtime.url.strip_prefix("http://"))
         .unwrap()
         .split('/')
         .next()

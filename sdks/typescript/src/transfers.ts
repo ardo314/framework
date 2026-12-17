@@ -12,7 +12,7 @@ export class Transfers {
   #base: string; #session: string; #timeout: number; #max: number; #capacity: number;
   #active = new Set<AbortController>(); #closed = false;
   constructor(url: string, session: Uint8Array, timeout: number, max: number, capacity: number) {
-    const address = new URL(url); address.protocol = address.protocol === "wss:" ? "https:" : "http:";
+    const address = new URL(url); address.protocol = ["wss:", "https:"].includes(address.protocol) ? "https:" : "http:";
     this.#base = address.origin; this.#session = hex(session); this.#timeout = timeout; this.#max = max; this.#capacity = capacity;
   }
   close(): void { this.#closed = true; for (const controller of this.#active) controller.abort(new ClosedError("client closed")); }

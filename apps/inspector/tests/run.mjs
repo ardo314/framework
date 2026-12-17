@@ -16,6 +16,7 @@ import { runRuntimeControls } from "./runtime-controls.mjs";
 import { runInvocation } from "./invocation.mjs";
 import { runEvents } from "./events.mjs";
 import { runStreams } from "./streams.mjs";
+import { configureNats } from "../../../tools/testing/nats.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const executable = name => path.join(root, "target/debug", name + (process.platform === "win32" ? ".exe" : ""));
@@ -32,7 +33,7 @@ async function start(file, args) {
     output.once("line", line => { clearTimeout(timer); output.close(); child.stdout.resume(); resolve(line.trim()); });
   });
 }
-let browser, client;
+let browser, client, broker;
 try {
   const origin = await start(process.execPath, [path.join(root, "apps/inspector/server.mjs"), "--listen", "127.0.0.1:0"]);
   const credentials = [
@@ -49,8 +50,9 @@ try {
     version: 1, listen: "127.0.0.1:0", data_dir: "data", credentials,
     worlds: [{ schemas: [schema] }, { schemas: [schema] }], network: { allowed_origins: [origin] },
   }));
+  broker = await configureNats(executable("framework-runtime"), config);
   const url = await start(executable("framework-runtime"), ["serve", "--config", config, "--shutdown-stdin"]);
-  const health = await fetch(url.replace("ws://", "http://").replace("/v1/ws", "/health"));
+  const health = await fetch(new URL("/health",url.replace("ws://", "http://")));
   assert.equal(health.status, 200); assert.equal((await health.json()).status, "ready");
   for (const route of ["/sdk/node.js", "/Cargo.toml", "/app/main.ts", "/sdk/client.js/extra", "/missing"]) assert.equal((await fetch(origin + route)).status, 404);
   const pageResponse = await fetch(origin); assert.equal(pageResponse.headers.get("cache-control"), "no-store");
@@ -144,6 +146,7 @@ try {
       const exited = once(child, "exit"); child.kill(); await exited;
     }
   }
+  if (broker && broker.exitCode === null && broker.signalCode === null) { const exited = once(broker,"exit"); broker.kill(); await exited; }
   const resolved = await realpath(directory), temporary = await realpath(tmpdir());
   assert.equal(path.dirname(resolved), temporary);
   await rm(resolved, { recursive: true });

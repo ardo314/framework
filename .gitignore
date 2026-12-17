@@ -1,6 +1,7 @@
 /target/
 /out/
 /runtime.local.json
+/runtime.nats.conf
 /framework-data/
 *.tmp
 .venv/

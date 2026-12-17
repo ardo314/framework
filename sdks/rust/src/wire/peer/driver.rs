@@ -2,8 +2,6 @@ use super::*;
 use crate::wire::task::AbortOnDrop;
 use futures_util::{future::BoxFuture, stream::FuturesUnordered};
 use std::{collections::BTreeMap, time::Instant};
-use tokio::net::TcpStream;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 struct Pending {
     world: Option<u64>,
@@ -20,6 +18,7 @@ enum Deferred {
     Automatic(Option<u64>, u16, ValueType, Value),
 }
 enum Write {
+    Close(oneshot::Sender<()>),
     Envelope(Envelope),
     Message(Message),
     Cancel(u64),
@@ -523,7 +522,7 @@ impl Driver {
 }
 
 pub(super) async fn run(
-    socket: WebSocketStream<MaybeTlsStream<TcpStream>>,
+    socket: (SocketSink, SocketStream),
     mut commands: mpsc::Receiver<Command>,
     events: mpsc::Sender<PeerEvent>,
     protocol: Arc<Protocol>,
@@ -531,7 +530,7 @@ pub(super) async fn run(
     worlds: Vec<u64>,
     peer: Peer,
 ) {
-    let (mut sink, mut stream) = socket.split();
+    let (mut sink, mut stream) = socket;
     let (writer, mut writes) = mpsc::channel::<Write>(config.write_queue);
     let (finished, mut finish) = watch::channel(false);
     let io_timeout = config.io_timeout;
@@ -548,6 +547,11 @@ pub(super) async fn run(
             let mut withdrawal = None;
             let message = tokio::select! {
                 write = writes.recv() => match write {
+                    Some(Write::Close(done)) => {
+                        let _ = timeout(io_timeout, sink.send(Message::Close(None))).await;
+                        let _ = done.send(());
+                        break;
+                    }
                     Some(Write::Cancel(id)) => {
                         if let Some(cancel) = cancellations.remove(&id) { futures_util::future::AbortHandle::abort(&cancel); }
                         continue;
@@ -663,6 +667,10 @@ pub(super) async fn run(
     commands.close();
     while commands.try_recv().is_ok() {}
     drop(driver.responses);
+    let (closed, closing) = oneshot::channel();
+    if driver.writer.try_send(Write::Close(closed)).is_ok() {
+        let _ = timeout(driver.config.io_timeout, closing).await;
+    }
     drop(_writer);
     if let Some(done) = close {
         let _ = done.send(());

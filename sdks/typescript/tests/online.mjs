@@ -74,7 +74,7 @@ export async function runOnline(sdk, url, token, handle) {
 export async function runBrowserRestrictions(sdk, cbor, url, tokens = [BROWSER_TOKEN, NATIVE_TOKEN]) {
   let checks = 0;
   for (const token of tokens) {
-    const socket = new WebSocket(url); socket.binaryType = "arraybuffer";
+    const socket = url.startsWith("http") ? new (typeof window === "undefined" ? await import("../dist/nats.js") : await import("/sdk/nats.js")).NatsSocket(url,1048576,10000) : new WebSocket(url); socket.binaryType = "arraybuffer";
     const messages = [], waiters = [];
     const onMessage = event => {
       const envelope = cbor.decode(new Uint8Array(event.data));

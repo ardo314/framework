@@ -7,7 +7,7 @@ newer, run from the repository root:
 docker compose up --build -d --wait
 ```
 
-Open **http://127.0.0.1:8080**. Enter `ws://127.0.0.1:7760/v1/ws` as the
+Open **http://127.0.0.1:8080**. Enter `http://127.0.0.1:7760/v2/sessions` as the
 runtime endpoint and obtain the browser credential with:
 
 ```sh
@@ -21,13 +21,23 @@ The named `runtime-data` volume preserves both across container recreation and
 `docker compose down`. Back up that volume to retain configuration and worlds.
 `docker compose down --volumes` deliberately deletes all of this state.
 
-Both images run as unprivileged users. Container listeners bind all interfaces,
+The runtime and inspector images run as unprivileged users; NATS runs as the same
+UID as the runtime to read its private generated configuration. A one-shot
+`configure` service initializes missing configuration and renders broker configuration
+before NATS starts. The runtime starts after broker health, and the inspector starts
+after runtime health. Container listeners bind all interfaces,
 while Compose publishes only on host loopback. The inspector waits for runtime
 health before starting. Its Node server serves assets only; the browser connects
 directly to the published runtime endpoint using the public SDK. The Docker
 service name `runtime` is not a browser endpoint, and the inspector image contains
 no runtime credentials. Use the exact `127.0.0.1` inspector URL above: the generated
 configuration permits `http://127.0.0.1:8080` as its browser origin.
+Native clients use published NATS port 4222; browsers use its WebSocket listener
+on 9222. The runtime bootstraps sessions over HTTP on 7760. All three ports are
+published only on host loopback. `nats.client_url` supplies the host-visible native
+address while `nats.url` uses the internal Compose service name `nats`.
+The separate `broker-config` volume contains only the generated broker configuration;
+the broker does not mount world storage or the runtime's signing seed.
 
 ```sh
 docker compose ps
@@ -44,15 +54,20 @@ after a crash. Health checks probe `/health` on the runtime and `/` on the inspe
 
 Both Dockerfiles use the repository root as their build context:
 
+Runtime image builds use two Rust compiler jobs by default. Override
+`CARGO_BUILD_JOBS` with a Docker build argument if needed; `docker compose --parallel 1 build`
+also builds the images sequentially.
+
 ```sh
 docker build -f apps/runtime/Dockerfile -t framework-runtime:local .
 docker build -f apps/inspector/Dockerfile -t framework-inspector:local .
-docker run --rm -p 127.0.0.1:7760:7760 -v framework-runtime-data:/data framework-runtime:local
 docker run --rm -p 127.0.0.1:8080:8080 framework-inspector:local
 ```
 
 Without arguments the runtime initializes missing configuration in `/data`, then
-serves it. Existing configuration is preserved exactly. Explicit arguments use the
+serves it using the configured external broker. For automatic broker setup use
+Compose, which initializes configuration before NATS starts. Existing configuration
+is preserved exactly. Explicit arguments use the
 ordinary runtime CLI, bypassing automatic initialization. For example, mount a
 private configuration directory and use
 `framework-runtime:local serve --config /config/runtime.json` after the image
@@ -66,6 +81,10 @@ To change the browser origin or published ports, edit the persisted configuratio
 `network.allowed_origins` and Compose port mappings together, then restart. The
 inspector accepts its existing `--listen`, `--assets` and `--sdk` options as image
 arguments; retain `--sdk /app/sdk` when overriding its default command.
+Configure the NATS addresses and its browser Origin allowlist consistently as well.
+For volumes created by an earlier WebSocket deployment, add the NATS configuration
+using [the existing-configuration migration](nats.md#existing-configurations) before
+starting Compose. Existing credentials, schemas and persistent world state are kept.
 
 ## Acceptance test
 
@@ -76,7 +95,8 @@ Chromium as described in [inspector validation](inspector.md), then run:
 node apps/inspector/tests/docker.mjs
 ```
 
-This test requires free host ports 7760 and 8080. It uses a unique Compose project
-and volume, opens the packaged inspector in a real browser, creates an entity,
-recreates both containers and verifies credentials and world state survive. It
-removes only its own containers and volume on exit.
+This test requires free host ports 4222, 9222, 7760 and 8080. It uses a unique Compose project
+and volumes, opens the packaged inspector in a real browser, creates an entity,
+recreates the services and verifies credentials and world state survive. It also
+checks the absent legacy endpoint and isolated broker configuration. It removes
+only its own containers and volumes on exit.

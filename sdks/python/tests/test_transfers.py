@@ -14,8 +14,13 @@ ROOT = "test:python-transfers@1.0.0/"
 
 
 async def retry_blob_read(action):
-    # Real runtime checkpoints can briefly reserve blob storage. Retry only
-    # immutable reads, leaving other errors and all mutations untouched.
+    # Retry immutable reads only; consumers must restart with fresh buffers.
+    return await retry_blob_busy(action)
+
+
+async def retry_blob_busy(action):
+    # Checkpoints can briefly reserve blob storage. Retry only explicit 429
+    # rejections in test setup, never ambiguous failures or surrounding calls.
     deadline = asyncio.get_running_loop().time() + 5
     while True:
         try:
@@ -37,6 +42,25 @@ async def read_chunks(world, blob):
 
 
 class BlobReadRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_upload_setup_retries_only_explicit_busy_rejections(self):
+        for failure in (HttpError(429, "busy"), HttpError(403, "forbidden"),
+                        HttpError(500, "failed"), ConnectionError("lost response")):
+            attempts = 0
+            async def upload():
+                nonlocal attempts
+                attempts += 1
+                if attempts == 1:
+                    raise failure
+                return "blob"
+            if isinstance(failure, HttpError) and failure.status == 429:
+                self.assertEqual(await retry_blob_busy(upload), "blob")
+                self.assertEqual(attempts, 2)
+            else:
+                with self.assertRaises(type(failure)) as error:
+                    await retry_blob_busy(upload)
+                self.assertIs(error.exception, failure)
+                self.assertEqual(attempts, 1)
+
     async def test_checkpoint_contention_restarts_without_duplicate_chunks(self):
         attempts = 0
         async def read(_blob):
@@ -116,7 +140,8 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
                 # Socket controls work during an active HTTP upload.
                 await self.world.lifecycle()
                 yield chunk
-        blob = await self.world.blobs.upload(source(), length=len(payload), sha256=hashlib.sha256(payload).digest())
+        blob = await retry_blob_busy(lambda: self.world.blobs.upload(
+            source(), length=len(payload), sha256=hashlib.sha256(payload).digest()))
         result = await read_range(self.world, blob, 65530, 20)
         self.assertEqual((result.data, result.offset, result.total), (payload[65530:65550], 65530, len(payload)))
         tail = await read_range(self.world, blob, len(payload) - 3)
@@ -140,7 +165,7 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await read_range(rebound, Blob(rebound._scope, blob.key), 0, 3)).data, payload[:3])
 
     async def test_blob_empty_integrity_invalid_chunks_capabilities_and_disconnect(self):
-        blob = await self.world.blobs.upload_bytes(b"")
+        blob = await retry_blob_busy(lambda: self.world.blobs.upload_bytes(b""))
         self.assertEqual(await read_chunks(self.world, blob), [])
         async def wrong():
             yield b"bad"

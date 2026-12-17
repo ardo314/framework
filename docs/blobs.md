@@ -60,7 +60,7 @@ content plus that single staging reservation, rather than a process memory cap.
 ## HTTP adapter
 
 The standalone runtime exposes `/v1/blobs/{world}/{lowercase-sha256}` alongside
-the WebSocket endpoint, backed by its configured content store. Runtime-owned tests
+the HTTP session endpoint, backed by its configured content store. Runtime-owned tests
 also cover hosts without content storage, which return 501 after authentication. `{world}` is the session's negotiated numeric
 world handle. Use the `x-framework-session` header with the same hex session
 credential used by temporary HTTP transfers; the session must negotiate the HTTP

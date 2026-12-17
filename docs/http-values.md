@@ -2,7 +2,7 @@
 
 `Peer::invoke`, `Peer::start_invocation` and `IncomingCall::respond` use the same
 IDL types and schema-directed CBOR for small and large ordinary values. When both
-participants negotiate HTTP support, operation bodies above half the WebSocket
+participants negotiate HTTP support, operation bodies above half the inline message
 message limit travel over HTTP. Small bodies stay inline. HTTP transports complete
 finite bodies; ongoing incremental application processing uses streams, and durable
 content remains a separate blob concern.
@@ -49,7 +49,7 @@ Uploads include:
 
 Upload preparation precedes allocating a client request ID. Its random token binds
 the staged body to that session, world, operation and direction, and is consumed by
-exactly one subsequent matching WebSocket operation. No application operation is
+exactly one subsequent matching session operation. No application operation is
 admitted or executed merely by uploading. Once the Invoke arrives, ordinary
 authorization, owner selection, lifecycle, deadline and schema checks still apply.
 The relative invocation deadline begins at admission, after upload preparation.
@@ -65,7 +65,7 @@ redirects, automatic retries, replay or reconnect resume.
 Malformed headers return 400, invalid sessions 401, forbidden world/capability or
 Origin 403, unavailable download handles 404, withdrawn uploads 410, duplicate staged
 tokens 409, exhausted/oversized upload admission 413, expired upload I/O 408 and
-length/integrity mismatch 422. Invalid incoming WebSocket references close that
+length/integrity mismatch 422. Invalid incoming session references close that
 session rather than execute a partial operation. A failed native download terminates
 the affected wait or reports a Dispatch failure without replaying application work.
 
@@ -81,7 +81,7 @@ expiry bounds cleanup if that withdrawal cannot reach the server. An upload whic
 has not yet produced an Invoke is staging, not admitted world execution, and expires
 independently of world pause/stop. Reconnection supplies fresh session authority.
 
-Server defaults are a 1 MiB WebSocket limit, 64 MiB maximum encoded HTTP body,
+Server defaults are a 1 MiB inline message limit, 64 MiB maximum encoded HTTP body,
 128 MiB total reserved transfer bytes, eight simultaneous reservations and 60 seconds
 transfer lifetime/I/O timeout. Configure `max_bulk_bytes`, `bulk_total_bytes`,
 `max_transfers` and `transfer_ttl` explicitly for larger workloads. The hard body
@@ -95,7 +95,7 @@ Quota covers staged bodies, uploads, downloads, background hashing and HTTP fram
 still retaining their backing allocation. Server output queues contain small references
 for large bodies. Download frames are at most 64 KiB. Transfers fail admission rather
 than wait while holding world access. Socket I/O and hashing run outside world locks;
-the WebSocket reader continues handling controls while HTTP futures run independently.
+the message reader continues handling controls while HTTP futures run independently.
 Dispatch identities are reserved when their references arrive, so a later small
 dispatch may complete its preparation first without breaking identity fencing.
 Expiry withdraws handle access and stops subsequent body production; memory still
@@ -108,10 +108,10 @@ peer queue and value limits also bound those allocations. Runtime call inspectio
 validates packed byte encodings without copying their full payload into dynamic
 values. Use explicit streams or future blobs when applications need incremental access.
 
-The current native HTTP adapter shares the `ws://` listener's authority and uses
+The current native HTTP adapter shares the HTTP session endpoint's authority and uses
 HTTP/1. Direct TLS remains an deployment concern, as for the existing
-native WebSocket configuration. Browser HTTP Origin checks use the same exact
-allowlist as WebSocket. The transfer route supplies OPTIONS/CORS headers only for
+native HTTP session configuration. Browser HTTP Origin checks use the same exact
+allowlist as session bootstrap. The transfer route supplies OPTIONS/CORS headers only for
 allowed origins, including the digest header needed by browser clients.
 
 ## Workload checks

@@ -36,7 +36,8 @@ runtime may be replaced by an implementation in any language that satisfies the
 public interface and contract. Rust implementation types are not that contract.
 Use a modular monolith;
 application plugins use the public protocol rather than extend runtime internals.
-No mandatory message broker, database server or orchestrator is introduced.
+Use NATS as the messaging service alongside the authoritative runtime. A database
+server or orchestrator is not required.
 Library and crate boundaries should follow demonstrated reuse rather than the
 illustrative directory tree in the handoff. C# is not an initial SDK target.
 
@@ -87,7 +88,18 @@ the extended source language must not be presented as standard WIT.
 
 ## Communication boundary
 
-Use WebSocket for primary bidirectional communication and HTTP for bulk payloads.
+Use Core NATS for primary bidirectional communication and HTTP for bulk payloads.
+Native participants use the broker's native connection; browsers use its WebSocket
+listener. The broker supplies message delivery, not world authority, persistence or
+execution ownership. Do not introduce JetStream redelivery into live calls or state
+mutations. Keep one authoritative runtime for each hosted set of worlds.
+
+Authenticate session bootstrap at the runtime. Issue a one-use broker credential
+scoped to that session's concrete input/output subjects. Enforce world/capability
+checks again at the runtime; broker permission alone cannot authorize an operation.
+Sessions permitting native implementation registration must use native broker
+connections. Broker disconnect advisories and bounded heartbeats retire transient
+ownership; loss or overflow ends continuity rather than resuming or replaying work.
 Keep envelope encoding, schema value encoding and opaque binary content separate.
 Large typed values, durable blobs and ongoing streams are distinct concepts.
 
@@ -173,7 +185,7 @@ owner; replacement registrations receive new calls only. Stop, disconnect, cance
 and deadlines end caller waits without rerouting or replay. Cancellation is cooperative;
 late results cannot revive a retired wait. Pause permits existing work to finish.
 
-Use bounded admission and independent socket reading/writing for nested calls. Release
+Use bounded admission and independent message reading/writing for nested calls. Release
 world access before application execution. Ordinary invocation authorization is separate
 from native implementation registration, including for browser participants.
 
@@ -185,7 +197,7 @@ execution, particularly when repeating a call could repeat an external side effe
 WASM is a later execution backend for existing executable kinds, not a new world
 primitive. It uses controlled world APIs and does not bypass consistency boundaries.
 Future real-time execution requires an explicit execution design and measured
-guarantees rather than assumptions about WebSocket, Tokio or WASM.
+guarantees rather than assumptions about NATS, Tokio or WASM.
 
 ## Deliberately unresolved choices
 

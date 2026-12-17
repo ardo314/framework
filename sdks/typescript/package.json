@@ -4,14 +4,33 @@
   "description": "Shared Framework world client, schema reflection and ordinary values for Node and browsers",
   "type": "module",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" },
-    "./node": { "node": { "types": "./dist/node.d.ts", "import": "./dist/node.js" } }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./node": {
+      "node": {
+        "types": "./dist/node.d.ts",
+        "import": "./dist/node.js"
+      }
+    }
   },
-  "files": ["dist", "README.md"],
-  "engines": { "node": ">=22" },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && esbuild src/nats-client.ts --bundle --format=esm --platform=browser --outfile=dist/nats-client.js && esbuild src/nats-client-node.ts --bundle --format=esm --platform=node --outfile=dist/nats-client-node.js",
     "test": "npm run build && node tests/run.mjs"
   },
-  "devDependencies": { "typescript": "7.0.2", "playwright": "1.66.0" }
+  "devDependencies": {
+    "@nats-io/nats-core": "^3.5.0",
+    "@nats-io/transport-node": "^3.5.0",
+    "esbuild": "^0.28.2",
+    "playwright": "1.66.0",
+    "typescript": "7.0.2"
+  }
 }

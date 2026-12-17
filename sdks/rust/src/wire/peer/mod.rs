@@ -1,5 +1,6 @@
 //! Low-level duplex Rust peer; generated and ergonomic world SDKs remain separate.
 mod driver;
+mod nats;
 mod streams;
 pub use streams::{StreamError, StreamReceiver, StreamScope, StreamSender};
 
@@ -22,10 +23,14 @@ use tokio_tungstenite::{
     tungstenite::{Message, client::IntoClientRequest, protocol::WebSocketConfig},
 };
 
+type SocketSink = std::pin::Pin<Box<dyn futures_util::Sink<Message, Error = PeerError> + Send>>;
+type SocketStream =
+    std::pin::Pin<Box<dyn futures_util::Stream<Item = Result<Message, PeerError>> + Send>>;
+
 /// Local queue and wait bounds for the native duplex transport driver.
 #[derive(Debug, Clone)]
 pub struct PeerConfig {
-    /// Offer temporary HTTP bodies during the WebSocket handshake.
+    /// Offer temporary HTTP bodies during session bootstrap.
     pub http_transfers: bool,
     pub max_message_bytes: usize,
     pub max_bulk_bytes: usize,
@@ -234,7 +239,7 @@ pub struct Peer {
     bulk_threshold: usize,
 }
 impl Peer {
-    /// Connects a native WebSocket peer and performs the first-message handshake.
+    /// Connects a native NATS peer through the runtime HTTP session endpoint.
     /// TLS/deployment and generated world APIs remain host/SDK responsibilities.
     pub async fn connect(
         url: &str,
@@ -246,26 +251,32 @@ impl Peer {
         if !valid_token(token) {
             return Err(PeerError::Handshake);
         }
-        let mut request = url
-            .into_client_request()
+        let is_nats = url.starts_with("http://");
+        let websocket_socket = if is_nats {
+            None
+        } else {
+            let mut request = url
+                .into_client_request()
+                .map_err(|_| PeerError::Transport)?;
+            if let Some(origin) = &config.origin {
+                request
+                    .headers_mut()
+                    .insert("origin", origin.parse().map_err(|_| PeerError::Protocol)?);
+            }
+            let websocket = WebSocketConfig::default()
+                .max_message_size(Some(config.max_message_bytes))
+                .max_frame_size(Some(config.max_message_bytes))
+                .write_buffer_size(0)
+                .max_write_buffer_size(config.max_message_bytes * 2);
+            let (socket, _) = timeout(
+                config.io_timeout,
+                connect_async_with_config(request, Some(websocket), true),
+            )
+            .await
+            .map_err(|_| PeerError::Timeout)?
             .map_err(|_| PeerError::Transport)?;
-        if let Some(origin) = &config.origin {
-            request
-                .headers_mut()
-                .insert("origin", origin.parse().map_err(|_| PeerError::Protocol)?);
-        }
-        let websocket = WebSocketConfig::default()
-            .max_message_size(Some(config.max_message_bytes))
-            .max_frame_size(Some(config.max_message_bytes))
-            .write_buffer_size(0)
-            .max_write_buffer_size(config.max_message_bytes * 2);
-        let (mut socket, _) = timeout(
-            config.io_timeout,
-            connect_async_with_config(request, Some(websocket), true),
-        )
-        .await
-        .map_err(|_| PeerError::Timeout)?
-        .map_err(|_| PeerError::Transport)?;
+            Some(socket)
+        };
         let protocol = Protocol::new(config.max_message_bytes).map_err(|_| PeerError::Protocol)?;
         let hello = protocol
             .request(
@@ -293,20 +304,33 @@ impl Peer {
                 ]),
             )
             .map_err(|_| PeerError::Protocol)?;
-        timeout(
-            config.io_timeout,
-            socket.send(Message::Binary(
-                protocol
-                    .encode(&hello)
-                    .map_err(|_| PeerError::Protocol)?
-                    .into(),
-            )),
-        )
-        .await
-        .map_err(|_| PeerError::Timeout)?
-        .map_err(|_| PeerError::Transport)?;
+        let raw_hello = protocol.encode(&hello).map_err(|_| PeerError::Protocol)?;
+        let (mut sink, mut stream): (SocketSink, SocketStream) =
+            if let Some(socket) = websocket_socket {
+                let (sink, stream) = socket.split();
+                (
+                    Box::pin(sink.sink_map_err(|_| PeerError::Transport)),
+                    Box::pin(stream.map(|r| r.map_err(|_| PeerError::Transport))),
+                )
+            } else {
+                timeout(
+                    config.io_timeout,
+                    nats::connect(url, raw_hello.clone(), &config),
+                )
+                .await
+                .map_err(|_| PeerError::Timeout)??
+            };
+        if !is_nats {
+            timeout(
+                config.io_timeout,
+                sink.send(Message::Binary(raw_hello.into())),
+            )
+            .await
+            .map_err(|_| PeerError::Timeout)?
+            .map_err(|_| PeerError::Transport)?;
+        }
         drop(hello);
-        let reply = timeout(config.io_timeout, socket.next())
+        let reply = timeout(config.io_timeout, stream.next())
             .await
             .map_err(|_| PeerError::Timeout)?
             .ok_or(PeerError::Closed)?
@@ -417,7 +441,7 @@ impl Peer {
         let mut driver_peer = peer.clone();
         driver_peer.lease = None;
         tokio::spawn(driver::run(
-            socket,
+            (sink, stream),
             receiver,
             events,
             protocol,

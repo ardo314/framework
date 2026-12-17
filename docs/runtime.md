@@ -1,6 +1,10 @@
 # Standalone runtime
 
-The world engine and WebSocket/HTTP host are internal to the executable-only
+Core NATS sessions use the runtime's HTTP session endpoint. See
+[Core NATS setup and transport contract](nats.md) for deployment and SDK connection
+configuration.
+
+The world engine and NATS/HTTP host are internal to the executable-only
 `apps/runtime` package. It has no Rust library target or supported embedding API.
 SDKs and frontend apps communicate with this separate process through the public
 contract. Neither the inspector nor an SDK needs to start a test fixture.
@@ -14,18 +18,21 @@ From the repository root:
 
 ```sh
 cargo run -p framework-runtime -- init
-cargo run -p framework-runtime -- serve
+cargo run -p framework-runtime -- nats-config > runtime.nats.conf
+nats-server -c runtime.nats.conf
 ```
 
-`init` creates `runtime.local.json`, refuses to overwrite an existing file, and
-generates two independent random credentials. The generated file and default
+Start `cargo run -p framework-runtime -- serve` in another terminal once the broker
+is listening. `init` creates `runtime.local.json`, refuses to overwrite an existing
+file, and generates two independent random credentials plus NATS service credentials
+and an account signing seed. The generated file and default
 `framework-data/` directory are ignored by Git. On Unix the configuration is created
 with owner-only permissions. Keep configuration files private: they contain bearer
 credentials. Credentials are not printed in startup or request logs.
 
-`serve` is the default command. It prints the WebSocket endpoint on stdout after
+`serve` is the default command. It prints the HTTP session endpoint on stdout after
 configuration, recovery and an initial checkpoint succeed. Defaults are
-`ws://127.0.0.1:7760/v1/ws` and `http://127.0.0.1:7760/health`. Nothing is started in
+`http://127.0.0.1:7760/v2/sessions` and `http://127.0.0.1:7760/health`. Nothing is started in
 the world automatically; clients can inspect/edit it while execution is inactive.
 
 Use a different configuration file with `--config PATH` on either command.
@@ -125,5 +132,6 @@ before removing that one stale lock file and restarting. The runtime never remov
 a potentially live owner's lock automatically. Existing corrupt/unsupported storage
 or invalid configuration is reported rather than silently replaced with empty worlds.
 
-The built-in listener is HTTP/WebSocket. Remote deployments can terminate TLS at
-their HTTP boundary; SDKs support the public endpoint independently of runtime language.
+The built-in listener serves HTTP bootstrap and bulk/blob access; messaging goes
+through the separately managed NATS broker. Remote deployments configure TLS at
+both boundaries. SDKs implement the public contract independently of runtime language.

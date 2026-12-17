@@ -114,7 +114,7 @@ Unregistering a concrete implementation does not cancel an already admitted unit
 by a still-live connection. Per-call routing, dispatch fencing/replacement behavior,
 deadlines, cancellation delivery, completion tracking and late-result handling belong
 to #12. This local API performs no dispatch and retains no in-flight task registry.
-The [WebSocket adapter](protocol.md) delivers lifecycle notifications and fenced
+The [NATS adapter](protocol.md) delivers lifecycle notifications and fenced
 reports. No automatic timer converts silence to Ready or Failed: its heartbeat policy
 can disconnect an unresponsive session, but cannot infer hardware suspension.
 

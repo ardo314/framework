@@ -1,4 +1,5 @@
 FROM rust:1.85-bookworm AS build
+ARG CARGO_BUILD_JOBS=2
 WORKDIR /build
 COPY Cargo.toml Cargo.lock ./
 COPY schema schema
@@ -13,7 +14,7 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates curl jq \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --uid 10001 --create-home runtime \
-    && mkdir /data && chown runtime:runtime /data
+    && mkdir /data /broker && chown runtime:runtime /data /broker
 COPY --from=build /build/target/release/framework-runtime /usr/local/bin/framework-runtime
 COPY --chmod=755 apps/runtime/docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
 USER runtime

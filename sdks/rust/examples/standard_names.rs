@@ -20,7 +20,7 @@ pub async fn create_named(world: &RemoteWorld, value: String) -> Result<EntityHa
 async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let usage = || {
         std::io::Error::other(
-            "usage: standard_names <WebSocket URL> <world ID> <label>; set FRAMEWORK_CREDENTIAL",
+            "usage: standard_names <HTTP session URL> <world ID> <label>; set FRAMEWORK_CREDENTIAL",
         )
     };
     let mut args = std::env::args().skip(1);

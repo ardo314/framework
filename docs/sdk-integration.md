@@ -1,7 +1,7 @@
 # SDK integration against the standalone runtime
 
 Each SDK owns its contract tests under `sdks/<language>/tests`. The suites start
-`framework-runtime` as a separate process and use only its public WebSocket/HTTP
+`framework-runtime` as a separate process and use only its public NATS/HTTP
 interfaces. Python fixture implementations use Python; Node fixtures use TypeScript's
 installed Node entry point. Browser tests use real Chromium against the same runtime.
 No SDK test suite needs another SDK or imports runtime/compiler implementation types.

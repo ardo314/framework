@@ -108,7 +108,11 @@ class Client:
                 or any(not 33 <= ord(c) <= 126 for c in token)):
             raise ValueError("credential must contain 32..512 non-whitespace ASCII bytes")
         caps = bytes(sorted({Capability(c) for c in capabilities}))
-        socket = await connect(url, max_size=config.max_message_bytes, max_queue=16,
+        if url.startswith(("http://", "https://")):
+            from ._nats import Socket
+            socket = Socket(url, config)
+        else:
+            socket = await connect(url, max_size=config.max_message_bytes, max_queue=16,
                                compression=None, open_timeout=config.request_timeout,
                                close_timeout=2, proxy=None)
         client = cls(socket, config)
