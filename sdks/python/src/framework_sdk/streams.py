@@ -3,7 +3,7 @@
 import asyncio
 from collections import OrderedDict, deque
 from dataclasses import replace
-from typing import Generic, TypeVar
+from typing import Generic, Self, TypeVar, overload
 
 from . import _cbor as cbor
 from .errors import BusyError, ClosedError, ProtocolError, RemoteError, StreamError, ValueError
@@ -98,10 +98,18 @@ class StreamScope:
             self._changed.clear()
             await self._changed.wait()
 
-    async def sender(self, identity) -> 'StreamSender':
+    @overload
+    async def sender(self, identity: StreamId[T]) -> 'StreamSender[T]': ...
+    @overload
+    async def sender(self, identity: int) -> 'StreamSender[object]': ...
+    async def sender(self, identity: int) -> 'StreamSender[object]':
         return StreamSender(await self._claim(identity, self.role))
 
-    async def receiver(self, identity) -> 'StreamReceiver':
+    @overload
+    async def receiver(self, identity: StreamId[T]) -> 'StreamReceiver[T]': ...
+    @overload
+    async def receiver(self, identity: int) -> 'StreamReceiver[object]': ...
+    async def receiver(self, identity: int) -> 'StreamReceiver[object]':
         return StreamReceiver(await self._claim(identity, 1 - self.role))
 
     def _withdraw(self, endpoint):
@@ -142,7 +150,7 @@ class _EndpointHandle:
     def __init__(self, endpoint):
         self._endpoint = endpoint
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         self._endpoint.check()
         return self
 
@@ -161,7 +169,7 @@ class _EndpointHandle:
 
 
 class StreamSender(_EndpointHandle, Generic[T]):
-    async def send(self, value: T):
+    async def send(self, value: T) -> None:
         e = self._endpoint
         scope = e.scope
         e.check()
@@ -189,10 +197,10 @@ class StreamSender(_EndpointHandle, Generic[T]):
                 scope._withdraw(e)  # Accepted credit/sequence cannot be refunded or retried.
                 raise
 
-    async def close(self):
+    async def close(self) -> None:
         await self._finish(None)
 
-    async def fail(self, reason: str):
+    async def fail(self, reason: str) -> None:
         if type(reason) is not str:
             raise ValueError('stream failure must be text')
         try:
@@ -218,7 +226,7 @@ class StreamSender(_EndpointHandle, Generic[T]):
 
 
 class StreamReceiver(_EndpointHandle, Generic[T]):
-    def __aiter__(self):
+    def __aiter__(self) -> Self:
         return self
 
     async def __anext__(self) -> T:

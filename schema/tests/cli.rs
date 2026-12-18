@@ -388,8 +388,121 @@ fn cli_generates_stream_clients_and_linked_nominal_contracts() {
     );
     let text = String::from_utf8(result.stdout).unwrap();
     assert!(text.contains("echo(arg0: test_typescript_stream_values_v1_0_0.packet.Packet, options: _fw.InvokeOptions = {}): _fw.GeneratedStreamCall<test_typescript_stream_values_v1_0_0.packet.Packet>"));
-    assert!(text.contains("context: _fw.GeneratedStreamCallContext"));
+    assert!(text.contains("context: _fw.StreamingServiceContext"));
     assert!(text.contains("_fw.Stream<test_typescript_stream_values_v1_0_0.reading.Reading>"));
     assert!(text.contains("async progress(options: _fw.InvokeOptions = {}): Promise<bigint>"));
     assert!(!text.contains(": never"));
+}
+
+#[test]
+fn scaffold_commands_generate_inherited_handlers_without_overwriting_implementations() {
+    let temp = TempDirectory::new();
+    let root = temp.0.join("root.framework");
+    let dep = temp.0.join("dependency.framework");
+    fs::write(
+        &dep,
+        "package a:dep@1.0.0; interface camera { capture: func() -> list<u8>; } service unrelated;",
+    )
+    .unwrap();
+    fs::write(&root, "package a:root@1.0.0; use a:dep@1.0.0{camera}; behaviour device implements camera; service worker { read: func() -> u64; }").unwrap();
+    for (generator, expected) in [
+        ("scaffold-python", "async def capture"),
+        ("scaffold-typescript", "async capture"),
+        ("scaffold-rust", "async fn capture"),
+    ] {
+        let path = temp.0.join(generator);
+        let result = command()
+            .args([generator])
+            .arg(&root)
+            .arg(&dep)
+            .arg("--output")
+            .arg(&path)
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(content.contains(expected), "{content}");
+        assert!(!content.contains("unrelated"), "{content}");
+        assert!(content.contains("worker"), "{content}");
+        assert!(
+            !command()
+                .args([generator])
+                .arg(&root)
+                .arg(&dep)
+                .arg("--output")
+                .arg(&path)
+                .output()
+                .unwrap()
+                .status
+                .success()
+        );
+        assert_eq!(fs::read_to_string(&path).unwrap(), content);
+    }
+}
+
+#[test]
+fn package_output_selects_root_and_exact_dependency_closure() {
+    let temp = TempDirectory::new();
+    let root = temp.0.join("root.framework");
+    let dep = temp.0.join("dep.framework");
+    let leaf = temp.0.join("leaf.framework");
+    let unrelated = temp.0.join("other.framework");
+    fs::write(&leaf, "package a:leaf@1.0.0; type bytes = list<u8>;").unwrap();
+    fs::write(&dep, "package a:dep@1.0.0; use a:leaf@1.0.0{bytes}; interface camera { capture: func() -> bytes; }").unwrap();
+    fs::write(&root, "package a:root@1.0.0; use a:dep@1.0.0{camera}; behaviour device implements camera; service linked;").unwrap();
+    fs::write(&unrelated, "package a:unrelated@1.0.0; service unrelated;").unwrap();
+    for (generator, entry, implementation) in [
+        ("generate-python", "__init__.py", "_bindings.py"),
+        ("generate-typescript", "index.ts", "bindings.ts"),
+        ("generate-rust-sdk", "lib.rs", "bindings.rs"),
+    ] {
+        let directory = temp.0.join(generator);
+        let generate = || {
+            command()
+                .arg(generator)
+                .arg(&root)
+                .arg(&unrelated)
+                .arg(&dep)
+                .arg(&leaf)
+                .arg("--package-dir")
+                .arg(&directory)
+                .output()
+                .unwrap()
+        };
+        let result = generate();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let facade = fs::read_to_string(directory.join(entry)).unwrap();
+        let content = fs::read_to_string(directory.join(implementation)).unwrap();
+        assert!(facade.contains("device"));
+        assert!(facade.contains("linked_2"));
+        assert!(content.contains("a:root@1.0.0/device"));
+        assert!(content.contains("a:dep@1.0.0/camera"));
+        assert!(content.contains("a:leaf@1.0.0/bytes"));
+        assert!(content.contains("capture"));
+        assert!(!content.contains("a:unrelated@1.0.0"));
+        assert!(generate().status.success());
+        assert_eq!(fs::read_to_string(directory.join(entry)).unwrap(), facade);
+        assert_eq!(
+            fs::read_to_string(directory.join(implementation)).unwrap(),
+            content
+        );
+        fs::write(directory.join(entry), "developer-owned code").unwrap();
+        assert!(!generate().status.success());
+        assert_eq!(
+            fs::read_to_string(directory.join(entry)).unwrap(),
+            "developer-owned code"
+        );
+        assert_eq!(
+            fs::read_to_string(directory.join(implementation)).unwrap(),
+            content
+        );
+    }
 }

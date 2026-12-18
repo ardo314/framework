@@ -25,9 +25,16 @@ pub use artifact::{
 };
 pub use linker::{PackageError, SchemaSource, compile_packages};
 pub use model::*;
-pub use python_codegen::generate_python;
-pub use rust_codegen::{generate_rust, generate_rust_sdk};
-pub use typescript_codegen::generate_typescript;
+pub use python_codegen::{generate_python, generate_python_package, scaffold_python};
+pub use rust_codegen::{
+    generate_rust, generate_rust_sdk, generate_rust_sdk_package, scaffold_rust,
+};
+pub use typescript_codegen::{
+    generate_typescript, generate_typescript_package, scaffold_typescript,
+};
+
+/// Generated source files relative to the language package's source root.
+pub type PackageSources = std::collections::BTreeMap<&'static str, String>;
 
 /// A schema that passed parsing, name resolution and semantic validation.
 #[derive(Debug, Clone)]

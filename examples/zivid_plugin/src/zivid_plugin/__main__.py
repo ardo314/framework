@@ -7,37 +7,44 @@ from functools import partial
 import logging
 import os
 
-from framework_sdk import Capability, Client, Config, PluginState
-from .bindings import examples_zivid_v1_0_0
+from typing import Callable, Protocol
+
+from framework_sdk import BehaviourContext, Config, PluginConfig, serve_plugin
+from examples_zivid import zivid_camera
 from .camera import ZividCamera
 
 
-def handlers(camera, executor, entity_id):
-    # The lock also bounds submission to the device thread. If a call is cancelled,
-    # its device operation must finish before another capture can enter the queue.
-    lock = asyncio.Lock()
+class Camera(Protocol):
+    def capture_color2d(self) -> bytes: ...
+    def capture_zivid_frame(self) -> bytes: ...
 
-    async def capture(ctx, method):
-        if ctx.entity is None or ctx.entity.id != entity_id:
+
+class CameraImplementation(zivid_camera.Implementation):
+    def __init__(self, camera: Camera, executor: ThreadPoolExecutor, entity_id: int) -> None:
+        self.camera = camera
+        self.executor = executor
+        self.entity_id = entity_id
+        self.lock = asyncio.Lock()
+
+    async def _capture(self, ctx: BehaviourContext, operation: Callable[[], bytes]) -> bytes:
+        if ctx.entity.id != self.entity_id:
             raise LookupError("this process does not own that camera entity")
-        async with lock:
-            work = asyncio.get_running_loop().run_in_executor(executor, camera.capture, method)
+        async with self.lock:
+            work = asyncio.get_running_loop().run_in_executor(self.executor, operation)
             try:
                 return await asyncio.shield(work)
             except asyncio.CancelledError:
                 await work
                 raise
 
-    async def color(ctx):
-        return await capture(ctx, "get-color2d")
+    async def get_color2d(self, ctx: BehaviourContext) -> bytes:
+        return await self._capture(ctx, self.camera.capture_color2d)
 
-    async def frame(ctx):
-        return await capture(ctx, "get-zivid-frame")
-
-    return {"get-color2d": color, "get-zivid-frame": frame}
+    async def get_zivid_frame(self, ctx: BehaviourContext) -> bytes:
+        return await self._capture(ctx, self.camera.capture_zivid_frame)
 
 
-async def serve(args):
+async def serve(args: argparse.Namespace) -> None:
     credential = os.environ["FRAMEWORK_CREDENTIAL"]
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="zivid") as executor:
         loop = asyncio.get_running_loop()
@@ -45,29 +52,22 @@ async def serve(args):
             ZividCamera, args.settings2d, args.settings3d, serial_number=args.serial_number,
             file_camera=args.file_camera, max_bytes=args.max_bytes))
         try:
-            async with await Client.connect(args.url, credential, [Capability.READ, Capability.EXECUTE],
-                                            config=Config(max_bulk_bytes=max(1024 * 1024, args.max_bytes + 4096))) as client:
-                world = await client.world(args.world)
-                contract = examples_zivid_v1_0_0.zivid_camera
-                async with await contract.register(world, handlers(camera, executor, args.entity)):
-                    await world.ready()
-                    print(f"Registered zivid-camera for entity {args.entity}", flush=True)
-                    while True:
-                        notification = await client.next_notification()
-                        if notification.world == args.world and notification.operation == 100:
-                            await world.report_lifecycle(notification.lifecycle_status, PluginState.READY)
+            contract = zivid_camera
+            await serve_plugin(contract.bind(CameraImplementation(camera, executor, args.entity)),
+                               config=PluginConfig(args.url, credential, args.world,
+                                   client_config=Config(max_bulk_bytes=max(1024 * 1024, args.max_bytes + 4096))))
         finally:
             await loop.run_in_executor(executor, camera.close)
 
 
-def positive(value):
+def positive(value: str) -> int:
     number = int(value)
     if number <= 0:
         raise argparse.ArgumentTypeError("must be positive")
     return number
 
 
-def main():
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--url", default="http://127.0.0.1:7760/v2/sessions")
     parser.add_argument("--world", type=positive, default=1)

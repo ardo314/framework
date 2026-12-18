@@ -1259,3 +1259,35 @@ without replay. Child stderr and producer failures fail acceptance. Run the exis
 `npm test` command to reproduce these scenarios with the earlier individual API suites.
 Whole-prototype scene/renderer/persistence/clone scenarios and 1 GB workload measurements
 remain the later #26 scope, dependent on the inspector, standard schemas and runtime app.
+
+## Generated native plugin implementations
+
+The `generate-typescript --package-dir` command produces a package source directory with a direct root API. Generated services and behaviours expose `bind(implementation)`, with context and
+parameters inferred from the complete inherited schema contract. For example:
+
+```typescript
+import { runPlugin } from "@framework/world-sdk/node";
+import { zivid_camera } from "./bindings/index.js";
+
+await runPlugin(zivid_camera.bind({
+  async getColor2d(ctx) {
+    throw new Error(`Implement PNG capture for entity ${ctx.entity.id}`);
+  },
+  async getZividFrame(ctx) {
+    throw new Error(`Implement ZDF capture for entity ${ctx.entity.id}`);
+  },
+}));
+```
+
+The runner connects to one configured world using `FRAMEWORK_URL`,
+`FRAMEWORK_CREDENTIAL` and `FRAMEWORK_WORLD`, registers all bound implementations,
+renews readiness on lifecycle changes and unregisters on shutdown. The default
+capabilities are Read and Execute. For embedded applications, use
+`servePlugin(config, bindings, abortSignal)`. Hosts install schemas, declare
+persistent instances and control lifecycle separately.
+
+Behaviour contexts expose a required entity; service contexts expose no entity.
+Streaming contexts expose a typed stream scope. To publish an event using the
+calling target, use the generated event binding's `sourceFor(ctx)` with native
+`publish`. Native consumer compile tests use TypeScript strict mode and verify
+missing handlers and incorrect value types are rejected.

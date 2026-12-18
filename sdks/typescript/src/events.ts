@@ -1,3 +1,4 @@
+import type { CallContext } from "./invocation.js";
 /** Exact concrete event addresses with an explicitly selected contract view. */
 import { Bindings } from "./bindings.js";
 import type { Wire } from "./cbor.js";
@@ -68,6 +69,7 @@ export class EventBinding<T> {
     payloadType(bindings.schemas, contract, name);
     this.#bindings = bindings; this.contract = contract; this.fingerprint = fingerprint; this.name = name; Object.freeze(this);
   }
+  sourceFor(context: CallContext): EventSource<T> { return this.source(context.world, context.concrete, context.entity); }
   source(world: World, concrete: string, entity?: Entity): EventSource<T> {
     this.#bindings.verifyContract(this.contract, world.codec);
     const source = new EventSource<T>(world.callable(concrete, entity), this.name, this.contract);

@@ -13,7 +13,7 @@ serde_json = "1.0.151"
 sha2 = "0.10.9"
 semver = "1.0.28"
 thiserror = "2.0.20"
-tokio = { version = "1.48", features = ["net", "rt-multi-thread", "macros", "sync", "time", "io-util"] }
+tokio = { version = "1.48", features = ["net", "rt-multi-thread", "macros", "sync", "time", "io-util", "signal"] }
 bytes = "1"
 hyper = { version = "1", features = ["client", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }

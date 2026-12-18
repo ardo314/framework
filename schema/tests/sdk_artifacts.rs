@@ -5,9 +5,15 @@ fn sdk_generation_fixture_is_current() {
         text: include_str!("fixtures/sdk.framework"),
     }])
     .unwrap();
+    let generated =
+        framework_schema::generate_rust_sdk_package(&packages, "test:sdk@1.0.0").unwrap();
     assert_eq!(
-        framework_schema::generate_rust_sdk(&packages),
-        include_str!("../../sdks/rust/tests/fixtures/generated.rs")
+        generated["bindings.rs"],
+        include_str!("../../sdks/rust/tests/fixtures/generated/bindings.rs")
+    );
+    assert_eq!(
+        generated["lib.rs"],
+        include_str!("../../sdks/rust/tests/fixtures/generated/lib.rs")
     );
 }
 
@@ -55,9 +61,19 @@ fn camera_example_has_current_python_bindings_and_exact_dependency() {
     };
     assert!(framework_schema::compile_packages(std::slice::from_ref(&zivid)).is_err());
     let packages = framework_schema::compile_packages(&[camera, zivid]).unwrap();
+    let generated =
+        framework_schema::generate_python_package(&packages, "examples:zivid@1.0.0").unwrap();
     assert_eq!(
-        framework_schema::generate_python(&packages),
-        include_str!("../../examples/zivid_plugin/src/zivid_plugin/bindings.py")
+        generated["_bindings.py"],
+        include_str!("../../examples/zivid_bindings/src/examples_zivid/_bindings.py")
+    );
+    assert_eq!(
+        generated["__init__.py"],
+        include_str!("../../examples/zivid_bindings/src/examples_zivid/__init__.py")
+    );
+    assert_eq!(
+        generated["py.typed"],
+        include_str!("../../examples/zivid_bindings/src/examples_zivid/py.typed")
     );
 }
 

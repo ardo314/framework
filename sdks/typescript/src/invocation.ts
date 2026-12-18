@@ -13,6 +13,8 @@ export interface CallContext {
   readonly world: World; readonly codec: ValueCodec; readonly entity: Entity | undefined;
   readonly concrete: string; readonly signal: AbortSignal; readonly deadlineMs: number;
 }
+export interface BehaviourContext extends CallContext { readonly entity: Entity; }
+export interface ServiceContext extends CallContext { readonly entity: undefined; }
 export type Awaitable<T> = T | Promise<T>;
 export type Handler = (context: CallContext, method: string, arguments_: readonly unknown[]) => Awaitable<unknown>;
 export function methods(schemas: Schemas, concrete: string): ReadonlyMap<string, FunctionMember> {

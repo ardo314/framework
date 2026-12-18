@@ -2,8 +2,8 @@ export { FrameworkError, HttpError, ProtocolError, ValueError, ClosedError, Busy
 export { Capability, Client, World, Revision } from "./client.js";
 export type { ClientOptions, RequestOptions, InvokeOptions, ComponentSnapshot } from "./client.js";
 export { Callable } from "./invocation.js";
-export type { Awaitable, CallContext, Handler } from "./invocation.js";
-export { ExecutableContract, GeneratedCallable } from "./executable-bindings.js";
+export type { Awaitable, BehaviourContext, CallContext, Handler, ServiceContext } from "./invocation.js";
+export { ExecutableContract, GeneratedCallable, PluginBinding } from "./executable-bindings.js";
 export { Presence } from "./queries.js";
 export type { EntityFilter, RelationshipStep, RelationshipMatch, Query, ComponentColumn, QueryRow, QueryResult, Relationship, Projection, ProjectionValue, ProjectedValues } from "./queries.js";
 export { WorldState, LifecycleAction, Availability, PluginState } from "./world-state.js";
@@ -20,7 +20,7 @@ export { Behaviour, Blob, Entity, Named, Result, Scope, Service, Some, ValueCode
 export type { CallValue, StreamValue } from "./values.js";
 export { StreamCall, StreamScope, StreamSender, StreamReceiver, StreamError } from "./streams.js";
 export { GeneratedStreamCall, GeneratedStreamScope, GeneratedStreamSender, GeneratedStreamReceiver } from "./stream-bindings.js";
-export type { GeneratedStreamCallContext } from "./stream-bindings.js";
+export type { GeneratedStreamCallContext, StreamingBehaviourContext, StreamingServiceContext } from "./stream-bindings.js";
 export { Stream, Bindings, ValueBinding, ComponentBinding, initializeValue } from "./bindings.js";
 export type { BindingType, ComponentType, Bytes, ConstructorFields, EmptyFields, Flags, List } from "./bindings.js";
 export { Blobs } from "./blobs.js";

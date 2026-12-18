@@ -12,7 +12,7 @@ The implementation follows the [Zivid capture tutorial](https://support.zivid.co
 From the repository root, install both independent packages in a virtual environment:
 
 ```powershell
-python -m pip install ./sdks/python ./examples/zivid_plugin
+python -m pip install ./sdks/python ./examples/zivid_bindings ./examples/zivid_plugin
 ```
 
 Configure the runtime world's `schemas` array with both `examples/schemas/camera.framework`
@@ -29,7 +29,7 @@ separate. For example, with `FRAMEWORK_CREDENTIAL` set to the setup credential:
 import asyncio
 import os
 from framework_sdk import Capability, Client, LifecycleAction
-from zivid_plugin.bindings import examples_zivid_v1_0_0 as zivid
+from examples_zivid import zivid_camera
 
 async def setup():
     async with await Client.connect("http://127.0.0.1:7760/v2/sessions",
@@ -37,7 +37,7 @@ async def setup():
             [Capability.READ, Capability.WRITE, Capability.LIFECYCLE]) as client:
         world = await client.world(1)
         entity = await world.create_entity()
-        await world.attach_behaviour(entity, zivid.zivid_camera.TYPE_ID)
+        await world.attach_behaviour(entity, zivid_camera.TYPE_ID)
         print(entity.id)
         await world.lifecycle(LifecycleAction.START)
 
@@ -62,10 +62,10 @@ Use the generated client from another Python process to save the results:
 
 ```python
 from pathlib import Path
-from zivid_plugin.bindings import examples_zivid_v1_0_0 as zivid
+from examples_zivid import zivid_camera
 
 # world is an SDK world handle with Read/Invoke permissions.
-camera = zivid.zivid_camera.Client(world, world.entity(1))
+camera = zivid_camera.Client(world, world.entity(1))
 Path("color.png").write_bytes(await camera.get_color2d())
 Path("frame.zdf").write_bytes(await camera.get_zivid_frame())
 ```
@@ -82,7 +82,8 @@ substantial vendor/GPU memory. Physical device behavior requires hardware valida
 Regenerate bindings and run the hardware-free tests from the repository root:
 
 ```powershell
-cargo run -p framework-schema -- generate-python examples/schemas/camera.framework examples/schemas/zivid.framework --output examples/zivid_plugin/src/zivid_plugin/bindings.py
+cargo run -p framework-schema -- generate-python examples/schemas/zivid.framework examples/schemas/camera.framework --package-dir examples/zivid_bindings/src/examples_zivid
+python -m pip install ./sdks/python ./examples/zivid_bindings
 $env:PYTHONPATH = "examples/zivid_plugin/src"
 python -m unittest discover -s examples/zivid_plugin/tests -v
 python sdks/python/tests/run_conformance.py
@@ -91,3 +92,13 @@ python sdks/python/tests/run_conformance.py
 The SDK conformance suite tests the generated inherited/custom calls, registration
 and entity rejection over a real runtime/NATS connection using a test device.
 It does not claim that test payloads validate vendor PNG/ZDF encoding or hardware.
+
+## Implementation
+
+`CameraImplementation` implements the generated `zivid_camera.Implementation`
+class with two typed asynchronous capture handlers. The generated `bind` adapter
+and SDK `serve_plugin` runner handle registration and lifecycle. The device-specific
+code manages the vendor capture thread and the selected camera entity.
+
+The generated bindings are distributed separately as `examples-zivid`. The plugin
+imports the root schema's `zivid_camera` contract directly from `examples_zivid`.

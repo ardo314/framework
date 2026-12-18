@@ -32,6 +32,8 @@ async def run(generated):
         str(compiler_path), "generate-python", *inputs, "--output", str(Path(generated) / "generated.py"), cwd=ROOT)
     if await generate.wait():
         raise RuntimeError("could not generate Python bindings")
+    from check_typing import check
+    await asyncio.to_thread(check, generated)
     stale_source = Path(generated) / "stale.framework"
     stale_source.write_text((ROOT / inputs[0]).read_text(encoding="utf-8").replace("value: u64", "value: u32"), encoding="utf-8")
     stale = await asyncio.create_subprocess_exec(

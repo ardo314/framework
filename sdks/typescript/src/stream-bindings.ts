@@ -1,11 +1,13 @@
 /** Typed generated adapters over the same bounded dynamic stream transport. */
 import { Bindings, Stream } from "./bindings.js";
-import type { CallContext } from "./invocation.js";
+import type { BehaviourContext, CallContext, ServiceContext } from "./invocation.js";
 import { ValueError } from "./errors.js";
 import type { StreamCall, StreamReceiver, StreamScope, StreamSender } from "./streams.js";
 import type { World } from "./client.js";
 import type { ValueCodec } from "./values.js";
 export interface GeneratedStreamCallContext extends CallContext { readonly streams: GeneratedStreamScope; }
+export interface StreamingBehaviourContext extends BehaviourContext { readonly streams: GeneratedStreamScope; }
+export interface StreamingServiceContext extends ServiceContext { readonly streams: GeneratedStreamScope; }
 export class GeneratedStreamCall<T> {
   readonly result: Promise<T>;
   #call: StreamCall; #bindings: Bindings;

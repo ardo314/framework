@@ -3,6 +3,7 @@
 import asyncio
 from dataclasses import dataclass, field
 from enum import IntEnum
+from typing import Iterable, Self
 
 from websockets.asyncio.client import connect
 
@@ -72,6 +73,9 @@ class Notification:
 
 
 class Client:
+    worlds: tuple[int, ...]
+    capabilities: frozenset[Capability]
+
     def __init__(self, socket, config):
         self._socket = socket
         self._config = config
@@ -102,7 +106,7 @@ class Client:
         self._reader = asyncio.create_task(self._read(), name="framework-reader")
 
     @classmethod
-    async def connect(cls, url, token, capabilities=(Capability.READ, Capability.WRITE), *, config=Config()):
+    async def connect(cls, url: str, token: str, capabilities: Iterable[Capability] = (Capability.READ, Capability.WRITE), *, config: Config = Config()) -> Self:
         """Authenticate once. Reconnection means creating a fresh Client explicitly."""
         if (type(token) is not str or not 32 <= len(token) <= 512
                 or any(not 33 <= ord(c) <= 126 for c in token)):
@@ -146,11 +150,11 @@ class Client:
             await client.close()
             raise
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         self._check()
         return self
 
-    async def __aexit__(self, *_):
+    async def __aexit__(self, *_: object) -> None:
         await self.close()
 
     def _check(self):
@@ -193,7 +197,7 @@ class Client:
         if self._abort_task is None:
             self._abort_task = asyncio.create_task(self.close(), name="framework-close")
 
-    async def close(self):
+    async def close(self) -> None:
         if not self._closed:
             self._fail()
         await self._socket.close()
@@ -209,7 +213,7 @@ class Client:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def next_notification(self):
+    async def next_notification(self) -> Notification:
         """Read bounded lifecycle notifications; overflow terminates the connection."""
         self._check()
         value = await self._notifications.get()
@@ -414,7 +418,7 @@ class Client:
         finally:
             self._downloading.discard(identity)
 
-    async def world(self, handle):
+    async def world(self, handle: int) -> World:
         self._check()
         if type(handle) is not int or handle not in self.worlds:
             raise ValueError("world is not authorized by this connection")
@@ -422,7 +426,7 @@ class Client:
         schemas = Schemas(await self._request(handle, 2, []))
         return World(self, scope, schemas)
 
-    def world_with_schemas(self, handle, schemas: Schemas):
+    def world_with_schemas(self, handle: int, schemas: Schemas) -> World:
         """Use explicit generated contracts without requiring Read permission."""
         self._check()
         if type(handle) is not int or handle not in self.worlds or type(schemas) is not Schemas:

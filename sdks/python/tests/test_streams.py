@@ -148,7 +148,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_input_output_duplex_and_generated_nominal_stream_items(self):
         caller, client, _, _ = await self.connect()
-        async with await client.start_call('sum', (StreamId(1),)) as call:
+        async with await client.start_sum(values=StreamId[int](1)) as call:
             scope = await call.streams()
             sender = await scope.sender(1)
             for value in (1, 2, 3):
@@ -156,7 +156,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             await sender.close()
             self.assertEqual(await call.wait(), 6)
             self.assertEqual(await scope.ended(), 'completed')
-        async with await client.start_call('output', (12,)) as call:
+        async with await client.start_output(count=12) as call:
             scope = await call.streams()
             identity = await call.wait()
             receiver = await scope.receiver(identity)

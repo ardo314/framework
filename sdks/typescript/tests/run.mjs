@@ -81,6 +81,8 @@ try {
   generate("stale-online", inputs.map(input => input === "sdks/typescript/tests/fixtures/sdk.framework" ? staleSdk : input));
   const metadata = path.join(directory, "metadata.framework"); await writeFile(metadata, "package empty:metadata@1.0.0; system processing; relationship parent;");
   generate("metadata", [metadata]);
+  execFileSync(compiler, ["generate-typescript", "examples/schemas/zivid.framework", "examples/schemas/camera.framework",
+    "--package-dir", path.join(directory, "schema-package")], { cwd: root, stdio: "inherit" });
   await writeFile(path.join(directory, "consumer.ts"), await readFile(new URL("consumer.ts", import.meta.url)));
   await writeFile(path.join(directory, "generated-consumer.ts"), await readFile(new URL("generated-consumer.ts", import.meta.url)));
   await writeFile(path.join(directory, "native-consumer.ts"), await readFile(new URL("native-consumer.ts", import.meta.url)));

@@ -1,13 +1,20 @@
 """Inline invocation and stateless bounded dispatch over the common duplex protocol."""
 
+from __future__ import annotations
+
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import inspect
+from typing import TYPE_CHECKING, Self, Sequence
 
 from . import _cbor as cbor
 from .errors import BusyError, ClosedError, ProtocolError, RemoteError, ValueError
 from .values import CallValueCodec, Entity
-from .world import PluginState, _lifecycle
+from .world import PluginState, World, _lifecycle
+
+if TYPE_CHECKING:
+    from .streams import StreamScope
+    from .events import EventSource
 
 
 def _consume(future):
@@ -89,26 +96,47 @@ def signature(world, concrete, method):
 class Cancellation:
     def __init__(self):
         self._event = asyncio.Event()
-        self.reason = None
+        self.reason: str | None = None
 
-    def _cancel(self, reason):
+    def _cancel(self, reason: str) -> None:
         if self.reason is None:
             self.reason = reason
             self._event.set()
 
-    async def cancelled(self):
+    async def cancelled(self) -> str:
         await self._event.wait()
+        assert self.reason is not None
         return self.reason
 
 
 @dataclass(frozen=True)
 class CallContext:
-    world: object
+    world: World
     entity: Entity | None
     concrete: str
     cancellation: Cancellation
     timeout_ms: int
-    streams: object = None
+    streams: StreamScope | None = None
+
+
+@dataclass(frozen=True)
+class BehaviourContext(CallContext):
+    entity: Entity
+
+
+@dataclass(frozen=True)
+class ServiceContext(CallContext):
+    entity: None
+
+
+@dataclass(frozen=True)
+class StreamingBehaviourContext(BehaviourContext):
+    streams: StreamScope = field()
+
+
+@dataclass(frozen=True)
+class StreamingServiceContext(ServiceContext):
+    streams: StreamScope = field()
 
 
 class Call:
@@ -121,10 +149,10 @@ class Call:
         self._stream_state = stream_state
         future.add_done_callback(_consume)
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, *_):
+    async def __aexit__(self, *_: object) -> None:
         if not self._future.done() or (self._stream_state is not None and self._stream_state.scope is not None
                                        and self._stream_state.scope.reason is None
                                        and self._stream_state.scope._unfinished()):
@@ -140,7 +168,7 @@ class Call:
         self._withdrawn = True
         return cbor.boolean(await self.callable.world._client._execution.control(21, self.callable.world, [self.id]))
 
-    async def streams(self):
+    async def streams(self) -> StreamScope | None:
         if self._stream_state is None:
             return None
         state = self._stream_state
@@ -166,7 +194,7 @@ class Call:
             self.callable.world._client._execution.enqueue(21, self.callable.world, [self.id])
             raise
 
-    async def wait(self):
+    async def wait(self) -> object:
         client = self.callable.world._client
         try:
             done, _ = await asyncio.wait((self._future,), timeout=client._config.request_timeout)
@@ -185,7 +213,7 @@ class Call:
 
 
 class Callable:
-    def __init__(self, world, concrete, entity=None):
+    def __init__(self, world: World, concrete: str, entity: Entity | None = None):
         world._client._check()
         kind = world.schemas._declaration(concrete)["kind"]
         if kind not in ("behaviour", "service") or (kind == "behaviour") != (entity is not None):
@@ -195,11 +223,11 @@ class Callable:
         self.world, self.concrete, self.entity = world, concrete, entity
         self.target = 0 if kind == "behaviour" else 1
 
-    def event(self, name, *, contract=None):
+    def event(self, name: str, *, contract: str | None = None) -> EventSource[object]:
         from .events import EventSource
         return EventSource(self, name, contract)
 
-    async def start(self, method: str, arguments=(), *, timeout_ms=30000) -> Call:
+    async def start(self, method: str, arguments: Sequence[object] = (), *, timeout_ms: int = 30000) -> Call:
         if type(timeout_ms) is not int or not 0 < timeout_ms < 1 << 32:
             raise ValueError("deadline must be a positive u32 number of milliseconds")
         parameters, result = signature(self.world, self.concrete, method)
@@ -216,7 +244,7 @@ class Callable:
             on_start=None if state is None else lambda identity: client._streams.install(identity, state))
         return Call(self, request_id, future, result, state)
 
-    async def call(self, method: str, arguments=(), *, timeout_ms=30000):
+    async def call(self, method: str, arguments: Sequence[object] = (), *, timeout_ms: int = 30000) -> object:
         call = await self.start(method, arguments, timeout_ms=timeout_ms)
         return await call.wait()
 
@@ -227,10 +255,10 @@ class Registration:
         self.active = True
         self.status = None
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         return self
 
-    async def __aexit__(self, *_):
+    async def __aexit__(self, *_: object) -> None:
         await self.unregister()
 
     def __del__(self):
@@ -238,7 +266,7 @@ class Registration:
             self.active = False
             self.world._client._execution.enqueue(15, self.world, [self.concrete])
 
-    async def unregister(self):
+    async def unregister(self) -> None:
         if not self.active:
             return
         self.active = False

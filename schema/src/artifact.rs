@@ -141,6 +141,32 @@ impl CompiledPackages {
             .map(|i| &self.packages[i])
     }
 
+    /// Selects one root and its exact transitive schema dependencies.
+    pub(crate) fn dependency_closure(&self, root: &str) -> Option<Self> {
+        let mut selected = std::collections::BTreeSet::new();
+        let mut pending = vec![root];
+        while let Some(identity) = pending.pop() {
+            if selected.insert(identity) {
+                let package = self.package(identity)?;
+                pending.extend(
+                    package
+                        .schema()
+                        .dependencies
+                        .iter()
+                        .map(|d| d.package.as_str()),
+                );
+            }
+        }
+        Some(Self {
+            packages: self
+                .packages
+                .iter()
+                .filter(|p| selected.contains(p.schema().package.as_str()))
+                .cloned()
+                .collect(),
+        })
+    }
+
     /// Emits a self-describing JSON bundle containing all schemas and fingerprints.
     ///
     /// # Errors

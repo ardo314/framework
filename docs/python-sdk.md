@@ -611,6 +611,7 @@ and [events](events.md) for runtime admission, payload bounds and lifecycle cont
 ## Validation
 
 ```sh
+python -m pip install './sdks/python[typecheck]' ./examples/zivid_bindings
 python sdks/python/tests/run_conformance.py
 ```
 
@@ -667,3 +668,39 @@ Mixed calls also cover pause continuation, stop termination and readiness after 
 Subscription cancellation releases a bounded table slot, oversized local values fail
 before handler admission, and stream-scope overflow wakes waiters and clears transient
 state. These are acceptance scenarios, not throughput or real-time guarantees.
+
+## Generated plugin implementations
+
+The `generate-python --package-dir` command produces a package source directory with a direct root API. Generated concrete services and behaviours expose an abstract `Implementation` class
+with all inherited handlers, a typed `Client`, and `bind(implementation)`.
+For example, the generated Zivid schema can be implemented as follows.
+
+```python
+from framework_sdk import BehaviourContext, run_plugin
+from examples_zivid import zivid_camera
+
+class Camera(zivid_camera.Implementation):
+    async def get_color2d(self, ctx: BehaviourContext) -> bytes:
+        raise NotImplementedError
+
+    async def get_zivid_frame(self, ctx: BehaviourContext) -> bytes:
+        raise NotImplementedError
+
+run_plugin(zivid_camera.bind(Camera()))
+```
+
+Service handlers receive `ServiceContext`; behaviour handlers receive
+`BehaviourContext` with a required entity. Streaming handlers receive the corresponding
+streaming context with a typed stream scope. Generated `start_<function>` methods return
+typed call handles, including a nonoptional stream scope for streaming functions.
+Use the generated event binding's `publish(ctx, payload)` method for events.
+
+The runner obtains `FRAMEWORK_URL`, `FRAMEWORK_CREDENTIAL` and `FRAMEWORK_WORLD`
+from the environment, selects one world, registers the bound implementations and
+reports readiness on lifecycle changes. It cleans up registrations and the connection
+on shutdown. Use `serve_plugin(..., config=PluginConfig(...), stop=event)` inside an
+existing asyncio application. A host must install schemas, create instances and control
+world lifecycle separately. The default runner requests Read and Execute.
+
+Install the `typecheck` extra and run the conformance suite for strict Pyright checks
+of freshly generated bindings and positive/negative plugin consumers.

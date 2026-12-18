@@ -1,12 +1,16 @@
 """Generated dataclasses adapt to the existing dynamic values and wire codec."""
 
-from typing import ClassVar, Self, cast
+from typing import TYPE_CHECKING, ClassVar, Mapping, Self, cast
 
-from .world import Component, World
-from .queries import EntityFilter, QueryResult
+from .world import Component, Revision, World
+from .queries import EntityFilter, QueryResult, RelationshipMatch
 from .errors import ValueError
 from .schema import Schemas
-from .values import Named, Result, Some, Variant, ValueCodec
+from .values import Entity, Named, Result, Some, Variant, ValueCodec
+
+
+if TYPE_CHECKING:
+    from .subscriptions import QuerySubscription
 
 
 class ValueBinding:
@@ -14,12 +18,12 @@ class ValueBinding:
     PACKAGE_FINGERPRINT: ClassVar[str]
     _bindings: ClassVar["Bindings"]
 
-    def to_dynamic(self):
+    def to_dynamic(self) -> object:
         """Convert generated shapes; encode() additionally validates schema/scalars."""
         return self._bindings._convert(self, False)
 
     @classmethod
-    def from_dynamic(cls, value) -> Self:
+    def from_dynamic(cls, value: object) -> Self:
         result = cls._bindings._convert(value, True, component=cls if issubclass(cls, ComponentBinding) else None)
         if type(result) is not cls:
             raise ValueError("wrong generated nominal type")
@@ -44,25 +48,25 @@ class ValueBinding:
 
 class ComponentBinding(ValueBinding):
     @classmethod
-    async def subscribe(cls, world: World, *, filter=EntityFilter(), related=()):
-        return await world.subscribe_query(filter=filter, project=(cls,), related=related)
+    async def subscribe(cls, world: World, *, filter: EntityFilter = EntityFilter(), related: tuple[RelationshipMatch, ...] = ()) -> 'QuerySubscription[Self]':
+        return cast('QuerySubscription[Self]', await world.subscribe_query(filter=filter, project=(cls,), related=related))
 
     @classmethod
-    async def query(cls, world: World, *, filter=EntityFilter(), related=()) -> QueryResult[Self]:
+    async def query(cls, world: World, *, filter: EntityFilter = EntityFilter(), related: tuple[RelationshipMatch, ...] = ()) -> QueryResult[Self]:
         return cast(QueryResult[Self], await world.query(filter=filter, project=(cls,), related=related))
 
     @classmethod
-    async def get(cls, world: World, entity) -> Component[Self]:
+    async def get(cls, world: World, entity: Entity) -> Component[Self]:
         cls._bindings._verify(world.schemas, cls.TYPE_ID)
         read = await world.get_component(entity, cls.TYPE_ID)
         return Component(None if read.value is None else cls.from_dynamic(read.value), read.revision)
 
-    async def set(self, world: World, entity, *, expected=None):
+    async def set(self, world: World, entity: Entity, *, expected: Revision | None = None) -> None:
         self._bindings._verify(world.schemas, self.TYPE_ID)
         await world.set_component(entity, self.TYPE_ID, self.to_dynamic(), expected=expected)
 
     @classmethod
-    async def remove(cls, world: World, entity, *, expected=None) -> bool:
+    async def remove(cls, world: World, entity: Entity, *, expected: Revision | None = None) -> bool:
         cls._bindings._verify(world.schemas, cls.TYPE_ID)
         return await world.remove_component(entity, cls.TYPE_ID, expected=expected)
 
@@ -75,7 +79,7 @@ class Bindings:
         self._classes = {}
         self._fields = {}
 
-    def register(self, cls, type_id, fields):
+    def register(self, cls: type[ValueBinding], type_id: str, fields: Mapping[str, str]) -> None:
         if (not issubclass(cls, ValueBinding) or type_id in self._classes
                 or cls.__dict__.get("_bindings") is not None):
             raise ValueError("duplicate or invalid generated binding")
@@ -90,7 +94,7 @@ class Bindings:
         cls.PACKAGE_FINGERPRINT = self.schemas.fingerprint(type_id)
         cls._bindings = self
 
-    def type_for(self, type_id):
+    def type_for(self, type_id: str) -> type[ValueBinding]:
         try:
             return self._classes[type_id]
         except (KeyError, TypeError) as error:

@@ -1,4 +1,4 @@
-import { register, registerStreaming, ready, reportLifecycle, publish } from "@framework/world-sdk/node";
+import { runPlugin, register, registerStreaming, ready, reportLifecycle, publish } from "@framework/world-sdk/node";
 import type { StreamHandler } from "@framework/world-sdk/node";
 import { PluginState, Result, Stream } from "@framework/world-sdk";
 import type { World } from "@framework/world-sdk";
@@ -72,3 +72,24 @@ const typedStreaming: streams.node_worker.Implementation = {
 await registerStreaming(world, streams.node_worker.CONTRACT, typedStreaming);
 // @ts-expect-error generated implementation results preserve stream element types
 await registerStreaming(world, streams.node_worker.CONTRACT, { ...typedStreaming, output: () => new Stream<string>(1n) });
+
+// Binding requires every handler and preserves the generated context and result types.
+const bound = schema.node_worker.bind(implementation);
+void runPlugin(bound, streams.node_worker.bind(typedStreaming));
+// @ts-expect-error inherited handlers are mandatory
+schema.node_worker.bind({ read: () => 1n });
+// @ts-expect-error incorrect handler result
+schema.node_worker.bind({ ...implementation, read: () => "wrong" });
+// @ts-expect-error behaviour clients require an entity
+new schema.node_device.Client(world);
+
+import { zivid_camera, linked, PACKAGE_ID } from "./schema-package/index.js";
+const packageImpl: zivid_camera.Implementation = {
+  getColor2d: context => new Uint8Array(Number(context.entity.id)),
+  getZividFrame: () => new Uint8Array(),
+};
+void zivid_camera.bind(packageImpl);
+const sameContract: typeof zivid_camera = linked.examples_zivid_v1_0_0.zivid_camera;
+void [sameContract, PACKAGE_ID];
+// @ts-expect-error the root package exports inherited handlers with exact result types
+zivid_camera.bind({ ...packageImpl, getColor2d: () => "not bytes" });

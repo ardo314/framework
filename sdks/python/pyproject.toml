@@ -9,6 +9,9 @@ description = "Asynchronous Python client for Framework worlds"
 requires-python = ">=3.11"
 dependencies = ["websockets>=15,<16", "httpx>=0.28,<0.29", "nats-py>=2.9,<3"]
 
+[project.optional-dependencies]
+typecheck = ["pyright==1.1.414"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 

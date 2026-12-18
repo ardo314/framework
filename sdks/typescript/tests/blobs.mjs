@@ -31,7 +31,11 @@ export async function runBlobs(sdk, generated, url, token, handle) {
     const source = Array.from({ length: 33 }, (_, i) => new Uint8Array(65536).fill((i + Number(handle)) % 256));
     const payload = new Uint8Array(33 * 65536); source.forEach((v, i) => payload.set(v, i * 65536)); let produced = 0;
     async function* chunks() { for (const chunk of source) { await world.lifecycle(); produced++; yield chunk; } }
-    const blob = await world.blobs.upload(chunks(), { length: BigInt(payload.length), sha256: await hash(payload) });
+    const digest = await hash(payload);
+    const blob = await retryBusy(() => {
+      produced = 0;
+      return world.blobs.upload(chunks(), { length: BigInt(payload.length), sha256: digest });
+    });
     check(produced === 33 && blob instanceof sdk.Blob && blob.scope === world.scope && same(blob.key, await hash(payload)));
     const partial = await readRange(world, blob, 65530n, 20);
     check(partial.offset === 65530n && partial.total === BigInt(payload.length) && same(partial.data, payload.slice(65530, 65550)));
@@ -53,9 +57,9 @@ export async function runBlobs(sdk, generated, url, token, handle) {
     await rejects(() => readRange(rebound, blob, 0n), sdk.ValueError);
     check((await readRange(rebound, new sdk.Blob(rebound.scope, blob.key), 0n, 1)).data[0] === Number(handle));
     const temporary = await sdk.Client.connect(url, token); clients.push(temporary); const temporaryWorld = await temporary.world(handle);
-    const durable = await temporaryWorld.blobs.uploadBytes(Uint8Array.of(71, Number(handle), 19)); temporary.close();
+    const durable = await retryBusy(() => temporaryWorld.blobs.uploadBytes(Uint8Array.of(71, Number(handle), 19))); temporary.close();
     check((await readRange(world, new sdk.Blob(world.scope, durable.key), 0n, 3)).data[0] === 71, "completed content outlives its uploading session");
-    const empty = await world.blobs.uploadBytes(new Uint8Array()); check((await consume(() => world.blobs.read(empty))).length === 0);
+    const empty = await retryBusy(() => world.blobs.uploadBytes(new Uint8Array())); check((await consume(() => world.blobs.read(empty))).length === 0);
     const legacy = await sdk.Client.connect(url, token, { httpTransfers: false }); clients.push(legacy);
     await rejects(async () => (await legacy.world(handle)).blobs.uploadBytes(new Uint8Array()), sdk.ValueError);
     const readonly = await sdk.Client.connect(url, "typescript-conformance-read-credential-00000001", { capabilities: [0] }); clients.push(readonly);
@@ -72,17 +76,33 @@ export async function runBlobs(sdk, generated, url, token, handle) {
     await rejects(() => retryBusy(() => world.blobs.upload(wrong(), { length: 3n, sha256: new Uint8Array(32) })), sdk.ValueError); await idle();
     async function* oversized() { yield new Uint8Array(65537); }
     await rejects(() => retryBusy(() => world.blobs.upload(oversized(), { length: 65537n, sha256: new Uint8Array(32) })), sdk.ValueError); await idle();
-    let started = false, returned = false;
-    const stalled = { [Symbol.asyncIterator]() { return this; }, next() { started = true; return new Promise(() => {}); }, async return() { returned = true; return { done: true }; } };
-    const cancelled = world.blobs.upload(stalled, { length: 1n, sha256: new Uint8Array(32), signal: controller.signal }); void cancelled.catch(() => {});
-    while (!started) await new Promise(resolve => setTimeout(resolve, 0));
+    let returned = false;
+    // Wait for the producer to be admitted, or for the request to reject.
+    // Retry only busy admission; a fresh iterator is constructed each time.
+    const startStalledUpload = (view, options = {}) => retryBusy(async () => {
+      let entered;
+      const started = new Promise(resolve => { entered = resolve; });
+      const stalled = {
+        [Symbol.asyncIterator]() { return this; },
+        next() { entered(); return new Promise(() => {}); },
+        async return() { returned = true; return { done: true }; },
+      };
+      const upload = view.blobs.upload(stalled, { length: 1n, sha256: new Uint8Array(32), ...options });
+      await Promise.race([started, upload]);
+      return { upload };
+    });
+    const { upload: cancelled } = await startStalledUpload(world, { signal: controller.signal });
     await world.lifecycle(); controller.abort(); await rejects(() => cancelled, sdk.CancelledError); check(returned); await idle();
-    const abandonedClient = await sdk.Client.connect(url, token); clients.push(abandonedClient); const abandonedWorld = await abandonedClient.world(handle); started = false;
-    const disconnected = abandonedWorld.blobs.upload(stalled, { length: 1n, sha256: new Uint8Array(32) }); void disconnected.catch(() => {});
-    while (!started) await new Promise(resolve => setTimeout(resolve, 0)); abandonedClient.close(); await rejects(() => disconnected, sdk.ClosedError); await idle();
+    const abandonedClient = await sdk.Client.connect(url, token); clients.push(abandonedClient); const abandonedWorld = await abandonedClient.world(handle);
+    const { upload: disconnected } = await startStalledUpload(abandonedWorld);
+    abandonedClient.close(); await rejects(() => disconnected, sdk.ClosedError); await idle();
     // Early iteration return performs no speculative next range request or retained HTTP I/O.
     let iterator; const first = await retryBusy(async () => { iterator = world.blobs.read(blob); return await iterator.next(); }); check(!first.done); check((await iterator.return()).done); await idle();
     await world.deleteEntity(entity);
     return { checks };
+  } catch (error) {
+    // Playwright's browser error serialization omits custom error properties.
+    if (error instanceof sdk.HttpError) throw Error(`blob fixture rejected (HTTP ${error.status})`, { cause: error });
+    throw error;
   } finally { controller.abort(); clients.forEach(c => c.close()); }
 }

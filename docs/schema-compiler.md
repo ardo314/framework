@@ -16,7 +16,7 @@ compiler and canonical fingerprints as the Rust generators.
 of typed nominal values, component value classes and exact local contracts for
 `@framework/world-sdk`. See [the TypeScript SDK guide](typescript-sdk.md) for naming,
 bigint mappings, top-level await, validation and current limits. This command uses
-the same linked canonical packages; online SDK adapters remain separate work.
+the same linked canonical packages and generated SDK adapters.
 
 ## Source structure
 
@@ -118,3 +118,65 @@ The [package reference](schema-packages.md) defines canonical bytes and fingerpr
 `generate-rust` and the `generate_rust(&CompiledPackages)` library API emit the
 [Rust bindings](rust-bindings.md) implemented under issue 3. Runtime artifact loading
 and transport SDKs remain subsequent work.
+
+## Language package sources
+
+The SDK generators accept `--package-dir <source-dir>`. The first schema input
+selects the root package. The compiler links its exact transitive dependencies
+and emits the root public API together with the linked contracts; unrelated
+supplied schemas are excluded from the generated source tree.
+
+```powershell
+framework-schema generate-python examples/schemas/zivid.framework examples/schemas/camera.framework --package-dir examples/zivid_bindings/src/examples_zivid
+framework-schema generate-typescript examples/schemas/zivid.framework examples/schemas/camera.framework --package-dir src
+framework-schema generate-rust-sdk examples/schemas/zivid.framework examples/schemas/camera.framework --package-dir src
+```
+
+| Language | Package entry point | Linked source |
+| --- | --- | --- |
+| Python | `__init__.py` and `py.typed` | `_bindings.py` |
+| TypeScript | `index.ts` | `bindings.ts` |
+| Rust | `lib.rs` | `bindings.rs` |
+
+The entry point directly exports root declarations, including typed clients,
+implementation contracts, registration adapters and event bindings. The
+`linked` module exposes the exact dependency namespaces using the existing
+versioned names. Package metadata and the canonical schema graph are also
+exported. Regeneration can update compiler-owned source files and refuses to
+overwrite developer-owned files.
+
+For example, the independently installable [Zivid bindings
+package](../examples/zivid_bindings) contains both its client and implementation
+contracts. A consuming Python plugin imports `zivid_camera` from
+`examples_zivid`. The package depends on the Python SDK and can be installed
+without the camera vendor SDK or the plugin.
+
+The generator produces language source trees. Distribution metadata such as
+`pyproject.toml`, `package.json` and `Cargo.toml` is maintained by the package
+owner. Currently the exact dependency closure is bundled inside the generated
+source. Resolving separately published generated dependency packages is future
+work. The existing `--output` mode still supports linked single-file bindings.
+
+## Plugin handler scaffolds
+
+Generate the bindings for the root schema and its explicit dependencies, then generate
+a one-time implementation skeleton. For example, from the repository root:
+
+```powershell
+framework-schema generate-python examples/schemas/zivid.framework examples/schemas/camera.framework --output bindings.py
+framework-schema scaffold-python examples/schemas/zivid.framework examples/schemas/camera.framework --output main.py
+```
+
+The first input to a scaffold command selects the root package. The skeleton includes
+each concrete service and behaviour in that package, including inherited functions.
+Dependencies are linked for types and inherited functions. The skeleton references the
+generated bindings file and leaves handler bodies for the developer.
+
+| Language | Bindings command | Scaffold command | Bindings filename |
+| --- | --- | --- | --- |
+| Python | `generate-python` | `scaffold-python` | `bindings.py` |
+| Node TypeScript | `generate-typescript` | `scaffold-typescript` | `bindings.ts` |
+| Rust | `generate-rust-sdk` | `scaffold-rust` | `bindings.rs` |
+
+Scaffold commands refuse to overwrite existing files. Regenerate bindings when the
+schema evolves and update the implementation to satisfy the new typed contract.
