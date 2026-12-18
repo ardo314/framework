@@ -1,6 +1,6 @@
 use super::*;
 impl Generator {
-    fn sdk_type(&self, ty: &ValueType) -> String {
+    pub(super) fn sdk_type(&self, ty: &ValueType) -> String {
         self.rust_type(ty, 2)
             .replace("<H>", "<::framework_sdk::SdkHost>")
             .replace("<H,", "<::framework_sdk::SdkHost,")
@@ -243,10 +243,15 @@ impl Generator {
             functions
                 .keys()
                 .map(|name| (name.clone(), names::snake(name))),
-            &["new"],
+            &["new", "for_entity", "for_service"],
             false,
         );
         out.push_str("pub struct Client { pub target: ::framework_sdk::Callable, pub timeout: ::std::time::Duration } impl Client { pub fn new(target: ::framework_sdk::Callable) -> ::framework_sdk::Result<Self> { target.expect::<Type>()?; Ok(Self { target, timeout: ::std::time::Duration::from_secs(30) }) }");
+        match declaration.kind {
+            DeclarationKind::Behaviour => out.push_str("pub fn for_entity(world: &::framework_sdk::RemoteWorld, entity: ::framework_sdk::EntityHandle) -> ::framework_sdk::Result<Self> { Self::new(world.callable(Type::TYPE_ID, Some(entity))?) }"),
+            DeclarationKind::Service => out.push_str("pub fn for_service(world: &::framework_sdk::RemoteWorld) -> ::framework_sdk::Result<Self> { Self::new(world.callable(Type::TYPE_ID, None)?) }"),
+            _ => {}
+        }
         for (name, (_, member)) in &functions {
             let MemberKind::Function { parameters, result } = &member.definition else {
                 unreachable!("function")
@@ -307,5 +312,6 @@ impl Generator {
             out.push_str(").await?; Ok(::framework_sdk::SdkValue::to_value(&__result)) },");
         }
         out.push_str("_ => Err(::framework_sdk::Error::Method(__method)) } }).await }\n");
+        out.push_str("pub fn bind<I: Implementation<::framework_sdk::SdkHost> + Send + Sync + 'static>() -> ::framework_sdk::PluginBinding { ::framework_sdk::PluginBinding::new(Type::TYPE_ID, |world| Box::pin(register::<I>(world))) }\n");
     }
 }

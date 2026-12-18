@@ -1,10 +1,18 @@
 ﻿"""Exact concrete event sources and generated payload conversion."""
 
-from typing import ClassVar, Generic, TypeVar
+from __future__ import annotations
+
+from typing import ClassVar, Generic, TypeVar, TYPE_CHECKING
 
 from . import _cbor as cbor
 from .errors import ValueError
-from .execution import _inline
+from .execution import CallContext, Callable, _inline
+from .values import Entity
+from .world import World
+
+if TYPE_CHECKING:
+    from .bindings import Bindings
+    from .subscriptions import EventSubscription
 
 
 def _ancestors(schemas, root):
@@ -26,7 +34,7 @@ T = TypeVar("T")
 
 
 class EventSource(Generic[T]):
-    def __init__(self, target, name, contract=None, *, bindings=None):
+    def __init__(self, target: Callable, name: str, contract: str | None = None, *, bindings: Bindings | None = None):
         self.world = target.world
         contract = target.concrete if contract is None else contract
         if type(name) is not str or contract not in {i for i, _ in _ancestors(self.world.schemas, target.concrete)}:
@@ -49,13 +57,12 @@ class EventSource(Generic[T]):
                       target.concrete, self.world.schemas.fingerprint(target.concrete),
                       contract, self.world.schemas.fingerprint(contract), name]
 
-    async def publish(self, payload: T):
-        if self._bindings is not None:
-            payload = self._bindings._convert(payload, False)
-        data = self._codec.encode(self._payload, payload)
+    async def publish(self, payload: T) -> None:
+        value = payload if self._bindings is None else self._bindings._convert(payload, False)
+        data = self._codec.encode(self._payload, value)
         cbor.array(await self.world._request(27, [self._body, data]), 0)
 
-    async def subscribe(self):
+    async def subscribe(self) -> EventSubscription[T]:
         from .subscriptions import EventSubscription
         return await self.world._client._subscriptions.start(EventSubscription(self), 26, self._body)
 
@@ -69,9 +76,14 @@ class EventBinding(Generic[T]):
 
     CONTRACT: ClassVar[str]
     NAME: ClassVar[str]
-    _bindings: ClassVar[object]
+    _bindings: ClassVar[Bindings]
 
     @classmethod
-    def source(cls, world, concrete, entity=None) -> EventSource[T]:
+    def source(cls, world: World, concrete: str, entity: Entity | None = None) -> EventSource[T]:
         cls._bindings._verify(world.schemas, cls.CONTRACT)
         return EventSource(world.callable(concrete, entity), cls.NAME, cls.CONTRACT, bindings=cls._bindings)
+
+    @classmethod
+    async def publish(cls, context: CallContext, payload: T) -> None:
+        """Publish on the actual concrete invocation target using its scoped entity."""
+        await cls.source(context.world, context.concrete, context.entity).publish(payload)

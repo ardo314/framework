@@ -13,18 +13,20 @@ from .queries import (ComponentColumn, EntityFilter, Presence, PresenceKind, Que
                       QueryRow, RelationshipMatch, RelationshipStep)
 from .world import (Availability, BehaviourInstance, Instances, LifecycleAction, LifecycleReport,
                     LifecycleStatus, PluginState, Relationship, SingletonInstance, WorldState)
-from .execution import Call, CallContext, Callable, Cancellation, Registration
+from .execution import (Call, CallContext, Callable, Cancellation, Registration,
+                        BehaviourContext, ServiceContext, StreamingBehaviourContext, StreamingServiceContext)
 from .errors import SubscriptionEnded
 from .subscriptions import (Subscription, QuerySubscription, InstanceSubscription, EventSubscription,
                             QueryChange, InstanceChange, ApplicationEvent)
 from .events import EventBinding, EventSource
-from .call_bindings import GeneratedCall, GeneratedCallable, register_generated
+from .call_bindings import GeneratedCall, GeneratedStreamCall, GeneratedCallable, HandlerMethod, bind_generated, register_generated
+from .plugin import PluginBinding, PluginConfig, run_plugin, serve_plugin
 
 __all__ = [
     "Blobs", "BlobRange",
     "SubscriptionEnded", "Subscription", "QuerySubscription", "InstanceSubscription", "EventSubscription",
     "QueryChange", "InstanceChange", "ApplicationEvent", "EventBinding", "EventSource",
-    "GeneratedCall", "StreamScope", "StreamSender", "StreamReceiver", "CallValueCodec", "CallValue", "StreamValue", "StreamId", "StreamError",
+    "GeneratedCall", "GeneratedStreamCall", "StreamScope", "StreamSender", "StreamReceiver", "CallValueCodec", "CallValue", "StreamValue", "StreamId", "StreamError",
     "Behaviour", "Bindings", "Blob", "BusyError", "Capability", "Client", "ClosedError", "Component", "ComponentBinding",
     "Config", "Entity", "FrameworkError", "HttpError", "Named", "Notification", "ProtocolError",
     "RemoteError", "Result", "Revision", "Schemas", "Scope", "Service", "Some",
@@ -33,4 +35,6 @@ __all__ = [
     "LifecycleAction", "LifecycleReport", "LifecycleStatus", "PluginState", "Presence", "PresenceKind",
     "QueryResult", "QueryRow", "Relationship", "RelationshipMatch", "RelationshipStep", "SingletonInstance", "WorldState",
     "Call", "CallContext", "Callable", "Cancellation", "Registration", "GeneratedCallable", "register_generated",
+    "BehaviourContext", "ServiceContext", "StreamingBehaviourContext", "StreamingServiceContext",
+    "HandlerMethod", "bind_generated", "PluginBinding", "PluginConfig", "run_plugin", "serve_plugin",
 ]

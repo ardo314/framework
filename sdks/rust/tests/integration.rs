@@ -2,15 +2,14 @@
 #[path = "support/runtime.rs"]
 mod runtime;
 mod runtime_contract;
-mod generated {
-    include!("fixtures/generated.rs");
-}
+#[rustfmt::skip]
+#[path = "fixtures/generated/lib.rs"]
+pub mod schema;
 #[path = "../examples/standard_geometry.rs"]
 mod standard_geometry;
 #[path = "../examples/standard_names.rs"]
 mod standard_names;
 use framework_sdk::{CallContext, Result, SdkHost, SdkValue};
-use generated::test_sdk_v1_0_0 as schema;
 struct Implementation;
 impl schema::base::Calls<SdkHost, CallContext> for Implementation {
     async fn read(context: CallContext) -> Result<u64> {
@@ -96,6 +95,79 @@ fn generated_values_preserve_nominality_and_special_values() {
 }
 
 #[tokio::test]
+async fn bound_plugin_runs_service_and_behaviour_across_lifecycle_changes() {
+    use framework_sdk::{LifecycleAction, PluginConfig, serve_plugin};
+    let fixture = Fixture::new().await;
+    let (controller, _events) = fixture.client().await;
+    let world = controller.world(1).await.unwrap();
+    let entity = world.create_entity().await.unwrap();
+    world
+        .attach(entity, schema::device::Type::TYPE_ID)
+        .await
+        .unwrap();
+    world
+        .declare_service(schema::worker::Type::TYPE_ID)
+        .await
+        .unwrap();
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let config = PluginConfig {
+        url: fixture.url.clone(),
+        credential: TOKEN.into(),
+        world: 1,
+        capabilities: CAPS.to_vec(),
+        peer: framework_sdk::PeerConfig {
+            max_message_bytes: 16384,
+            ..Default::default()
+        },
+    };
+    let task = tokio::spawn(async move {
+        serve_plugin(
+            config,
+            &[
+                schema::device::bind::<Implementation>(),
+                schema::worker::bind::<Implementation>(),
+            ],
+            async { shutdown.await.map_err(|_| framework_sdk::Error::Closed) },
+        )
+        .await
+    });
+    let worker = schema::worker::Client::for_service(&world).unwrap();
+    let device = schema::device::Client::for_entity(&world, entity).unwrap();
+    for _ in 0..2 {
+        world.lifecycle(LifecycleAction::Start).await.unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let result = async { worker.read().await?.wait().await }.await;
+                match result {
+                    Ok(value) => {
+                        assert_eq!(value.value, 42);
+                        break;
+                    }
+                    Err(framework_sdk::Error::Remote { code, .. })
+                        if code == "plugin_not_ready"
+                            || code == "implementation_unavailable"
+                            || code == "no_implementation" =>
+                    {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                    Err(error) => panic!("unexpected invocation failure: {error:?}"),
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            device.direct(9).await.unwrap().wait().await.unwrap().value,
+            10
+        );
+        world.lifecycle(LifecycleAction::Stop).await.unwrap();
+    }
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+    controller.close().await;
+}
+
+#[tokio::test]
 async fn local_contracts_support_execute_and_invoke_without_read() {
     use framework_sdk::{Capability, Diagnostic, LifecycleAction, WorldState};
     let fixture = Fixture::new().await;
@@ -117,9 +189,7 @@ async fn local_contracts_support_execute_and_invoke_without_read() {
         plugin.world(1).await,
         Err(framework_sdk::Error::Remote { .. })
     ));
-    let local = plugin
-        .world_with_schemas(1, generated::SCHEMA_ROWS)
-        .unwrap();
+    let local = plugin.world_with_schemas(1, schema::SCHEMA_ROWS).unwrap();
     let _registration = schema::worker::register::<Implementation>(&local)
         .await
         .unwrap();
@@ -152,9 +222,7 @@ async fn local_contracts_support_execute_and_invoke_without_read() {
     )
     .await
     .unwrap();
-    let remote = caller
-        .world_with_schemas(1, generated::SCHEMA_ROWS)
-        .unwrap();
+    let remote = caller.world_with_schemas(1, schema::SCHEMA_ROWS).unwrap();
     let client = schema::worker::Client::new(
         remote
             .callable(schema::worker::Type::TYPE_ID, None)

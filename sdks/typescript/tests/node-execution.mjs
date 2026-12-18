@@ -119,6 +119,20 @@ export async function runNativeExecution(sdk, native, generated, clone, stale, u
     replacement.close(); await rejects(() => calleeGone, sdk.RemoteError, "callee_disconnected"); check(!next.active);
     await next.unregister();
     await world.lifecycle(sdk.LifecycleAction.Stop);
+    const stop = new AbortController();
+    const runner = native.servePlugin({ url, credential: token, world: 1n },
+      [schema.node_worker.bind({ ...plugin.implementation, read: () => 55n })], stop.signal);
+    try {
+      await world.lifecycle(sdk.LifecycleAction.Start); await native.ready(world);
+      await until(async () => (await world.instances()).services.some(s => s.typeId === EXEC + "node-worker" && s.availability === sdk.Availability.Available));
+      await until(async () => { try { return await caller.read() === 55n; } catch (error) { if (error.code === "plugin_not_ready" || error.code === "implementation_unavailable") return false; throw error; } });
+      checks++;
+      await world.lifecycle(sdk.LifecycleAction.Stop);
+      await world.lifecycle(sdk.LifecycleAction.Start); await native.ready(world);
+      await until(async () => { try { return await caller.read() === 55n; } catch (error) { if (error.code === "plugin_not_ready" || error.code === "implementation_unavailable") return false; throw error; } });
+      checks++;
+    } finally { stop.abort(); await runner; }
+    await world.lifecycle(sdk.LifecycleAction.Stop);
     return { checks };
   } finally { for (const client of clients) client.close(); await plugin.close(); }
 }

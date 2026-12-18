@@ -1,8 +1,10 @@
 """World state operations; all execution and I/O stay outside runtime world access."""
 
+from __future__ import annotations
+
 from dataclasses import dataclass, field
 from enum import IntEnum
-from typing import Generic, TypeVar
+from typing import TYPE_CHECKING, Awaitable, Callable, Generic, Sequence, TypeVar
 
 from . import _cbor as cbor
 from .errors import ProtocolError, ValueError
@@ -10,6 +12,13 @@ from .schema import Schemas
 from .values import Behaviour, Entity, Scope, ValueCodec
 from .queries import (ComponentColumn, EntityFilter, Presence, PresenceKind, QueryResult,
                       QueryRow, RelationshipMatch, RelationshipStep, _sequence)
+
+if TYPE_CHECKING:
+    from .bindings import ComponentBinding
+    from .client import Client
+    from .execution import CallContext, Callable as RemoteCallable, Registration
+    from .subscriptions import QuerySubscription, InstanceSubscription
+    from .blobs import Blobs
 
 T = TypeVar("T")
 
@@ -106,20 +115,22 @@ def _lifecycle(scope, body):
 
 
 class World:
-    def callable(self, concrete: str, entity=None):
+    blobs: Blobs
+
+    def callable(self, concrete: str, entity: Entity | None = None) -> RemoteCallable:
         from .execution import Callable
         return Callable(self, concrete, entity)
 
-    async def register(self, concrete: str, handler):
+    async def register(self, concrete: str, handler: Callable[[CallContext, str, tuple[object, ...]], Awaitable[object]]) -> Registration:
         return await self._client._execution.register(self, concrete, handler)
 
-    async def ready(self):
+    async def ready(self) -> None:
         request = self._client._execution.lifecycle.get(self._scope.world)
         if request is None:
             request = await self.lifecycle()
         await self.report_lifecycle(request, PluginState.READY)
 
-    def __init__(self, client, scope, schemas):
+    def __init__(self, client: Client, scope: Scope, schemas: Schemas) -> None:
         self._client = client
         self._scope = scope
         self.schemas = schemas
@@ -127,7 +138,7 @@ class World:
         from .blobs import Blobs
         self.blobs = Blobs(self)
 
-    def entity(self, local_id):
+    def entity(self, local_id: int) -> Entity:
         self._client._check()
         return Entity(self._scope, local_id)
 
@@ -137,10 +148,10 @@ class World:
             raise ValueError("entity belongs to a different world or connection")
         return entity.id
 
-    async def create_entity(self):
+    async def create_entity(self) -> Entity:
         return self.entity(cbor.uint(await self._client._request(self._scope.world, 4, [])))
 
-    async def delete_entity(self, entity):
+    async def delete_entity(self, entity: Entity) -> None:
         cbor.array(await self._client._request(self._scope.world, 5, [self._entity(entity)]), 0)
 
     def _address(self, entity, type_id):
@@ -156,7 +167,7 @@ class World:
             raise ValueError("revision belongs to a different component or connection")
         return [revision.token]
 
-    async def get_component(self, entity, type_id):
+    async def get_component(self, entity: Entity, type_id: str) -> Component[object]:
         address = self._address(entity, type_id)
         value, token = cbor.array(await self._client._request(self._scope.world, 6, address), 2)
         cbor.array(value)
@@ -166,12 +177,12 @@ class World:
         decoded = None if not value else self.codec.decode_component(type_id, cbor.binary(value[0]))
         return Component(decoded, revision)
 
-    async def set_component(self, entity, type_id, value, *, expected=None):
+    async def set_component(self, entity: Entity, type_id: str, value: object, *, expected: Revision | None = None) -> None:
         address = self._address(entity, type_id)
         body = address + [self.codec.encode_component(type_id, value), self._expected(expected, entity, type_id)]
         cbor.array(await self._client._request(self._scope.world, 7, body), 0)
 
-    async def remove_component(self, entity, type_id, *, expected=None):
+    async def remove_component(self, entity: Entity, type_id: str, *, expected: Revision | None = None) -> bool:
         body = self._address(entity, type_id) + [self._expected(expected, entity, type_id)]
         changed = await self._client._request(self._scope.world, 8, body)
         return cbor.boolean(changed)
@@ -275,26 +286,26 @@ class World:
             result.append(QueryRow(entity, tuple(values)))
         return tuple(result)
 
-    async def query(self, *, filter=EntityFilter(), project=(), related=()) -> QueryResult[object]:
+    async def query(self, *, filter: EntityFilter = EntityFilter(), project: Sequence[str | type[ComponentBinding]] = (), related: Sequence[RelationshipMatch] = ()) -> QueryResult[object]:
         """One consistent finite result, preserving ordered optional projection cells."""
         body, columns, decoders, codec = self._query_plan(filter, project, related)
         return self._query_result(await self._request(9, body), columns, decoders, codec)
 
-    async def subscribe_query(self, *, filter=EntityFilter(), project=(), related=()):
+    async def subscribe_query(self, *, filter: EntityFilter = EntityFilter(), project: Sequence[str | type[ComponentBinding]] = (), related: Sequence[RelationshipMatch] = ()) -> QuerySubscription[object]:
         from .subscriptions import QuerySubscription
         body, columns, decoders, codec = self._query_plan(filter, project, related)
         feed = QuerySubscription(self, columns, decoders, codec)
         return await self._client._subscriptions.start(feed, 23, body)
 
-    async def subscribe_instances(self):
+    async def subscribe_instances(self) -> InstanceSubscription:
         from .subscriptions import InstanceSubscription
         return await self._client._subscriptions.start(InstanceSubscription(self), 24, [])
 
-    async def attach_behaviour(self, entity, type_id: str):
+    async def attach_behaviour(self, entity: Entity, type_id: str) -> None:
         body = [self._entity(entity), self._declaration(type_id, "behaviour")]
         cbor.array(await self._request(10, body), 0)
 
-    async def detach_behaviour(self, entity, type_id: str) -> bool:
+    async def detach_behaviour(self, entity: Entity, type_id: str) -> bool:
         body = [self._entity(entity), self._declaration(type_id, "behaviour")]
         return cbor.boolean(await self._request(11, body))
 
@@ -305,13 +316,13 @@ class World:
             return cbor.boolean(result)
         cbor.array(result, 0)
 
-    async def declare_service(self, type_id: str):
+    async def declare_service(self, type_id: str) -> None:
         await self._singleton(0, type_id, False)
 
     async def remove_service(self, type_id: str) -> bool:
         return await self._singleton(0, type_id, True)
 
-    async def declare_system(self, type_id: str):
+    async def declare_system(self, type_id: str) -> None:
         await self._singleton(1, type_id, False)
 
     async def remove_system(self, type_id: str) -> bool:
@@ -321,10 +332,10 @@ class World:
         body = [action, self._entity(source), self._declaration(type_id, "relationship"), self._entity(target)]
         return cbor.boolean(await self._request(18, body))
 
-    async def add_relationship(self, source, type_id: str, target) -> bool:
+    async def add_relationship(self, source: Entity, type_id: str, target: Entity) -> bool:
         return await self._relationship(0, source, type_id, target)
 
-    async def remove_relationship(self, source, type_id: str, target) -> bool:
+    async def remove_relationship(self, source: Entity, type_id: str, target: Entity) -> bool:
         return await self._relationship(1, source, type_id, target)
 
     async def relationships(self) -> tuple[Relationship, ...]:
@@ -339,7 +350,7 @@ class World:
             edges.append(edge)
         return tuple(edges)
 
-    async def instances(self, entity=None) -> Instances:
+    async def instances(self, entity: Entity | None = None) -> Instances:
         body = [[] if entity is None else [self._entity(entity)]]
         return self._instances(await self._request(19, body), entity)
 
@@ -375,12 +386,12 @@ class World:
             diagnostics.append(LifecycleReport(status, message))
         return Instances(self._scope, tuple(attached), singletons(services), singletons(systems), tuple(diagnostics))
 
-    async def lifecycle(self, action=LifecycleAction.INSPECT) -> LifecycleStatus:
+    async def lifecycle(self, action: LifecycleAction = LifecycleAction.INSPECT) -> LifecycleStatus:
         if type(action) is not LifecycleAction:
             raise ValueError("expected LifecycleAction")
         return _lifecycle(self._scope, await self._request(16, [int(action)]))
 
-    async def report_lifecycle(self, request: LifecycleStatus, status: PluginState, message: str = ""):
+    async def report_lifecycle(self, request: LifecycleStatus, status: PluginState, message: str = "") -> None:
         if type(request) is not LifecycleStatus or request.scope is not self._scope:
             raise ValueError("lifecycle request belongs to a different world or connection")
         if type(status) is not PluginState or type(message) is not str:
@@ -393,7 +404,7 @@ class World:
             raise ValueError("invalid lifecycle message")
         cbor.array(await self._request(17, [cbor.uint(request.generation), int(status), message]), 0)
 
-    async def install_schemas(self, sources):
+    async def install_schemas(self, sources: Sequence[str]) -> None:
         sources = _sequence(sources)
         if not 1 <= len(sources) <= 16 or any(type(source) is not str for source in sources):
             raise ValueError("expected 1..16 schema source strings")

@@ -89,10 +89,9 @@ fn stream_methods_follow_named_containers_without_changing_ordinary_methods() {
     let generated = generate_typescript(&packages);
     assert!(generated.contains("readonly value: _fw.Stream<bigint>"));
     assert!(
-        generated
-            .contains("context: _fw.GeneratedStreamCallContext, arg0: a_b_v1_0_0.packet.Packet")
+        generated.contains("context: _fw.StreamingServiceContext, arg0: a_b_v1_0_0.packet.Packet")
     );
-    assert!(generated.contains("readonly ordinary: (this: void, context: _fw.CallContext)"));
+    assert!(generated.contains("readonly ordinary: (this: void, context: _fw.ServiceContext)"));
     assert_eq!(generated.matches("wrapped(arg0:").count(), 1);
     assert!(generated.contains("return this._start<a_b_v1_0_0.packet.Packet>"));
     assert!(generated.contains("async ordinary(options: _fw.InvokeOptions = {}): Promise<bigint>"));

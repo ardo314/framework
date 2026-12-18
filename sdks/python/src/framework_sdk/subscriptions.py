@@ -2,7 +2,7 @@
 
 import asyncio
 from dataclasses import dataclass
-from typing import Generic, TypeVar
+from typing import Generic, Self, TypeVar
 
 from .world import Instances
 from .values import Entity
@@ -50,17 +50,17 @@ class Subscription(Generic[T]):
         self._queue = asyncio.Queue(world._client._config.subscription_capacity)
         self._cancel = None
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Self:
         self.world._client._check()
         return self
 
-    async def __aexit__(self, *_):
+    async def __aexit__(self, *_: object) -> None:
         await self.unsubscribe()
 
-    def __aiter__(self):
+    def __aiter__(self) -> Self:
         return self
 
-    async def __anext__(self):
+    async def __anext__(self) -> T:
         return await self.next()
 
     async def next(self) -> T:

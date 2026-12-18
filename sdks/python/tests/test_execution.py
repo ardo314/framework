@@ -121,7 +121,7 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
         named = await self.schema.named.register(world, {"class": keyword})
         self.addAsyncCleanup(named.unregister)
         self.assertEqual(await self.schema.named.Client(self.world).class_(self_=3, cls_="ok"), "3:ok")
-        with self.assertRaises(ValueError):
+        with self.assertRaises(TypeError):
             self.schema.device.Client(self.world)
         with self.assertRaises(ValueError):
             self.world.callable(self.schema.derived.TYPE_ID)

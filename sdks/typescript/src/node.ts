@@ -1,8 +1,9 @@
 /** Native implementation ownership. This entry point requires the Node runtime. */
-import { versions } from "node:process";
+import process from "node:process";
 import { textBytes } from "./cbor.js";
 import type { Wire } from "./cbor.js";
-import type { RequestOptions, World } from "./client.js";
+import { Capability, Client } from "./client.js";
+import type { ClientOptions, RequestOptions, World } from "./client.js";
 import { BusyError, CancelledError, HttpError, ProtocolError, RemoteError, TimeoutError, ValueError } from "./errors.js";
 import { functionSignature, methods, signature, transientSignature } from "./invocation.js";
 import type { Awaitable, CallContext, Handler } from "./invocation.js";
@@ -12,7 +13,7 @@ import type { ExecutionDriver, SessionControl } from "./session-control.js";
 import { Entity } from "./values.js";
 import { lifecycleResult, PluginState } from "./world-state.js";
 import type { LifecycleStatus } from "./world-state.js";
-import { ExecutableContract } from "./executable-bindings.js";
+import { ExecutableContract, PluginBinding } from "./executable-bindings.js";
 import { eventBytes, eventState } from "./events.js";
 import type { EventSource } from "./events.js";
 import type { CalleeStreams, StreamScope } from "./streams.js";
@@ -22,7 +23,7 @@ export async function publish<T>(source: EventSource<T>, payload: NoInfer<T>, op
   const state = eventState(source), data = eventBytes(source, payload);
   await sessionFor(state.world).request(state.world.scope.world, 27, [state.body, data], options, body => { array(body, 0); });
 }
-if (!versions.node) throw new ValueError("native execution requires Node");
+if (!process.versions.node) throw new ValueError("native execution requires Node");
 interface Entry { world: World; concrete: string; handler: Handler; streaming: boolean; active: boolean; status: LifecycleStatus | undefined; }
 interface Incoming { preparing: boolean; world: bigint; abort: AbortController; streaming: boolean; finished: boolean; terminal: boolean; acknowledged: boolean; }
 const KEY = Symbol("registration"), drivers = new WeakMap<SessionControl, NativeExecution>();
@@ -202,4 +203,58 @@ export async function reportLifecycle(world: World, request: LifecycleStatus, st
 }
 export async function ready(world: World, options: RequestOptions = {}): Promise<void> {
   await reportLifecycle(world, await world.lifecycle(undefined, options), PluginState.Ready, "", options);
+}
+
+export interface PluginConfig {
+  readonly url: string;
+  readonly credential: string;
+  readonly world: bigint;
+  readonly clientOptions?: ClientOptions;
+}
+
+/** Run bound handlers in one native session, with cooperative lifecycle readiness. */
+export async function servePlugin(config: PluginConfig, bindings: readonly PluginBinding[], signal?: AbortSignal): Promise<void> {
+  if (!bindings.length || new Set(bindings.map(binding => binding.typeId)).size !== bindings.length
+    || bindings.some(binding => !(binding instanceof PluginBinding))) throw new ValueError("expected distinct plugin implementations");
+  const capabilities = config.clientOptions?.capabilities ?? [Capability.Read, Capability.Execute];
+  if (!capabilities.includes(Capability.Read) || !capabilities.includes(Capability.Execute)) throw new ValueError("plugin runner requires Read and Execute");
+  if (signal?.aborted) return;
+  const client = await Client.connect(config.url, config.credential, { ...config.clientOptions, capabilities });
+  const registrations: Registration[] = [];
+  try {
+    const world = await client.world(config.world), observation = world.observeLifecycle();
+    const abort = (): void => { void observation.close().catch(() => {}); };
+    signal?.addEventListener("abort", abort, { once: true });
+    try {
+      for (const binding of bindings) {
+        if (signal?.aborted) return;
+        binding.verify(world.codec);
+        const session = sessionFor(world); let driver = drivers.get(session);
+        if (!driver) { driver = new NativeExecution(session); drivers.set(session, driver); }
+        registrations.push(await driver.register(world, binding.typeId, binding.handler, {}, binding.streaming));
+      }
+      const report = async (state?: LifecycleStatus): Promise<void> => {
+        try { if (state) await reportLifecycle(world, state, PluginState.Ready); else await ready(world); }
+        catch (error) { if (!(error instanceof RemoteError && error.code === "stale_lifecycle")) throw error; }
+      };
+      if (signal?.aborted) return;
+      await report();
+      for await (const state of observation) { if (signal?.aborted) break; await report(state); }
+    } finally { signal?.removeEventListener("abort", abort); await observation.close(); }
+  } finally {
+    try { if (!client.closed) for (const registration of registrations.reverse()) await registration.unregister(); }
+    finally { client.close(); }
+  }
+}
+
+/** Default CLI entry point. Configuration is read from the process environment. */
+export async function runPlugin(...bindings: readonly PluginBinding[]): Promise<void> {
+  const credential = process.env.FRAMEWORK_CREDENTIAL;
+  if (credential === undefined) throw new ValueError("FRAMEWORK_CREDENTIAL is required");
+  const controller = new AbortController(), stop = (): void => controller.abort();
+  process.once("SIGINT", stop); process.once("SIGTERM", stop);
+  try {
+    await servePlugin({ url: process.env.FRAMEWORK_URL ?? "http://127.0.0.1:7760/v2/sessions", credential,
+      world: BigInt(process.env.FRAMEWORK_WORLD ?? "1") }, bindings, controller.signal);
+  } finally { process.removeListener("SIGINT", stop); process.removeListener("SIGTERM", stop); }
 }

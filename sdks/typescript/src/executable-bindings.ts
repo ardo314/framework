@@ -8,6 +8,11 @@ import { GeneratedStreamCall, GeneratedStreamScope } from "./stream-bindings.js"
 import type { StreamScope } from "./streams.js";
 import { sessionFor } from "./session-control.js";
 import type { Entity, ValueCodec } from "./values.js";
+/** A generated, already bound implementation. Registration requires the native entry point. */
+export class PluginBinding {
+  constructor(readonly typeId: string, readonly streaming: boolean, readonly handler: Handler,
+              readonly verify: (codec: ValueCodec) => void) { Object.freeze(this); }
+}
 export class ExecutableContract<I> {
   readonly typeId: string; readonly fingerprint: string; #bindings: Bindings; #names: ReadonlyMap<string, string>;
   constructor(bindings: Bindings, typeId: string, fingerprint: string, names: Record<string, string>) {
@@ -22,6 +27,10 @@ export class ExecutableContract<I> {
     if (codec.schemas.fingerprint(this.typeId) !== this.fingerprint) throw new ValueError("generated executable fingerprint mismatch");
   }
   bind(implementation: I): Handler { return this.#bind(implementation, false); }
+  bindPlugin(implementation: I): PluginBinding {
+    const streaming = [...methods(this.#bindings.schemas, this.typeId).values()].some(member => transientSignature(this.#bindings.schemas, member).streaming);
+    return new PluginBinding(this.typeId, streaming, this.#bind(implementation, streaming), codec => this.verify(codec));
+  }
   bindStreaming(implementation: I): (context: CallContext & { readonly streams: StreamScope | undefined }, method: string, arguments_: readonly unknown[]) => Awaitable<unknown> {
     return this.#bind(implementation, true);
   }
@@ -35,6 +44,8 @@ export class ExecutableContract<I> {
     }
     return async (context, method, arguments_) => {
       this.verify(context.codec); const fn = functions.get(method); if (!fn) throw new ValueError("unknown implementation method");
+      const kind = context.codec.schemas.declaration(this.typeId).kind;
+      if ((kind === "behaviour") !== (context.entity !== undefined)) throw new ValueError("invalid implementation entity context");
       const member = methods(context.codec.schemas, this.typeId).get(method)!;
       const shape = streaming ? transientSignature(context.codec.schemas, member) : signature(context.codec.schemas, this.typeId, method);
       if (streaming && "streaming" in shape && shape.streaming) {
@@ -42,10 +53,12 @@ export class ExecutableContract<I> {
         if (!scope) throw new ValueError("streaming implementation has no admitted scope");
         const typed = this.#bindings.fromCallValue(shape.parameters, arguments_, context.codec) as unknown[];
         const value = await fn(Object.freeze({ ...context, streams: new GeneratedStreamScope(scope, this.#bindings) }), ...typed);
+        if (member.result === null && value !== undefined) throw new ValueError("void handler must return undefined");
         return member.result === null ? [] : this.#bindings.toCallValue(shape.result, value, context.codec);
       }
       const typed = this.#bindings.fromValue(shape.parameters, arguments_, context.codec) as unknown[];
       const value = await fn(context, ...typed);
+      if (member.result === null && value !== undefined) throw new ValueError("void handler must return undefined");
       return methods(context.codec.schemas, this.typeId).get(method)!.result === null ? [] : this.#bindings.toValue(value);
     };
   }
