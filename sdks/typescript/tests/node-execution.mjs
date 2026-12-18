@@ -5,7 +5,7 @@ export async function startNodePlugin(sdk, native, generated, url, token, handle
   const world = await client.world(handle), registrations = [], state = { waitStarted: 0, aborted: [], hold: undefined };
   const implementation = {
     read: async context => context.entity ? (await context.world.getComponent(context.entity, "test:sdk@1.0.0/counter")).value.value : 41n,
-    echo: (_context, value) => new schema.values.Reading({ value: value.value + 1n, owner: value.owner }),
+    echo: (_context, value) => new schema.reading.Reading({ value: value.value + 1n, owner: value.owner }),
     alias: (_context, value) => value, sum: (_context, left, right) => left + right,
     domain: () => new sdk.Result(false, "node-domain"), fail: () => { throw new Error("fixture-secret must not cross the wire"); },
     unit: () => {}, nested: async context => await new schema.fixture_worker.Client(context.world).nested() + 1n,

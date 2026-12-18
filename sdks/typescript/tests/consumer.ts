@@ -9,7 +9,7 @@ const codec = new ValueCodec(schemas, new Scope(1n), options);
 const type: ValueType = { kind: "primitive", value: "u64" };
 const encoded: Uint8Array = codec.encode(type, 9007199254740993n);
 const decoded: unknown = codec.decode(type, encoded);
-const nominal = new Named("t:e@1.0.0/types/count", 1n);
+const nominal = new Named("t:e@1.0.0/count", 1n);
 const optional = new Some(nominal);
 const declaration: Declaration = schemas.declaration("t:e@1.0.0/vectors");
 void [decoded, optional, declaration];

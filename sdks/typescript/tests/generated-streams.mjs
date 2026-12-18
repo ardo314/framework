@@ -33,12 +33,12 @@ export async function runGeneratedStreams(sdk, generated, clone, url, token, han
     check(await call.result === 99n && await scope.ended() === "completed");
     call = target.relay(new sdk.Stream(1n)); scope = await call.streams();
     const send = await scope.sender(new sdk.Stream(1n)), receive = await scope.receiver(await call.result);
-    const owner = world.entity(1n), value = new schema.values.Reading({ value: (1n << 64n) - 1n, owner });
-    await rejects(() => send.send(new clone.test_typescript_streams_v1_0_0.values.Reading({ value: 1n, owner })));
-    await rejects(() => send.send(new schema.values.Reading({ value: 1n, owner: new sdk.Entity(new sdk.Scope(handle), 1n) })));
-    await rejects(() => send.send(new sdk.Named(schema.values.Reading.TYPE_ID, { value: 1n, owner })));
+    const owner = world.entity(1n), value = new schema.reading.Reading({ value: (1n << 64n) - 1n, owner });
+    await rejects(() => send.send(new clone.test_typescript_streams_v1_0_0.reading.Reading({ value: 1n, owner })));
+    await rejects(() => send.send(new schema.reading.Reading({ value: 1n, owner: new sdk.Entity(new sdk.Scope(handle), 1n) })));
+    await rejects(() => send.send(new sdk.Named(schema.reading.Reading.TYPE_ID, { value: 1n, owner })));
     await send.send(value); await send.close(); const reading = (await receive.next()).value;
-    check(reading instanceof schema.values.Reading && reading.value === value.value && reading.owner.scope === world.scope);
+    check(reading instanceof schema.reading.Reading && reading.value === value.value && reading.owner.scope === world.scope);
     check((await receive.next()).done && await scope.ended() === "completed");
     call = target.empty(); scope = await call.streams(); check(await call.result === null && await scope.ended() === "completed");
     call = target.output(); scope = await call.streams(); const receiver = await scope.receiver(await call.result);
@@ -47,21 +47,21 @@ export async function runGeneratedStreams(sdk, generated, clone, url, token, han
     await rejects(() => target.input(1n));
     check(await target.progress() >= 0n);
     if (node) {
-      const values = generated.test_typescript_stream_values_v1_0_0.values, linked = new schema.generated_worker.Client(world);
-      const empty = linked.echo(new values.Packet({ channels: [] })), emptyScope = await empty.streams();
-      check((await empty.result) instanceof values.Packet && await emptyScope.ended() === "completed");
-      const first = new values.Channel({ value: new sdk.Stream(1n) }), second = new values.Channel({ value: new sdk.Stream(2n) });
-      const packet = new values.Packet({ channels: [[new sdk.Some(first), new sdk.Result(true, new values.Selection({ value: { case: "active", value: second } }))]] });
+      const values = generated.test_typescript_stream_values_v1_0_0, linked = new schema.generated_worker.Client(world);
+      const empty = linked.echo(new values.packet.Packet({ channels: [] })), emptyScope = await empty.streams();
+      check((await empty.result) instanceof values.packet.Packet && await emptyScope.ended() === "completed");
+      const first = new values.channel.Channel({ value: new sdk.Stream(1n) }), second = new values.channel.Channel({ value: new sdk.Stream(2n) });
+      const packet = new values.packet.Packet({ channels: [[new sdk.Some(first), new sdk.Result(true, new values.selection.Selection({ value: { case: "active", value: second } }))]] });
       await rejects(() => packet.encode(world.codec)); await rejects(() => packet.toDynamic());
       const call = linked.echo(packet), scope = await call.streams(), result = await call.result;
-      check(result instanceof values.Packet && result.channels[0][0].value instanceof values.Channel);
-      check(result.channels[0][1].value instanceof values.Selection);
+      check(result instanceof values.packet.Packet && result.channels[0][0].value instanceof values.channel.Channel);
+      check(result.channels[0][1].value instanceof values.selection.Selection);
       const returned = [result.channels[0][0].value.value, result.channels[0][1].value.value.value.value];
       for (const [index, input] of [first.value, second.value].entries()) {
         const sender = await scope.sender(input), receiver = await scope.receiver(returned[index]);
-        await sender.send(new values.Reading({ value: new values.Count({ value: 77n }), owner: world.entity(1n) })); await sender.close();
+        await sender.send(new values.reading.Reading({ value: new values.count.Count({ value: 77n }), owner: world.entity(1n) })); await sender.close();
         const reading = (await receiver.next()).value;
-        check(reading instanceof values.Reading && reading.value instanceof values.Count && reading.value.value === 78n && reading.owner.scope === world.scope);
+        check(reading instanceof values.reading.Reading && reading.value instanceof values.count.Count && reading.value.value === 78n && reading.owner.scope === world.scope);
         check((await receiver.next()).done);
       }
       check(await scope.ended() === "completed");
@@ -89,8 +89,8 @@ export function generatedStreamImplementation(sdk, generated, state, detached) {
     detached(context, async () => {
       const sender = await context.streams.sender(result);
       for await (const value of await context.streams.receiver(data)) {
-        if (nominal && !(value instanceof schema.values.Reading)) throw Error("callee nominal conversion missing");
-        await sender.send(nominal ? new schema.values.Reading({ value: value.value, owner: value.owner }) : value * 2n);
+        if (nominal && !(value instanceof schema.reading.Reading)) throw Error("callee nominal conversion missing");
+        await sender.send(nominal ? new schema.reading.Reading({ value: value.value, owner: value.owner }) : value * 2n);
       }
       await sender.close();
     }); return result;

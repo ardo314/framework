@@ -1,11 +1,12 @@
 package test:sdk@1.0.0;
-interface values {
-    record point { x: f64, y: f64, }
-    type count = u64; type client = u64; type tuple-result = result<tuple<>, _>; type absent-result = result;
-    enum status { idle, active }
-    flags permissions { read, write }
-    variant payload { empty, point(point) }
-}
+record point { x: f64, y: f64, }
+type count = u64;
+type client = u64;
+type tuple-result = result<tuple<>, _>;
+type absent-result = result;
+enum status { idle, active }
+flags permissions { read, write }
+variant payload { empty, point(point) }
 component counter { value: u64, }
 component references { owner: entity-ref, content: blob, }
 component callables { device: behaviour-ref<sensor>, worker: service-ref<worker>, }

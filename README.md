@@ -71,6 +71,8 @@ SDK integration contract. Generated code needs only the Rust standard library.
 The [standard schema packages](docs/standard-schemas.md) live outside the core and
 are installed explicitly per world. Generated Rust SDK examples demonstrate Name
 components and right-handed f64 geometry using millimetres, radians and rotation vectors.
+The [zivid_plugin Python example](examples/zivid_plugin/README.md) implements the
+camera PNG interface and a Zivid-specific native frame method.
 
 ## SDKs
 

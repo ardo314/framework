@@ -116,7 +116,7 @@ mod tests {
     fn inherited_event_views_share_one_origin_and_keep_methods_and_payloads_distinct() {
         let compiled = compile_packages(&[SchemaSource {
             name: "events.framework",
-            text: "package test:events@1.0.0; interface base { record reading { value: u16 } changed: event<reading>; read: func() -> reading; } interface left implements base; interface right implements base; interface diamond implements left, right; interface unrelated { changed: event<string>; } behaviour device implements diamond { local: event<bool>; } service worker implements base { done: event<u64>; }",
+            text: "package test:events@1.0.0; record reading { value: u16 }\ninterface base {  changed: event<reading>; read: func() -> reading; } interface left implements base; interface right implements base; interface diamond implements left, right; interface unrelated { changed: event<string>; } behaviour device implements diamond { local: event<bool>; } service worker implements base { done: event<u64>; }",
         }]).unwrap();
         let mut store = WorldStore::new().unwrap();
         let id = store.create_world().unwrap();
@@ -132,7 +132,10 @@ mod tests {
         ] {
             let (origin, payload) = event(world, device, view, "changed").unwrap();
             assert_eq!(origin, base);
-            assert_eq!(payload, &ValueType::Named(format!("{base}/reading")));
+            assert_eq!(
+                payload,
+                &ValueType::Named("test:events@1.0.0/reading".into())
+            );
             let codec = world
                 .value_codec(EncodingLimits {
                     max_bytes: 8,

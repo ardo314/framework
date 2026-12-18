@@ -1,7 +1,6 @@
 package test:typescript-transfers@1.0.0;
-interface values { record packet { data: list<u8>, count: u64, owner: entity-ref } }
+record packet { data: list<u8>, count: u64, owner: entity-ref }
 interface operations {
-    use values.{packet};
     echo: func(value: list<u8>) -> list<u8>;
     relay: func(value: list<u8>) -> list<u8>;
     nominal: func(value: packet) -> packet;

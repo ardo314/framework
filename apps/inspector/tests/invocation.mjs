@@ -5,10 +5,10 @@ import { LifecycleAction, Named, Result } from "@framework/world-sdk";
 import { formatValue, TEXT_LIMIT } from "../dist/values.js";
 
 const source = `package test:inspector-call@1.0.0;
+type count = u64;
+type verdict = result<u64, string>;
+record payload { count: count, owner: entity-ref, optional: option<option<u64>>, bytes: list<u8>, number: f64 }
 interface api {
-  type count = u64;
-  type verdict = result<u64, string>;
-  record payload { count: count, owner: entity-ref, optional: option<option<u64>>, bytes: list<u8>, number: f64 }
   echo: func(value: payload) -> payload;
   outcome: func(ok: bool) -> result<u64, string>;
   named: func() -> verdict;
@@ -22,9 +22,9 @@ interface extended implements api;
 service worker implements extended { direct: func() -> u64; }
 service absent implements api;
 behaviour device implements api;
+type feed = stream<u64>;
+record request { input: option<feed> }
 interface streaming {
-  type feed = stream<u64>;
-  record request { input: option<feed> }
   input: func(request: request) -> u64;
 }
 service streaming-worker implements streaming;
@@ -40,7 +40,7 @@ export async function runInvocation({ page, world, other, url, connect, waitText
     calls.push({ world: context.world.scope.world, method, args });
     if (method === "echo") return args[0];
     if (method === "outcome") return new Result(args[0], args[0] ? 18446744073709551615n : "<img src=x onerror=alert(1)> domain failure");
-    if (method === "named") return new Named(base + "api/verdict", new Result(false, "named domain failure"));
+    if (method === "named") return new Named(base + "verdict", new Result(false, "named domain failure"));
     if (method === "fail") throw new Error("implementation-secret must not be shown");
     if (method === "unit") return [];
     if (method === "oversized") return new Uint8Array(TEXT_LIMIT / 2 + 1);

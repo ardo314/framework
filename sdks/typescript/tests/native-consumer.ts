@@ -13,7 +13,7 @@ const registration = await register(world, schema.node_worker.CONTRACT, implemen
 await ready(world);
 await reportLifecycle(world, await world.lifecycle(), PluginState.Failed, "diagnostic");
 const client = new schema.node_worker.Client(world);
-const value: schema.values.Reading = await client.echo(new schema.values.Reading({ value: 1n, owner: world.entity(1n) }));
+const value: schema.reading.Reading = await client.echo(new schema.reading.Reading({ value: 1n, owner: world.entity(1n) }));
 const unit: void = await client.unit();
 await registration.unregister();
 // @ts-expect-error typed implementation results retain exact integer mapping
@@ -28,7 +28,7 @@ await new sdk.worker.Client(world).input(1n);
 await register(world, schema.scheduler.CONTRACT, { arbitrary: () => 1 });
 void [value, unit];
 const source = events.node_emitter.Events.Changed.source(world, events.node_emitter.TYPE_ID);
-await publish(source, new events.base.Reading({ value: 1n, owner: world.entity(1n) }));
+await publish(source, new events.reading.Reading({ value: 1n, owner: world.entity(1n) }));
 // @ts-expect-error payloads retain the generated nominal class
 await publish(source, { value: 1n, owner: world.entity(1n) });
 // @ts-expect-error payload inference cannot widen the typed event source
@@ -64,7 +64,7 @@ const typedStreaming: streams.node_worker.Implementation = {
     void context.streams.receiver(data).then(async receiver => {
       for await (const item of receiver) { const n: bigint = item.value; void n; }
     });
-    return new Stream<streams.values.Reading>(1n);
+    return new Stream<streams.reading.Reading>(1n);
   },
   progress: () => 0n, empty: () => null,
   nested: () => new Stream<bigint>(1n), self: () => new Stream<bigint>(1n),

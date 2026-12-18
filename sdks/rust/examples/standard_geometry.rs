@@ -2,8 +2,10 @@
 pub mod bindings {
     include!("standard/geometry_bindings.rs");
 }
-pub use bindings::framework_geometry_v1_0_0::types::{Position3, RotationVector3};
-pub use bindings::framework_units_v1_0_0::scalars::{Millimetres, Radians};
+pub use bindings::examples_geometry_v1_0_0::{
+    position3::Position3, rotation_vector3::RotationVector3,
+};
+pub use bindings::examples_units_v1_0_0::{millimetres::Millimetres, radians::Radians};
 
 /// Apply a right-handed rotation vector to a position, preserving millimetres.
 /// The vector's magnitude is the angle in radians; zero is the identity.

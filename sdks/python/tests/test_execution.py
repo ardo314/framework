@@ -94,9 +94,9 @@ class ExecutionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await client.domain(), Result(False, "python-domain"))
         self.assertIsNone(await client.nothing())
         self.assertEqual(await client.unit(), ())
-        point = self.schema.values.Point(x=1.0, y=2.0)
-        self.assertEqual(await client.move(point=point), self.schema.values.Point(x=2.0, y=4.0))
-        self.assertEqual(await client.count(value=self.schema.values.Count(value=8)), self.schema.values.Count(value=9))
+        point = self.schema.point.Point(x=1.0, y=2.0)
+        self.assertEqual(await client.move(point=point), self.schema.point.Point(x=2.0, y=4.0))
+        self.assertEqual(await client.count(value=self.schema.count.Count(value=8)), self.schema.count.Count(value=9))
         self.assertEqual(await client.nested(), 7)  # self-call must not block the reader
         with self.assertRaises(RemoteError) as error:
             await client.fail()

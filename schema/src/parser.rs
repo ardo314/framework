@@ -93,14 +93,33 @@ impl Parser {
         self.expect(";")?;
         let package = format!("{namespace}:{name}@{version}");
         let mut declarations = Vec::new();
+        let mut imports = Vec::new();
         while !self.is("") {
-            declarations.push(self.declaration(&package)?);
+            if self.eat("use") {
+                imports.extend(self.package_uses()?);
+            } else if matches!(
+                self.current().text.as_str(),
+                "record" | "enum" | "flags" | "variant" | "type"
+            ) {
+                let member = self.member()?;
+                declarations.push(Declaration {
+                    id: format!("{package}/{}", member.name),
+                    name: member.name.clone(),
+                    kind: DeclarationKind::Type,
+                    implements: Vec::new(),
+                    span: member.span,
+                    members: vec![member],
+                });
+            } else {
+                declarations.push(self.declaration(&package)?);
+            }
         }
         Ok(Schema {
             span,
             format: "framework-schema-local-v0.1".into(),
             package,
             declarations,
+            imports,
         })
     }
 
@@ -127,7 +146,6 @@ impl Parser {
             kind,
             implements: Vec::new(),
             members: Vec::new(),
-            uses: Vec::new(),
             span: start.span,
         };
         if self.eat("implements") {
@@ -146,15 +164,15 @@ impl Parser {
             if self.is("") {
                 return Err(self.error("expected `}` before end of input"));
             }
-            // `use:` is a field or callable name; `use interface.{...}` imports.
             if self.is("use")
                 && self
                     .tokens
                     .get(self.index + 1)
                     .is_none_or(|t| t.text != ":")
             {
-                self.take();
-                declaration.uses.extend(self.uses()?);
+                return Err(self.error(
+                    "imports belong at package scope; use namespace:package@version{names};",
+                ));
             } else if kind == DeclarationKind::Component {
                 let field = self.field()?;
                 declaration.members.push(Member {
@@ -173,14 +191,24 @@ impl Parser {
         Ok(declaration)
     }
 
-    fn uses(&mut self) -> Result<Vec<Use>, Diagnostic> {
-        let interface = self.declaration_path()?;
-        self.expect(".")?;
-        self.expect("{")?;
-        let mut uses = Vec::new();
-        if self.is("}") {
-            return Err(self.error("use must import at least one named value type"));
+    fn package_uses(&mut self) -> Result<Vec<Use>, Diagnostic> {
+        let namespace = self.identifier()?.text;
+        self.expect(":")?;
+        let package = self.identifier()?.text;
+        self.expect("@")?;
+        let start = self.current().span;
+        let mut version = String::new();
+        while !self.is("{") && !self.is("") && !self.is(";") {
+            version.push_str(&self.take().text);
         }
+        semver::Version::parse(&version).map_err(|error| {
+            Diagnostic::new(start, format!("invalid exact dependency version: {error}"))
+        })?;
+        self.expect("{")?;
+        if self.is("}") {
+            return Err(self.error("use must import at least one declaration"));
+        }
+        let mut imports = Vec::new();
         loop {
             let name = self.identifier()?;
             let alias = if self.eat("as") {
@@ -188,9 +216,9 @@ impl Parser {
             } else {
                 name.text.clone()
             };
-            uses.push(Use {
+            imports.push(Use {
                 alias,
-                interface: interface.clone(),
+                package: format!("{namespace}:{package}@{version}"),
                 name: name.text,
                 span: name.span,
             });
@@ -203,7 +231,7 @@ impl Parser {
             }
         }
         self.expect(";")?;
-        Ok(uses)
+        Ok(imports)
     }
 
     fn member(&mut self) -> Result<Member, Diagnostic> {

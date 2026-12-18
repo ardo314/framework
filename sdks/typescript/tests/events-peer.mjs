@@ -67,10 +67,10 @@ export async function runEventEdges(sdk, cbor, bundle, generated, clone, stale, 
     handler = normal; ({ client, world, socket } = await open());
     const typed = schema.diamond.Events.Changed.source(world, schema.node_emitter.TYPE_ID);
     feed = await typed.subscribe(); socket.notify(105, [start(socket)[2], 1n, cbor.encode([9007199254740993n, 1n])]);
-    const value = (await feed.next()).value.payload; check(value instanceof schema.base.Reading && value.owner.scope === world.scope && value.value === 9007199254740993n);
+    const value = (await feed.next()).value.payload; check(value instanceof schema.reading.Reading && value.owner.scope === world.scope && value.value === 9007199254740993n);
     await feed.close(); const copied = clone.test_typescript_events_v1_0_0.base.Events.Changed.source(world, schema.node_emitter.TYPE_ID);
     feed = await copied.subscribe(); socket.notify(105, [start(socket)[2], 1n, cbor.encode([7n, 1n])]);
-    check((await feed.next()).value.payload instanceof clone.test_typescript_events_v1_0_0.base.Reading); await feed.close();
+    check((await feed.next()).value.payload instanceof clone.test_typescript_events_v1_0_0.reading.Reading); await feed.close();
     const before = socket.frames.length;
     await rejects(() => stale.test_typescript_events_v1_0_0.base.Events.Tick.source(world, schema.node_emitter.TYPE_ID), sdk.ValueError);
     await rejects(() => world.callable(schema.node_emitter.TYPE_ID).event("unknown"), sdk.ValueError);
@@ -78,14 +78,14 @@ export async function runEventEdges(sdk, cbor, bundle, generated, clone, stale, 
     check(socket.frames.length === before);
     const shared = checks;
     if (native) {
-      await native.publish(typed, new schema.base.Reading({ value: 7n, owner: world.entity(1n) }));
+      await native.publish(typed, new schema.reading.Reading({ value: 7n, owner: world.entity(1n) }));
       const frame = socket.frames.at(-1), publication = cbor.decode(frame[5]);
       check(frame[4] === 27n && cbor.decode(publication[1])[0] === 7n);
       await rejects(() => native.publish(typed, { value: 7n, owner: world.entity(1n) }), sdk.ValueError);
-      await rejects(() => native.publish(typed, new clone.test_typescript_events_v1_0_0.base.Reading({ value: 7n, owner: world.entity(1n) })), sdk.ValueError);
+      await rejects(() => native.publish(typed, new clone.test_typescript_events_v1_0_0.reading.Reading({ value: 7n, owner: world.entity(1n) })), sdk.ValueError);
       await rejects(() => native.publish({}, 7n), sdk.ValueError);
       const foreign = await client.world(2n);
-      await rejects(() => native.publish(typed, new schema.base.Reading({ value: 7n, owner: foreign.entity(1n) })), sdk.ValueError);
+      await rejects(() => native.publish(typed, new schema.reading.Reading({ value: 7n, owner: foreign.entity(1n) })), sdk.ValueError);
       await rejects(() => native.publish(schema.base.Events.Tick.source(world, schema.node_emitter.TYPE_ID), "wrong"), sdk.ValueError);
       handler = (s, f) => f[4] === 27n ? s.reply(f, [1n]) : normal(s, f);
       ({ client, source } = await open()); await rejects(() => native.publish(source, 7n), sdk.ProtocolError); check(client.closed);

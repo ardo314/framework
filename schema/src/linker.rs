@@ -131,18 +131,27 @@ fn link(
     for schema in &schemas {
         let mut dependencies = BTreeSet::new();
         let mut span = schema.span;
+        for import in &schema.imports {
+            if import.package != schema.package {
+                if !available.contains(&import.package) {
+                    return Err(located(
+                        Diagnostic::new(
+                            import.span,
+                            format!("missing exact dependency package `{}`", import.package),
+                        ),
+                        sources,
+                    ));
+                }
+                dependencies.insert(import.package.clone());
+                span = import.span;
+            }
+        }
         for declaration in &schema.declarations {
             let mut targets: Vec<_> = declaration
                 .implements
                 .iter()
                 .map(|target| (target.as_str(), declaration.span))
                 .collect();
-            targets.extend(
-                declaration
-                    .uses
-                    .iter()
-                    .map(|u| (u.interface.as_str(), u.span)),
-            );
             for member in &declaration.members {
                 for value in validate::values(member) {
                     reference_targets(value, member.span, &mut targets);

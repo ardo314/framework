@@ -2,8 +2,7 @@ use framework_schema::{SchemaSource, compile_packages, generate_python};
 
 #[test]
 fn python_generation_is_deterministic_for_linked_versions_collisions_and_comments() {
-    let first =
-        "// private source comment\npackage foo-bar:baz@1.0.0; interface class { type none = u8; }";
+    let first = "// private source comment\npackage foo-bar:baz@1.0.0; type none = u8;";
     let second = "package foo:bar-baz@1.0.0; component counter { from: u64 }";
     let third = "package foo:bar-baz@2.0.0; component counter { from: u32 }";
     let sources: Vec<_> = [first, second, third]

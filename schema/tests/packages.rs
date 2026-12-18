@@ -41,6 +41,50 @@ fn sources<'a>(texts: &'a [&'a str]) -> Vec<SchemaSource<'a>> {
 }
 
 #[test]
+fn package_imports_resolve_values_interfaces_and_callable_references_uniformly() {
+    let api = "package example:camera@1.0.0; record image { png: list<u8> } interface color2d { capture: func() -> image; changed: event<image>; }";
+    let consumer = "package example:device@1.0.0; use example:camera@1.0.0{image, color2d}; record frame { color: image } behaviour camera implements color2d { latest: func() -> frame; } component wiring { camera: behaviour-ref<color2d> }";
+    let renamed = consumer
+        .replace(
+            "{image, color2d}",
+            "{color2d as contract, image as picture}",
+        )
+        .replace("color: image", "color: picture")
+        .replace("implements color2d", "implements contract")
+        .replace("behaviour-ref<color2d>", "behaviour-ref<contract>");
+    let original = compile_packages(&sources(&[api, consumer])).unwrap();
+    let alternate = compile_packages(&sources(&[&renamed, api])).unwrap();
+    assert_eq!(original.to_json().unwrap(), alternate.to_json().unwrap());
+    let json = original.to_json().unwrap();
+    assert!(json.contains("example:camera@1.0.0/image"));
+    assert!(json.contains("example:camera@1.0.0/color2d"));
+    assert!(json.contains("example:device@1.0.0/frame"));
+    for (body, reason) in [
+        (
+            "use example:camera@1.0.0{image}; behaviour camera implements image;",
+            "not an interface",
+        ),
+        (
+            "use example:camera@1.0.0{color2d}; record frame { color: color2d }",
+            "unknown value type",
+        ),
+        (
+            "use example:camera@1.0.0{color2d as image, image};",
+            "conflicts",
+        ),
+        (
+            "use example:camera@1.0.0{image}; record image {}",
+            "conflicts",
+        ),
+        ("interface nested { record image {} }", "not allowed"),
+    ] {
+        let source = format!("package example:device@1.0.0; {body}");
+        let error = compile_packages(&sources(&[api, &source])).unwrap_err();
+        assert!(error.to_string().contains(reason), "{error}");
+    }
+}
+
+#[test]
 fn links_cross_package_types_contracts_and_typed_references() {
     let linked = compile_packages(&sources(&[DEVICE, API, TYPES])).unwrap();
     assert_eq!(linked.packages().len(), 3);
@@ -50,7 +94,7 @@ fn links_cross_package_types_contracts_and_typed_references() {
         .schema()
         .declarations[0];
     let json = serde_json::to_string(sensor).unwrap();
-    assert!(json.contains("demo:types@1.0.0/values/reading"));
+    assert!(json.contains("demo:types@1.0.0/reading"));
     assert!(!json.contains("uses"));
     let device = linked.package("demo:device@1.0.0").unwrap();
     assert_eq!(device.schema().dependencies.len(), 1);
@@ -64,7 +108,7 @@ fn links_cross_package_types_contracts_and_typed_references() {
 #[test]
 fn input_order_file_names_whitespace_and_import_aliases_do_not_affect_fingerprints() {
     let renamed_api = API
-        .replace(".{reading}", ".{reading as sample}")
+        .replace("{reading}", "{reading as sample}")
         .replace("-> reading", "-> sample")
         .replace("value: reading", "value: sample");
     let first = compile_packages(&sources(&[TYPES, API, DEVICE])).unwrap();
@@ -118,7 +162,7 @@ fn dependency_definition_changes_propagate_transitively_but_unrelated_packages_d
 #[test]
 fn deduplicates_semantically_equivalent_definitions_but_rejects_conflicts() {
     let same_api = API
-        .replace(".{reading}", ".{reading as sample}")
+        .replace("{reading}", "{reading as sample}")
         .replace("-> reading", "-> sample")
         .replace("value: reading", "value: sample");
     let linked = compile_packages(&sources(&[TYPES, API, &same_api, DEVICE, TYPES])).unwrap();
@@ -151,13 +195,13 @@ fn deduplicates_semantically_equivalent_definitions_but_rejects_conflicts() {
 #[test]
 fn coexisting_versions_resolve_exactly_and_never_substitute_compatible_versions() {
     let v2 = TYPES.replace("@1.0.0", "@2.0.0").replace("u32", "u64");
-    let consumer = "package demo:both@1.0.0; component data { use demo:types/values@1.0.0.{reading as old}; use demo:types/values@2.0.0.{reading as new}; old: old, new: new }";
+    let consumer = "package demo:both@1.0.0;\nuse demo:types@1.0.0{reading as old};\nuse demo:types@2.0.0{reading as new};\n component data {   old: old, new: new }";
     let linked = compile_packages(&sources(&[TYPES, &v2, consumer])).unwrap();
     let consumer = linked.package("demo:both@1.0.0").unwrap();
     assert_eq!(consumer.schema().dependencies.len(), 2);
     let json = String::from_utf8(consumer.canonical_bytes().to_vec()).unwrap();
-    assert!(json.contains("demo:types@1.0.0/values/reading"));
-    assert!(json.contains("demo:types@2.0.0/values/reading"));
+    assert!(json.contains("demo:types@1.0.0/reading"));
+    assert!(json.contains("demo:types@2.0.0/reading"));
     let error = compile_packages(&sources(&[&v2, API])).unwrap_err();
     assert!(
         error
@@ -168,14 +212,15 @@ fn coexisting_versions_resolve_exactly_and_never_substitute_compatible_versions(
 
 #[test]
 fn rejects_package_cycles_even_without_a_value_type_cycle() {
-    let first =
-        "package demo:a@1.0.0; interface a { use demo:b/b@1.0.0.{v as other}; type v = u8; }";
-    let second =
-        "package demo:b@1.0.0; interface b { use demo:a/a@1.0.0.{v as other}; type v = u8; }";
+    let first = "package demo:a@1.0.0;\nuse demo:b@1.0.0{v as other};\n type v = u8;";
+    let second = "package demo:b@1.0.0;\nuse demo:a@1.0.0{v as other};\n type v = u8;";
     let error = compile_packages(&sources(&[first, second])).unwrap_err();
     assert!(error.to_string().contains("package dependency cycle"));
     // Explicit qualification of one's own package is not a dependency edge.
-    compile_packages(&sources(&["package demo:a@1.0.0; interface a { type v = u8; } component c { use demo:a/a@1.0.0.{v}; value: v }"])).unwrap();
+    compile_packages(&sources(&[
+        "package demo:a@1.0.0; type v = u8; component c {  value: v }",
+    ]))
+    .unwrap();
 }
 
 #[test]
@@ -197,7 +242,7 @@ fn diagnostics_identify_the_correct_source_for_parse_and_semantic_errors() {
         .unwrap_err();
         assert!(error.to_string().starts_with("bad.framework:1:"), "{error}");
     }
-    let broken_api = API.replace(".{reading}", ".{missing}");
+    let broken_api = API.replace("{reading}", "{missing}");
     let error = compile_packages(&[
         SchemaSource {
             name: "types.framework",
@@ -209,8 +254,8 @@ fn diagnostics_identify_the_correct_source_for_parse_and_semantic_errors() {
         },
     ])
     .unwrap_err();
-    assert!(error.to_string().starts_with("api.framework:4:"), "{error}");
-    assert!(error.to_string().contains("unknown imported value type"));
+    assert!(error.to_string().starts_with("api.framework:2:"), "{error}");
+    assert!(error.to_string().contains("unknown imported declaration"));
     assert!(matches!(
         compile_packages(&[]),
         Err(PackageError::NoSources)
@@ -219,7 +264,7 @@ fn diagnostics_identify_the_correct_source_for_parse_and_semantic_errors() {
 
 #[test]
 fn validates_inherited_collisions_reference_kinds_and_stream_state_across_packages() {
-    let api = "package a:api@1.0.0; interface base { call: func(); } interface values { type live = stream<u8>; } service storage;";
+    let api = "package a:api@1.0.0; interface base { call: func(); } type live = stream<u8>; service storage;";
     for (consumer, reason) in [
         (
             "interface child implements a:api/base@1.0.0 { call: func(); }",
@@ -230,7 +275,7 @@ fn validates_inherited_collisions_reference_kinds_and_stream_state_across_packag
             "wrong declaration kind",
         ),
         (
-            "component data { use a:api/values@1.0.0.{live}; x: option<live> }",
+            "use a:api@1.0.0{live}; component data { x: option<live> }",
             "streams are not allowed",
         ),
         (
@@ -254,12 +299,12 @@ fn supports_exact_prerelease_and_build_metadata_paths_and_rejects_unpinned_paths
     let api = API.replace("@1.0.0", "@1.2.3-rc.1+build.2");
     compile_packages(&sources(&[&types, &api])).unwrap();
     for path in [
-        "demo:types/values",
-        "demo:types/values@1.0",
-        "demo:types/values@01.0.0",
-        "demo:types/values@1.0.0.4",
+        "demo:types",
+        "demo:types@1.0",
+        "demo:types@01.0.0",
+        "demo:types@1.0.0.4",
     ] {
-        let consumer = format!("package a:b@1.0.0; interface a {{ use {path}.{{reading}}; }}");
+        let consumer = format!("package a:b@1.0.0; use {path}{{reading}};");
         assert!(
             compile_packages(&sources(&[TYPES, &consumer])).is_err(),
             "{path}"
@@ -269,7 +314,7 @@ fn supports_exact_prerelease_and_build_metadata_paths_and_rejects_unpinned_paths
 
 #[test]
 fn ordered_fields_cases_and_nominal_versions_remain_identity_significant() {
-    let source = "package a:b@1.0.0; interface t { record r { x: u8, y: u16 } enum e { a, b } flags f { x, y } variant v { a(u8), b(u16) } }";
+    let source = "package a:b@1.0.0; record r { x: u8, y: u16 }\nenum e { a, b }\nflags f { x, y }\nvariant v { a(u8), b(u16) }";
     let original = compile_packages(&sources(&[source])).unwrap();
     let hash = original.packages()[0].fingerprint();
     for changed in [

@@ -3,32 +3,32 @@ import type { World } from "@framework/world-sdk";
 import { SCHEMAS, test_bindings_v1_0_0 as schema, test_typescript_v1_0_0 as names,
   test_sdk_v1_0_0 as live, test_typescript_world_v1_0_0 as worldSchema, test_typescript_events_v1_0_0 as eventSchema } from "./generated.js";
 
-const point = new schema.values.Point({ x: 1.0, y: 2.0 });
-const payload = new schema.values.Payload({ value: { case: "sample", value: point } });
+const point = new schema.point.Point({ x: 1.0, y: 2.0 });
+const payload = new schema.payload.Payload({ value: { case: "sample", value: point } });
 if (payload.value.case === "sample") { const x: number = payload.value.value.x; void x; }
-const count = new names.class_.Value3({ value: 7n });
-const tuple = new names.class_.Annotations({ empty: [], single: [7], packed: new Uint8Array([0, 255]) });
+const count = new names.value.Value2({ value: 7n });
+const tuple = new names.annotations.Annotations({ empty: [], single: [7], packed: new Uint8Array([0, 255]) });
 const codec = new ValueCodec(SCHEMAS, new Scope(1n));
 const encoded: Uint8Array = point.encode(codec);
-const decoded: schema.values.Point = schema.values.Point.decode(codec, encoded);
-const flags = new schema.values.Features({ value: new Set(["read", "write"]) });
-const mode = new schema.values.Mode({ value: "on" });
+const decoded: schema.point.Point = schema.point.Point.decode(codec, encoded);
+const flags = new schema.features.Features({ value: new Set(["read", "write"]) });
+const mode = new schema.mode.Mode({ value: "on" });
 void [count, tuple, decoded, flags, mode, new Some(point), new Result(true, point)];
 
 // @ts-expect-error distinct schema classes remain nominal even with identical fields
-const foreign: names.class_.Point = new names.class_.PointCopy({ x: 1, y: 2 });
+const foreign: names.point.Point = new names.point_copy.PointCopy({ x: 1, y: 2 });
 // @ts-expect-error u64 values are bigint
-new names.class_.Value3({ value: 7 });
+new names.value.Value2({ value: 7 });
 // @ts-expect-error variant tags and payloads are correlated
-new schema.values.Payload({ value: { case: "sample", value: "wrong" } });
+new schema.payload.Payload({ value: { case: "sample", value: "wrong" } });
 // @ts-expect-error invalid enum case
-new schema.values.Mode({ value: "missing" });
+new schema.mode.Mode({ value: "missing" });
 // @ts-expect-error flag sets retain literal schema cases
-new schema.values.Features({ value: new Set(["missing"]) });
+new schema.features.Features({ value: new Set(["missing"]) });
 // @ts-expect-error field readonly applies to generated values
 point.x = 2;
 // @ts-expect-error stream handles are unavailable through the ordinary generated value API
-new schema.values.Readings({ value: 1n });
+new schema.readings.Readings({ value: 1n });
 // @ts-expect-error empty components require an object
 new names.empty.Value(1);
 void foreign;
@@ -51,7 +51,7 @@ await methods.set(world, entity);
 // @ts-expect-error nominal component brands prevent same-shape typed writes
 await world.setComponent(entity, live.counter.Value, new worldSchema.counter_copy.Value({ value: 7n }));
 // @ts-expect-error named records are not component adapters
-await world.getComponent(entity, schema.values.Point);
+await world.getComponent(entity, schema.point.Point);
 // @ts-expect-error tuple projection inference preserves column positions
 const wrongColumn: worldSchema.label.Value | null = mixed.rows[0]!.components[0];
 // @ts-expect-error the tuple has exactly three cells
@@ -59,7 +59,7 @@ mixed.rows[0]!.components[3];
 // @ts-expect-error component-specific queries choose their own projection
 await live.counter.Value.query(world, { project: [worldSchema.label.Value] });
 // @ts-expect-error named value classes have no online component methods
-await schema.values.Point.get(world, entity);
+await schema.point.Point.get(world, entity);
 void [typed, removed, first, second, third, singleValue, wrongColumn];
 const subscription = await world.subscribeQuery({ project: [live.counter.Value, worldSchema.label.Value, live.counter.TYPE_ID] });
 const initialCounter: live.counter.Value | null | undefined = subscription.current?.rows[0]?.components[0];
@@ -80,7 +80,7 @@ const eventSource = eventSchema.diamond.Events.Changed.source(world, eventSchema
 const eventFeed = await eventSource.subscribe();
 const event = await eventFeed.next();
 if (!event.done) {
-  const reading: eventSchema.base.Reading = event.value.payload;
+  const reading: eventSchema.reading.Reading = event.value.payload;
   // @ts-expect-error generated event payloads preserve nominal types and integer widths
   const wrong: number = event.value.payload.value;
   void [reading, wrong];
@@ -123,13 +123,13 @@ const wrongResult: bigint = await generatedCall;
 void [wrongHandle, generatedResult, wrongResult];
 
 import { test_typescript_conformance_v1_0_0 as shared } from "./generated.js";
-const combinedAsset = new shared.values.Asset({ entity: world.entity(1n), content: new Blob(world.scope, new Uint8Array(32)), payload: new Uint8Array(), edition: 1n });
+const combinedAsset = new shared.asset.Asset({ entity: world.entity(1n), content: new Blob(world.scope, new Uint8Array(32)), payload: new Uint8Array(), edition: 1n });
 const combinedCall = new shared.worker.Client(world).process(combinedAsset);
-const combinedOutput: shared.values.Output = await combinedCall.result;
+const combinedOutput: shared.output.Output = await combinedCall.result;
 const combinedScope = await combinedCall.streams();
 const combinedReceiver = await combinedScope.receiver(combinedOutput.updates);
 const combinedItem = await combinedReceiver.next();
 if (!combinedItem.done) { const edition: bigint = combinedItem.value; void edition; }
 // @ts-expect-error a stream-bearing nominal result is not an ordinary method promise
-const wrongCombined: shared.values.Output = await combinedCall;
+const wrongCombined: shared.output.Output = await combinedCall;
 void wrongCombined;

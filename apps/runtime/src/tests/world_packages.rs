@@ -25,7 +25,7 @@ impl Drop for Directory {
     }
 }
 const PREFIX: &str = "test:portable@1.0.0";
-const SCHEMA: &str = "package test:portable@1.0.0; interface api { use demo:types/values@1.0.0.{reading}; read: func() -> reading; } behaviour worker implements api; service singleton implements api; system tick; relationship link; component data { peer: entity-ref, content: blob, worker: behaviour-ref<api>, service: service-ref<api>, count: u64, }";
+const SCHEMA: &str = "package test:portable@1.0.0;\nuse demo:types@1.0.0{reading};\n interface api {  read: func() -> reading; } behaviour worker implements api; service singleton implements api; system tick; relationship link; component data { peer: entity-ref, content: blob, worker: behaviour-ref<api>, service: service-ref<api>, count: u64, }";
 fn setup(path: &std::path::Path) -> (WorldStore, WorldId, BlobStore, Vec<u8>) {
     let mut worlds = WorldStore::new().unwrap();
     let other = worlds.create_world().unwrap();

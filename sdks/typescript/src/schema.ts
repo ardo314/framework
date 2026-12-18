@@ -20,7 +20,7 @@ export type Member = (Definition & { name: string }) | { kind: "field"; name: st
   | { kind: "function"; name: string; parameters: Field[]; result: ValueType | null }
   | { kind: "event"; name: string; payload: ValueType };
 export interface Declaration {
-  id: string; name: string; kind: "component" | "interface" | "behaviour" | "service" | "system" | "relationship";
+  id: string; name: string; kind: "type" | "component" | "interface" | "behaviour" | "service" | "system" | "relationship";
   implements: string[]; members: Member[];
 }
 export interface CanonicalSchema {
@@ -160,14 +160,15 @@ export class Schemas {
       for (const raw of array(schema.declarations, bound)) {
         tick(); const d = object(raw, ["id", "name", "kind", "implements", "members"]);
         name(d.name); require(d.id === id + "/" + d.name && !this.#declarations.has(d.id as string));
-        require(["component", "interface", "behaviour", "service", "system", "relationship"].includes(String(d.kind)));
+        require(["type", "component", "interface", "behaviour", "service", "system", "relationship"].includes(String(d.kind)));
         const declaration = raw as Declaration; this.#declarations.set(declaration.id, declaration);
+        if (d.kind === "type") require(declaration.members.length === 1 && declaration.members[0]?.name === declaration.name && declaration.implements.length === 0);
         const names = new Set<string>();
         for (const member of array(d.members, bound)) {
           tick(); require(member !== null && typeof member === "object");
           const m = member as Member; name(m.name); require(!names.has(m.name)); names.add(m.name);
           if (["record", "alias", "enum", "flags", "variant"].includes(m.kind)) {
-            require(d.kind === "interface"); const key = declaration.id + "/" + m.name;
+            require(d.kind === "type"); const key = declaration.id;
             this.#definitions.set(key, m as Definition); values.set(key, new Set());
           }
         }
@@ -202,7 +203,7 @@ export class Schemas {
         require(["interface", "behaviour", "service"].includes(d.kind) && this.#declarations.get(contract)?.kind === "interface" && !edges.has(contract)); edges.add(contract);
       }
       for (const raw of d.members) {
-        const m = raw as unknown as Record<string, unknown>, links = values.get(id + "/" + raw.name) ?? new Set<string>();
+        const m = raw as unknown as Record<string, unknown>, links = values.get(d.kind === "type" ? id : id + "/" + raw.name) ?? new Set<string>();
         if (m.kind === "record") { object(m, ["kind", "name", "fields"]); fields(m.fields, owner, links); }
         else if (m.kind === "alias" || m.kind === "field") {
           object(m, ["kind", "name", "value"]); if (m.kind === "field") require(d.kind === "component"); type(m.value, owner, links);

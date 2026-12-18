@@ -40,7 +40,7 @@ impl Generator {
         }
         for member in &declaration.members {
             if validate::is_type(&member.definition) {
-                let id = format!("{}/{}", declaration.id, member.name);
+                let id = declaration.id.clone();
                 let ty = &self.types[&id];
                 let name = ty.path.rsplit("::").next().expect("type path");
                 self.sdk_codec(out, &id, name, ty.host, Some(&member.definition), None);

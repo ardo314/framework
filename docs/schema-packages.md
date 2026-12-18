@@ -28,34 +28,31 @@ single-package behavior and local reflection format. Use `link` or
 errors include the originating source name, line and column. Source names only aid
 diagnostics and never affect canonical bytes.
 
-## External paths
+## Package imports
 
-The external path shape follows the
-[WIT use-path convention](https://github.com/WebAssembly/component-model/blob/main/design/mvp/WIT.md#item-toplevel-use),
-with an exact version required by this implementation:
+One package-scoped `use` imports any explicitly named declaration from an exact
+package version. Types and interfaces use the same syntax:
 
 ```wit
 package demo:device@1.0.0;
 
-interface types {
-    use demo:types/values@1.0.0.{reading as sample};
-    record observation { value: sample, }
-}
-behaviour simulated-sensor implements demo:api/sensor@1.0.0;
+use demo:types@1.0.0{reading as sample};
+use demo:api@1.0.0{sensor};
+
+record observation { value: sample, }
+behaviour simulated-sensor implements sensor;
 component wiring {
-    target: behaviour-ref<demo:api/sensor@1.0.0>,
+    target: behaviour-ref<sensor>,
 }
 ```
 
-The same qualified path is accepted in `use`, `implements`, `behaviour-ref` and
-`service-ref`. Bare names continue to refer to the current package. Internal nominal
-IDs retain the existing `namespace:package@version/declaration` shape; a value type
-adds `/type-name`. External path spelling therefore differs from the internal ID.
-
-Only directly declared value types can be imported. Import aliases remain lexical
-and are not re-exported in this slice. Ordinary type aliases (`type name = T`) are
-distinct named declarations and are retained. The source remains extended Framework
-IDL, including its non-WIT behaviours, components, services, systems and relationships.
+Import names are visible throughout the package. `as` is optional, and duplicate
+aliases, collisions with package declarations and reserved type names are rejected.
+Imports resolve only declarations directly defined by the exact target package.
+The imported declaration must have the kind required at its use site. All nominal
+IDs use `namespace:package@version/declaration`, including named values. The
+existing explicit `namespace:package/interface@version` spelling also resolves
+callable references and implemented interfaces. Import aliases remain lexical.
 
 ## Dependency graph and validation
 
@@ -80,7 +77,9 @@ Each linked package has a `framework-schema-ir-v0.1` schema containing:
 - Declarations sorted by local name, with nominal IDs, kinds, direct interface
   contracts and resolved members.
 
-Declarations omit lexical `use` aliases. Named value references, interface contracts
+Declarations omit lexical `use` aliases. Package-level value declarations have kind
+`type` and exactly one same-named member describing the record, enum, flags, variant
+or alias. Named value references, interface contracts
 and callable reference targets use fully resolved nominal IDs. Source positions,
 file names, comments and whitespace are excluded. Interface members and direct
 contracts are sorted; component/record field order, function parameter order, tuple
@@ -112,8 +111,11 @@ Import renaming and input ordering do not affect fingerprints.
 This is deliberately package-granular: changing an unused declaration or dependency
 still changes the package fingerprint. It avoids per-type dependency slicing and
 partial compatibility rules. A fingerprint detects differing definitions; it does
-not establish trust or authorize execution. Representation changes require an
-explicit format/hash version change and review of the golden vectors.
+not establish trust or authorize execution. The package-level type declaration kind
+extends the provisional v0.1 format. Migrated value declarations have new nominal
+IDs and fingerprints. The linked golden vectors cover the new representation.
+Previously installed schemas with interface-owned values require migration before
+using the new compiler.
 
 ## Bundle and conformance fixtures
 

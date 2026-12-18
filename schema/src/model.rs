@@ -46,6 +46,9 @@ pub struct Schema {
     pub package: String,
     /// Top-level declarations, ordered by name after compilation.
     pub declarations: Vec<Declaration>,
+    /// Package-scoped lexical imports, excluded from portable reflection.
+    #[serde(skip)]
+    pub imports: Vec<Use>,
 }
 
 /// An interface, component, concrete executable type or relationship type.
@@ -61,8 +64,6 @@ pub struct Declaration {
     pub implements: Vec<String>,
     /// Locally declared types, fields, functions and events.
     pub members: Vec<Member>,
-    /// Local import aliases, ordered by alias after compilation.
-    pub uses: Vec<Use>,
     /// Original source position.
     #[serde(skip)]
     pub span: Span,
@@ -72,7 +73,9 @@ pub struct Declaration {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeclarationKind {
-    /// Abstract callable contract and/or value-type namespace.
+    /// Package-scoped named value definition (one value member with the same name).
+    Type,
+    /// Abstract callable contract containing functions and events.
     Interface,
     /// Entity data value.
     Component,
@@ -86,14 +89,14 @@ pub enum DeclarationKind {
     Relationship,
 }
 
-/// An imported named value type from a local or exact-version external interface.
+/// An imported declaration from an exact-version package.
 #[derive(Debug, Clone, Serialize)]
 pub struct Use {
     /// Destination local name.
     pub alias: String,
-    /// Local interface name or exact nominal external interface ID.
-    pub interface: String,
-    /// Source member name.
+    /// Exact nominal package identity.
+    pub package: String,
+    /// Source declaration name.
     pub name: String,
     /// Original source position.
     #[serde(skip)]

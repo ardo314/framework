@@ -109,7 +109,7 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
         dynamic = world.callable(PUBLISHER).event('changed', contract=ROOT + 'left')
         entity = await self.world.create_entity()
         self.addAsyncCleanup(self.world.delete_entity, entity)
-        payload = self.types.events.Reading(value=7, entity=world.entity(entity.id))
+        payload = self.types.reading.Reading(value=7, entity=world.entity(entity.id))
         typed_source = self.types.events.Changed.source(world, PUBLISHER)
         async with await source.subscribe() as feed:
             with self.assertRaises(RemoteError):
@@ -117,8 +117,8 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
             await self.start(world)
             await typed_source.publish(payload)
             event = await feed.next()
-            self.assertEqual((event.sequence, event.payload), (1, self.types.events.Reading(value=7, entity=entity)))
-            await dynamic.publish(Named(EVENTS + '/reading', {'value': 8, 'entity': world.entity(entity.id)}))
+            self.assertEqual((event.sequence, event.payload), (1, self.types.reading.Reading(value=7, entity=entity)))
+            await dynamic.publish(Named(ROOT + 'reading', {'value': 8, 'entity': world.entity(entity.id)}))
             self.assertEqual((await feed.next()).payload.value, 8)
             await self.world.lifecycle(LifecycleAction.PAUSE)
             with self.assertRaises(RemoteError):
@@ -137,7 +137,7 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
                 request = await asyncio.wait_for(other.next_notification(), 2)
             await replacement.report_lifecycle(request.lifecycle_status, PluginState.READY)
             replacement_source = self.types.events.Changed.source(replacement, PUBLISHER)
-            await replacement_source.publish(self.types.events.Reading(value=9, entity=replacement.entity(entity.id)))
+            await replacement_source.publish(self.types.reading.Reading(value=9, entity=replacement.entity(entity.id)))
             self.assertEqual((await feed.next()).sequence, 3)
         with self.assertRaises(ValueError):
             self.world.callable(PUBLISHER).event('changed', contract=ROOT + 'unrelated')

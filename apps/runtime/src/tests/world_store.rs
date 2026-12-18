@@ -29,7 +29,7 @@ fn xy(x: f64, y: f64) -> Value {
     record([("x", Value::F64(x)), ("y", Value::F64(y))])
 }
 fn named(name: &str, value: Value) -> Value {
-    Value::named(format!("{PREFIX}/values/{name}"), value)
+    Value::named(format!("{PREFIX}/{name}"), value)
 }
 fn setup() -> (WorldStore, WorldId) {
     let mut store = WorldStore::new().unwrap();
@@ -717,8 +717,9 @@ fn empty_components_and_missing_entities_have_distinct_outcomes() {
 
 #[test]
 fn cross_package_nominal_values_and_dependency_fingerprints_are_enforced() {
-    let types = "package test:types@1.0.0; interface values { record value { count: u64 } }";
-    let data = "package test:data@1.0.0; component data { use test:types/values@1.0.0.{value}; item: value }";
+    let types = "package test:types@1.0.0; record value { count: u64 }";
+    let data =
+        "package test:data@1.0.0;\nuse test:types@1.0.0{value};\n component data {  item: value }";
     let mut store = WorldStore::new().unwrap();
     let id = store.create_world().unwrap();
     let world = store.world_mut(id).unwrap();
@@ -727,10 +728,7 @@ fn cross_package_nominal_values_and_dependency_fingerprints_are_enforced() {
     let component = world.component_type("test:data@1.0.0/data").unwrap();
     let value = record([(
         "item",
-        Value::named(
-            "test:types@1.0.0/values/value",
-            record([("count", Value::U64(9))]),
-        ),
+        Value::named("test:types@1.0.0/value", record([("count", Value::U64(9))])),
     )]);
     world
         .set_component(entity, &component, value.clone())
@@ -760,12 +758,12 @@ fn long_named_alias_values_validate_iteratively_with_an_explicit_resource_limit(
     }
     declarations.push("type t400 = u8;".into());
     let source = format!(
-        "package test:deep@1.0.0; interface values {{ {} }} component data {{ use values.{{t0}}; value: t0 }}",
+        "package test:deep@1.0.0; {} component data {{ value: t0 }}",
         declarations.join("\n")
     );
     let mut value = Value::U8(7);
     for i in (0..=400).rev() {
-        value = Value::named(format!("test:deep@1.0.0/values/t{i}"), value);
+        value = Value::named(format!("test:deep@1.0.0/t{i}"), value);
     }
     let mut store = WorldStore::with_limits(WorldLimits {
         max_value_depth: 512,

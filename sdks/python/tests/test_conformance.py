@@ -66,7 +66,7 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
             if size != len(asset.payload):
                 raise ValueError("asset size mismatch")
             await self.types.worker.Committed.source(ctx.world, ROOT + "worker").publish(
-                self.types.values.Notice(entity=asset.entity, content=asset.content, edition=asset.edition))
+                self.types.notice.Notice(entity=asset.entity, content=asset.content, edition=asset.edition))
             async def produce():
                 try:
                     sender = await ctx.streams.sender(1)
@@ -79,7 +79,7 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
                     pass  # Owner loss/stop is expected; application tasks own their cleanup.
             task = asyncio.create_task(produce(), name="conformance-output")
             self.tasks.append(task)
-            return self.types.values.Output(asset=asset, updates=1)
+            return self.types.output.Output(asset=asset, updates=1)
         registration = await self.types.worker.register(world, dict(process=process))
         self.addAsyncCleanup(registration.unregister)
         return plugin, world, registration
@@ -89,7 +89,7 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
         entity = await world.create_entity()
         self.addAsyncCleanup(world.delete_entity, entity)
         blob = await retry_blob_busy(lambda: world.blobs.upload_bytes(payload))
-        return self.types.values.Asset(entity=entity, content=blob, payload=payload, edition=edition)
+        return self.types.asset.Asset(entity=entity, content=blob, payload=payload, edition=edition)
 
     async def next(self, feed):
         return await asyncio.wait_for(feed.next(), 5)
@@ -107,14 +107,14 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(caller.close)
         world = await caller.world(2)
         asset = await self.asset(self.world)
-        scoped = self.types.values.Asset(entity=world.entity(asset.entity.id), content=Blob(world._scope, asset.content.key),
+        scoped = self.types.asset.Asset(entity=world.entity(asset.entity.id), content=Blob(world._scope, asset.content.key),
                                          payload=asset.payload, edition=asset.edition)
         target = self.types.worker.Client(world)
         async with await self.types.worker.Committed.source(world, ROOT + "worker").subscribe() as events:
             async with await world.subscribe_query(filter=EntityFilter(entities=(scoped.entity,)),
                     project=(self.types.asset_state.Value, self.types.verified.Value)) as state:
                 for edition in (1, 2):
-                    scoped = self.types.values.Asset(entity=scoped.entity, content=scoped.content,
+                    scoped = self.types.asset.Asset(entity=scoped.entity, content=scoped.content,
                                                     payload=scoped.payload, edition=edition)
                     try:
                         call = await target.start_call("process", (scoped,))
@@ -138,7 +138,7 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual([n async for n in receiver], [edition * 100 + n for n in range(20)])
                         self.assertEqual(await scope.ended(), "completed")
                     event = await self.next(events)
-                    self.assertEqual(event.payload, self.types.values.Notice(
+                    self.assertEqual(event.payload, self.types.notice.Notice(
                         entity=scoped.entity, content=scoped.content, edition=edition))
                     while True:
                         change = await self.next(state)
@@ -183,7 +183,7 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
                 fresh, replacement, _ = await self.plugin()
                 await self.assert_remote("plugin_not_ready", target.process(asset=asset))
                 await replacement.ready()
-                rebound = self.types.values.Asset(entity=asset.entity, content=asset.content, payload=asset.payload, edition=2)
+                rebound = self.types.asset.Asset(entity=asset.entity, content=asset.content, payload=asset.payload, edition=2)
                 async with await target.start_call("process", (rebound,)) as second:
                     new_scope = await second.streams()
                     result = await second.wait()
@@ -242,7 +242,7 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(caller.close)
         old_world = await caller.world(1)
         old_target = self.types.worker.Client(old_world)
-        old_asset = self.types.values.Asset(entity=old_world.entity(asset.entity.id),
+        old_asset = self.types.asset.Asset(entity=old_world.entity(asset.entity.id),
             content=Blob(old_world._scope, asset.content.key), payload=asset.payload, edition=asset.edition)
         feed = await old_world.subscribe_instances()
         await caller.close()
@@ -272,7 +272,7 @@ class ConformanceTests(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(second.snapshot)
         self.assertEqual(caller._subscriptions.entries, {})
         asset = await self.asset(self.world)
-        scoped = self.types.values.Asset(entity=world.entity(asset.entity.id), content=Blob(world._scope, asset.content.key),
+        scoped = self.types.asset.Asset(entity=world.entity(asset.entity.id), content=Blob(world._scope, asset.content.key),
                                          payload=asset.payload, edition=asset.edition)
         async with await self.types.worker.Committed.source(world, ROOT + "worker").subscribe() as events:
             with self.assertRaises(ValueError):

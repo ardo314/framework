@@ -26,7 +26,8 @@ async def run(generated):
               "sdks/python/tests/fixtures/linked/types.framework", "sdks/python/tests/fixtures/linked/api.framework",
               "sdks/python/tests/fixtures/linked/device.framework", "sdks/python/tests/fixtures/python/world.framework",
               "sdks/python/tests/fixtures/python/execution.framework", "sdks/python/tests/fixtures/python/streams.framework",
-              "sdks/python/tests/fixtures/python/transfers.framework", "sdks/python/tests/fixtures/python/conformance.framework"]
+              "sdks/python/tests/fixtures/python/transfers.framework", "sdks/python/tests/fixtures/python/conformance.framework",
+              "examples/schemas/camera.framework", "examples/schemas/zivid.framework"]
     generate = await asyncio.create_subprocess_exec(
         str(compiler_path), "generate-python", *inputs, "--output", str(Path(generated) / "generated.py"), cwd=ROOT)
     if await generate.wait():

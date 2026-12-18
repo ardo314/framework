@@ -44,15 +44,15 @@ export async function runSchemaWorkflows({ page, world, other, url, connect, wai
   assert.equal((await world.getComponent(world.entity(1n), "test:inspector@1.0.0/counter")).value.value, 55n);
   const invalid = "package test:inspector-invalid@1.0.0; component broken {";
   await draft().fill(invalid); await install("schema_error"); assert.equal(await draft().inputValue(), invalid);
-  const missing = "package test:inspector-missing@1.0.0; component missing { use test:absent/types@1.0.0.{count}; value: count }";
+  const missing = "package test:inspector-missing@1.0.0; use test:absent@1.0.0{count}; component missing { value: count }";
   await draft().fill(missing); await install("schema_error"); assert.equal(await draft().inputValue(), missing);
   // A failing package prevents its otherwise-valid companion from becoming visible.
   const atomic = "package test:inspector-atomic@1.0.0; component marker {}";
   await draft().fill(atomic); await page.locator("#schema-add").click(); await draft().nth(1).fill(conflict);
   await install("schema_conflict"); assert.equal(await draft().nth(0).inputValue(), atomic); assert.equal(await draft().nth(1).inputValue(), conflict);
   assert.equal((await world.schemaSources()).some(s => s.packageId === "test:inspector-atomic@1.0.0"), false);
-  const types = "package test:inspector-ui-types@1.0.0; interface values { type count = u64; }";
-  const application = "package test:inspector-ui@1.0.0; component counter { use test:inspector-ui-types/values@1.0.0.{count}; value: count }";
+  const types = "package test:inspector-ui-types@1.0.0; type count = u64;";
+  const application = "package test:inspector-ui@1.0.0; use test:inspector-ui-types@1.0.0{count}; component counter { value: count }";
   await draft().nth(0).fill(application); await draft().nth(1).fill(types); await install("Installed 2 package source(s)");
   assert.equal(await draft().nth(0).inputValue(), application);
   await page.locator("#source-package").selectOption("test:inspector-ui@1.0.0"); await sourceContains("test:inspector-ui@1.0.0");

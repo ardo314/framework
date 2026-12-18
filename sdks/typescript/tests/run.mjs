@@ -55,8 +55,8 @@ try {
     "sdks/typescript/tests/fixtures/typescript/world.framework", "sdks/typescript/tests/fixtures/typescript/execution.framework", "sdks/typescript/tests/fixtures/typescript/events.framework", "sdks/typescript/tests/fixtures/typescript/call-values.framework", "sdks/typescript/tests/fixtures/typescript/streams.framework", "sdks/typescript/tests/fixtures/typescript/stream-values.framework", "sdks/typescript/tests/fixtures/typescript/transfers.framework",
     "sdks/typescript/tests/fixtures/sdk.framework", "sdks/typescript/tests/fixtures/typescript/conformance.framework"];
   const extraSources = [
-    "package foo-bar:baz@1.0.0; interface values { type count = u64; }",
-    "package foo:bar-baz@1.0.0; interface values { type count = u32; }",
+    "package foo-bar:baz@1.0.0; type count = u64;",
+    "package foo:bar-baz@1.0.0; type count = u32;",
     "package test:typescript@2.0.0; component counter { value: u64 } behaviour worker implements demo:api/sensor@1.0.0; relationship parent;",
   ];
   for (const [i, source] of extraSources.entries()) {

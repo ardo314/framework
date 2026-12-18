@@ -30,10 +30,10 @@ export async function runEvents(sdk, generated, clone, stale, url, token, handle
     check(typed.sequence === 0n && typed.current === null && typed.active);
     await control("publish", "18446744073709551615");
     let event = await next(typed);
-    check(event.sequence === 1n && event.payload instanceof schema.base.Reading && event.payload.value === (1n << 64n) - 1n);
+    check(event.sequence === 1n && event.payload instanceof schema.reading.Reading && event.payload.value === (1n << 64n) - 1n);
     check(event.payload.owner.id === BigInt(entity) && event.payload.owner.scope === world.scope && typed.current === null);
-    check((await next(inherited)).payload instanceof schema.base.Reading);
-    const copiedEvent = await next(copy); check(copiedEvent.payload instanceof copied.base.Reading && !(copiedEvent.payload instanceof schema.base.Reading));
+    check((await next(inherited)).payload instanceof schema.reading.Reading);
+    const copiedEvent = await next(copy); check(copiedEvent.payload instanceof copied.reading.Reading && !(copiedEvent.payload instanceof schema.reading.Reading));
     const raw = await next(dynamic); check(raw.payload instanceof sdk.Named && raw.payload.value.value === (1n << 64n) - 1n);
     await inherited.close(); await copy.close(); await dynamic.close();
     const tick = await track(schema.base.Events.Tick.source(world, concrete));
@@ -42,7 +42,7 @@ export async function runEvents(sdk, generated, clone, stale, url, token, handle
     check(event.sequence === 2n, "identical event payloads still advance sequence");
     const counted = await track(schema.base.Events.Counted.source(world, concrete));
     await control("counted", "9007199254740993");
-    event = await next(counted); check(event.payload instanceof generated.test_sdk_v1_0_0.values.Count && event.payload.value === 9007199254740993n); await counted.close();
+    event = await next(counted); check(event.payload instanceof generated.test_sdk_v1_0_0.count.Count && event.payload.value === 9007199254740993n); await counted.close();
     const device = await track(schema.base.Events.Changed.source(world, schema.device.TYPE_ID, world.entity(BigInt(entity))));
     await control("device", "17"); check((await next(device)).payload.value === 17n); await device.close();
     const fixture = await track(schema.diamond.Events.Tick.source(world, schema.fixture_emitter.TYPE_ID));

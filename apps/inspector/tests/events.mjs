@@ -5,12 +5,12 @@ import { Capability, Client, LifecycleAction, Named, Result, Some } from "@frame
 
 const longField = "field" + "x".repeat(507);
 const source = `package test:inspector-events@1.0.0;
+type count = u64;
+record reading { count: count, owner: entity-ref, bytes: list<u8>, optional: option<option<u64>>, outcome: result<u64, string>, number: f64 }
+record expanded-item { ${longField}: u8 }
 interface base {
-  type count = u64;
-  record reading { count: count, owner: entity-ref, bytes: list<u8>, optional: option<option<u64>>, outcome: result<u64, string>, number: f64 }
   changed: event<reading>;
   text: event<string>;
-  record expanded-item { ${longField}: u8 }
   expanded: event<list<expanded-item>>;
 }
 interface left implements base;
@@ -41,10 +41,10 @@ export async function runEvents({ page, world, other, url, connect, waitText }) 
     assert.equal(await page.locator("#event-entity").isEnabled(), false);
     assert.equal(await page.locator(`#event-target option[value="${base}base"]`).count(), 0);
     assert.equal(await page.locator(`#event-target option[value="${base}ignored"]`).count(), 0);
-    await publish(event(world, "worker", "changed"), new Named(base + "base/reading", { count: new Named(base + "base/count", 7n), owner: world.entity(1n), bytes: new Uint8Array([0, 255]), optional: new Some(null), outcome: new Result(false, "old event"), number: NaN }));
+    await publish(event(world, "worker", "changed"), new Named(base + "reading", { count: new Named(base + "count", 7n), owner: world.entity(1n), bytes: new Uint8Array([0, 255]), optional: new Some(null), outcome: new Result(false, "old event"), number: NaN }));
     await watch(); assert.equal(await rows.count(), 0, "Subscriptions have no replay");
-    const reading = { count: new Named(base + "base/count", 18446744073709551615n), owner: world.entity(1n), bytes: new Uint8Array([0, 255]), optional: new Some(new Some(0n)), outcome: new Result(false, "<img src=x onerror=alert(1)> application data"), number: -0 };
-    for (let i = 0; i < 2; i++) { await publish(event(world, "worker", "changed"), new Named(base + "base/reading", reading)); await page.waitForFunction(n => document.querySelectorAll("#event-log > article").length === n, i + 1); }
+    const reading = { count: new Named(base + "count", 18446744073709551615n), owner: world.entity(1n), bytes: new Uint8Array([0, 255]), optional: new Some(new Some(0n)), outcome: new Result(false, "<img src=x onerror=alert(1)> application data"), number: -0 };
+    for (let i = 0; i < 2; i++) { await publish(event(world, "worker", "changed"), new Named(base + "reading", reading)); await page.waitForFunction(n => document.querySelectorAll("#event-log > article").length === n, i + 1); }
     assert.deepEqual(await rows.evaluateAll(items => items.map(e => e.dataset.sequence)), ["1", "2"]);
     assert.deepEqual(JSON.parse(await rows.first().locator("pre").textContent()), { count: "18446744073709551615", owner: "1", bytes: "00ff", optional: { some: { some: "0" } }, outcome: { error: "<img src=x onerror=alert(1)> application data" }, number: "-0" });
     assert.equal(await page.locator("#events img").count(), 0); await waitText("#event-status", "Watching");
@@ -53,10 +53,10 @@ export async function runEvents({ page, world, other, url, connect, waitText }) 
     await page.locator("#refresh").click(); await waitText("#message", "Schema snapshot refreshed"); assert.equal(await rows.count(), 2, "Same-target refresh preserves the feed and log");
     assert.equal(await page.locator(`#event-target option[value="${freshType}"]`).count(), 1);
     await world.declareService(freshType); owners.push(await register(world, freshType, handler)); await ready(world);
-    await publish(event(other, "worker", "changed"), new Named(base + "base/reading", { ...reading, owner: other.entity(1n) }));
-    await publish(event(world, "worker", "changed"), new Named(base + "base/reading", reading)); await page.waitForFunction(() => document.querySelectorAll("#event-log > article").length === 3);
-    await stop(); await publish(event(world, "worker", "changed"), new Named(base + "base/reading", reading)); await watch(); assert.equal(await rows.count(), 0);
-    await publish(event(world, "worker", "changed"), new Named(base + "base/reading", reading)); await payload("18446744073709551615"); assert.equal(await rows.first().getAttribute("data-sequence"), "1");
+    await publish(event(other, "worker", "changed"), new Named(base + "reading", { ...reading, owner: other.entity(1n) }));
+    await publish(event(world, "worker", "changed"), new Named(base + "reading", reading)); await page.waitForFunction(() => document.querySelectorAll("#event-log > article").length === 3);
+    await stop(); await publish(event(world, "worker", "changed"), new Named(base + "reading", reading)); await watch(); assert.equal(await rows.count(), 0);
+    await publish(event(world, "worker", "changed"), new Named(base + "reading", reading)); await payload("18446744073709551615"); assert.equal(await rows.first().getAttribute("data-sequence"), "1");
     await page.locator("#event-target").selectOption(freshType); await watch(); await publish(world.callable(freshType).event("tick"), 73n); await payload('"73"');
     // An unavailable persistent instance can be observed and the same feed follows a later owner.
     await select("absent", "text"); await watch(); const replacement = await register(world, base + "absent", handler); owners.push(replacement); await ready(world);
@@ -84,9 +84,9 @@ export async function runEvents({ page, world, other, url, connect, waitText }) 
     for (let i = 0; i < 18; i++) { await publish(event(world), `budget-${i}:` + "a".repeat(15000)); await payload(`budget-${i}:`); }
     assert.equal(await rows.count(), 17); await waitText("#event-count", "1 older entries");
     await page.locator("#event-name").selectOption("expanded"); await watch();
-    await publish(event(world, "worker", "expanded"), [new Named(base + "base/expanded-item", { [longField]: 0 })]); await page.waitForFunction(() => document.querySelectorAll("#event-log > article").length === 1);
+    await publish(event(world, "worker", "expanded"), [new Named(base + "expanded-item", { [longField]: 0 })]); await page.waitForFunction(() => document.querySelectorAll("#event-log > article").length === 1);
     // Tiny encoded records expand through long reflected field names, staying below the runtime's 16 KiB event cap.
-    await publish(event(world, "worker", "expanded"), Array.from({ length: 600 }, () => new Named(base + "base/expanded-item", { [longField]: 0 })));
+    await publish(event(world, "worker", "expanded"), Array.from({ length: 600 }, () => new Named(base + "expanded-item", { [longField]: 0 })));
     await waitText("#event-status", "received but cannot be displayed"); assert.equal(await page.locator("#event-stop").isEnabled(), false); await waitText("#event-status", "Subscription stopped");
     assert.equal(await rows.count(), 1, "Display failure retains the preceding visible event");
     await page.locator("#event-name").selectOption("text");

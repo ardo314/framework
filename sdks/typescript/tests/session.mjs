@@ -355,7 +355,7 @@ export async function runSessionEdges(sdk, cbor, bundle, adapters) {
     }
     {
       const Counter = adapters.generated.test_sdk_v1_0_0.counter.Value, Copy = adapters.clone.test_sdk_v1_0_0.counter.Value;
-      const Stale = adapters.stale.test_sdk_v1_0_0.counter.Value, Named = adapters.generated.test_sdk_v1_0_0.values.Count;
+      const Stale = adapters.stale.test_sdk_v1_0_0.counter.Value, Named = adapters.generated.test_sdk_v1_0_0.count.Count;
       handler = (socket, request) => request[4] === 6n ? socket.reply(request, [[], new Uint8Array([1])]) : normal(socket, request);
       const peer = await connect(), view = await peer.world(1n), raw = latest;
       check((await Counter.get(view, view.entity(1n))).value === null);

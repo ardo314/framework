@@ -1,8 +1,8 @@
 package test:python-execution@1.0.0;
-interface values {
-    record point { x: f64, y: f64 }
-    type count = u64;
-}
+use test:python-execution@1.0.0{count as amount};
+
+record point { x: f64, y: f64 }
+type count = u64;
 interface base {
     read: func() -> u64;
     echo: func(value: list<u8>) -> list<u8>;
@@ -15,7 +15,6 @@ interface base {
 }
 interface derived implements base;
 service worker implements derived {
-    use values.{point, count as amount};
     move: func(point: point) -> point;
     count: func(value: amount) -> amount;
 }

@@ -51,10 +51,8 @@ impl Registry {
                             | MemberKind::Variant { .. }
                             | MemberKind::Alias { .. }
                     ) {
-                        self.definitions.insert(
-                            format!("{}/{}", declaration.id, member.name),
-                            (id.clone(), member_index),
-                        );
+                        self.definitions
+                            .insert(declaration.id.clone(), (id.clone(), member_index));
                     }
                 }
                 self.declarations.insert(

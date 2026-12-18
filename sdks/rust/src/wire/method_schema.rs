@@ -80,14 +80,13 @@ fn inspect_streams<'a>(
                 pending.extend(ok.iter().chain(error).map(|v| v.as_ref()))
             }
             ValueType::Named(id) if visited.insert(id.as_str()) => {
-                let (owner, name) = id.rsplit_once('/').ok_or_else(ProtocolError::malformed)?;
-                let declaration = world.declaration(owner).ok_or_else(|| {
+                let declaration = world.declaration(id).ok_or_else(|| {
                     ProtocolError::new("schema_error", "named callable value missing")
                 })?;
                 let mut found = None;
                 for member in &declaration.members {
                     visit(&mut work, pending.len())?;
-                    if member.name == name {
+                    if member.name == declaration.name {
                         found = Some(&member.definition);
                         break;
                     }

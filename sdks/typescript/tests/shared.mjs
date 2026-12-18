@@ -128,7 +128,7 @@ export async function run(sdk, bundle, fixtures) {
     b => { b.packages.find(p => p.schema.package === "demo:api@1.0.0").schema.dependencies[0].fingerprint = "sha256:" + "0".repeat(64); },
   ]) { const b = structuredClone(bundle); mutation(b); await rejects(() => Schemas.fromBundle(b), "bad bundle identity/dependency"); }
   const base = bundle.packages.find(p => p.schema.package === "t:e@1.0.0");
-  const linked = { kind: "named", value: "demo:types@1.0.0/values/reading" };
+  const linked = { kind: "named", value: "demo:types@1.0.0/reading" };
   const linkedValue = new Named(linked.value, { value: 4294967295 });
   check(hex(codec.encode(linked, linkedValue)) === "811affffffff", "linked nominal schema");
   check(equal(codec.decode(linked, codec.encode(linked, linkedValue)), linkedValue), "linked nominal round trip");
@@ -142,12 +142,12 @@ export async function run(sdk, bundle, fixtures) {
   for (const mutate of [
     s => { s.declarations[0].id = "wrong"; },
     s => { s.declarations.find(d => d.name === "ordered").members[0].value = { kind: "primitive", value: "unknown" }; },
-    s => { s.declarations.find(d => d.name === "ordered").members[0].value = { kind: "named", value: "t:e@1.0.0/types/missing" }; },
-    s => { s.declarations.find(d => d.name === "types").members.find(m => m.name === "count").value = { kind: "named", value: "t:e@1.0.0/types/count" }; },
+    s => { s.declarations.find(d => d.name === "ordered").members[0].value = { kind: "named", value: "t:e@1.0.0/missing" }; },
+    s => { s.declarations.find(d => d.name === "count").members[0].value = { kind: "named", value: "t:e@1.0.0/count" }; },
     s => { s.declarations.find(d => d.name === "sensor").implements = ["t:e@1.0.0/sensor"]; },
     s => { s.declarations.find(d => d.name === "ordered").members[0].value = { kind: "behaviour-ref", value: "t:e@1.0.0/worker" }; },
     s => { s.declarations.find(d => d.name === "ordered").members.push(structuredClone(s.declarations.find(d => d.name === "ordered").members[0])); },
-    s => { s.declarations.find(d => d.name === "types").members.find(m => m.name === "mode").cases = ["on", "on"]; },
+    s => { s.declarations.find(d => d.name === "mode").members[0].cases = ["on", "on"]; },
     s => { s.declarations.find(d => d.name === "ordered").members[0].value = { kind: "stream", value: primitive("u64") }; },
   ]) {
     const b = { format: bundle.format, packages: [structuredClone(base)] }; mutate(b.packages[0].schema); await rehash(b);

@@ -1,13 +1,10 @@
 package test:typescript-stream-values@1.0.0;
-interface values {
-    type count = u64;
-    record reading { value: count, owner: entity-ref }
-    type channel = stream<reading>;
-    variant selection { absent, active(channel) }
-    record packet { channels: list<tuple<option<channel>, result<selection, string>>> }
-}
+type count = u64;
+record reading { value: count, owner: entity-ref }
+type channel = stream<reading>;
+variant selection { absent, active(channel) }
+record packet { channels: list<tuple<option<channel>, result<selection, string>>> }
 interface operations {
-    use values.{packet};
     echo: func(data: packet) -> packet;
 }
 interface left implements operations;

@@ -548,7 +548,7 @@ Native owners import `publish` from the same package's Node-only entry:
 
 ```typescript
 import { publish } from "@framework/world-sdk/node";
-await publish(changed, new events.base.Reading({
+await publish(changed, new events.reading.Reading({
   value: 9007199254740993n, owner: world.entity(1n),
 }));
 ```
@@ -794,12 +794,12 @@ import { Scope, ValueCodec } from "@framework/world-sdk";
 import { SCHEMAS, t_e_v1_0_0 as schema } from "./bindings.js";
 
 const codec = new ValueCodec(SCHEMAS, new Scope(1n));
-const pair = new schema.types.Pair({ z: 7, a: "ok" });
-const decoded = schema.types.Pair.decode(codec, pair.encode(codec));
+const pair = new schema.pair.Pair({ z: 7, a: "ok" });
+const decoded = schema.pair.Pair.decode(codec, pair.encode(codec));
 console.log(decoded.a); // "ok"
 
-const count = new schema.types.Count({ value: 7n });
-const restored = schema.types.Count.fromDynamic(count.toDynamic(), codec);
+const count = new schema.count.Count({ value: 7n });
+const restored = schema.count.Count.fromDynamic(count.toDynamic(), codec);
 const ordered = new schema.ordered.Value({ z: 7, a: "ok" });
 console.log(ordered.toDynamic()); // { z: 7, a: "ok" }
 ```
@@ -1031,7 +1031,7 @@ const encoded = codec.encode({ kind: "primitive", value: "u64" }, 18446744073709
 const decoded = codec.decode({ kind: "primitive", value: "u64" }, encoded);
 console.log(decoded); // 18446744073709551615n
 
-const count = new Named("t:e@1.0.0/types/count", 7n);
+const count = new Named("t:e@1.0.0/count", 7n);
 codec.encode({ kind: "named", value: count.typeId }, count);
 codec.encode({ kind: "option", value: { kind: "option", value: { kind: "primitive", value: "string" } } }, new Some(null));
 

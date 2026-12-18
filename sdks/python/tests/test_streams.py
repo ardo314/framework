@@ -111,10 +111,10 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                 receiver = await ctx.streams.receiver(input.input.value.value)
                 sender = await ctx.streams.sender(2)
                 async for point in receiver:
-                    await sender.send(self.types.channels.Point(x=point.x + 1))
+                    await sender.send(self.types.point.Point(x=point.x + 1))
                 await sender.close()
             self.spawn(forward())
-            return self.types.channels.Channel(value=StreamId(2))
+            return self.types.channel.Channel(value=StreamId(2))
         async def failed(ctx):
             async def produce():
                 sender = await ctx.streams.sender(1)
@@ -173,14 +173,14 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                 await sender.send(value)
             await sender.close()
             self.assertEqual(await receiving, [2*x for x in range(20)])
-        bundle = self.types.channels.Bundle(input=Some(self.types.channels.Channel(value=1)))
+        bundle = self.types.bundle.Bundle(input=Some(self.types.channel.Channel(value=1)))
         async with await client.start_call('typed', (bundle,)) as call:
             scope = await call.streams()
             channel = await call.wait()
             sender, receiver = await scope.sender(1), await scope.receiver(channel.value)
-            await sender.send(self.types.channels.Point(x=9))
+            await sender.send(self.types.point.Point(x=9))
             await sender.close()
-            self.assertEqual(await receiver.recv(), self.types.channels.Point(x=10))
+            self.assertEqual(await receiver.recv(), self.types.point.Point(x=10))
             with self.assertRaises(StopAsyncIteration):
                 await receiver.recv()
         self.assertFalse(caller._closed, caller.failure)

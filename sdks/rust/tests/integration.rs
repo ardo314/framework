@@ -85,12 +85,12 @@ impl schema::device::Implementation<SdkHost> for Implementation {
 impl schema::worker::Implementation<SdkHost> for Implementation {}
 #[test]
 fn generated_values_preserve_nominality_and_special_values() {
-    let point = schema::values::Point {
+    let point = schema::point::Point {
         x: f64::INFINITY,
         y: 2.0,
     };
     assert_eq!(
-        schema::values::Point::from_value(point.to_value()).unwrap(),
+        schema::point::Point::from_value(point.to_value()).unwrap(),
         point
     );
 }
@@ -578,7 +578,7 @@ fn standard_geometry_rotation_vector_uses_radians_and_right_handed_axes() {
 
 #[tokio::test]
 async fn standard_geometry_values_round_trip_with_nominal_units_and_world_isolation() {
-    use standard_geometry::bindings::demo_spatial_v1_0_0::sample::Value as Sample;
+    use standard_geometry::bindings::examples_spatial_v1_0_0::sample::Value as Sample;
     use standard_geometry::{Millimetres as Mm, Position3, Radians as Rad, RotationVector3};
     let first = Fixture::with_schemas(GEOMETRY_SOURCES).await;
     let second = Fixture::with_schemas(GEOMETRY_SOURCES).await;
@@ -822,14 +822,14 @@ async fn reflection_strips_comments_and_generated_named_types_verify_fingerprint
             .windows(b"private-comment".len())
             .any(|w| w == b"private-comment")
     );
-    let point = schema::values::Point {
+    let point = schema::point::Point {
         x: f64::NEG_INFINITY,
         y: -0.0,
     };
     let encoded = world.encode_value(&point).unwrap();
     assert_eq!(
         world
-            .decode_value::<schema::values::Point>(&encoded)
+            .decode_value::<schema::point::Point>(&encoded)
             .unwrap(),
         point
     );
@@ -1075,13 +1075,13 @@ async fn explicit_empty_tuple_payloads_stay_distinct_from_absent_result_arms() {
     let fixture = Fixture::new().await;
     let (client, _events) = fixture.client().await;
     let world = client.world(1).await.unwrap();
-    let present = schema::values::TupleResult(Ok(framework_sdk::TupleUnit));
-    let absent = schema::values::AbsentResult(Ok(()));
+    let present = schema::tuple_result::TupleResult(Ok(framework_sdk::TupleUnit));
+    let absent = schema::absent_result::AbsentResult(Ok(()));
     assert_eq!(world.encode_value(&present).unwrap(), [0x82, 0, 0x80]);
     assert_eq!(world.encode_value(&absent).unwrap(), [0x81, 0]);
     assert!(
-        schema::values::TupleResult::from_value(framework_sdk::Value::named(
-            schema::values::TupleResult::TYPE_ID,
+        schema::tuple_result::TupleResult::from_value(framework_sdk::Value::named(
+            schema::tuple_result::TupleResult::TYPE_ID,
             framework_sdk::Value::Result(Ok(None))
         ))
         .is_err()

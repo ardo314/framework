@@ -36,7 +36,7 @@ class GeneratedValuesTests(unittest.TestCase):
     def setUp(self):
         self.scope = Scope(1)
         self.codec = ValueCodec(generated.SCHEMAS, self.scope)
-        self.types = generated.test_bindings_v1_0_0.values
+        self.types = generated.test_bindings_v1_0_0
 
     def test_all_shared_vectors_through_generated_component_and_named_types(self):
         fixtures = json.loads((ROOT / "sdks/python/tests/fixtures/encoding/vectors.json").read_text(encoding="utf-8"))
@@ -73,46 +73,46 @@ class GeneratedValuesTests(unittest.TestCase):
             for field in dataclasses.fields(cls):
                 self.assertIn(field.name, hints)
         names = generated.test_python_v1_0_0
-        self.assertEqual(names.class_.None_(value=7).encode(self.codec), b"\x07")
-        self.assertEqual(names.class_.True_(value=True).encode(self.codec), b"\xf5")
-        self.assertEqual(names.class_.False_(value=False).encode(self.codec), b"\xf4")
-        record = names.class_.ValueRecord(from_="ok", from_value=2, self_=3, cls_=4)
+        self.assertEqual(names.none.None_(value=7).encode(self.codec), b"\x07")
+        self.assertEqual(names.true.True_(value=True).encode(self.codec), b"\xf5")
+        self.assertEqual(names.false.False_(value=False).encode(self.codec), b"\xf4")
+        record = names.value_record.ValueRecord(from_="ok", from_value=2, self_=3, cls_=4)
         value = names.methods.Value(from_=record, get_2=1, set_2=2, remove_2=3,
                                     encode_2=4, to_dynamic_2=5, from_dynamic_2=6, decode_2=7, query_2=8)
         self.assertEqual(type(value).decode(self.codec, value.encode(self.codec)), value)
         self.assertEqual(names.empty.Value().encode(self.codec), b"\x80")
-        self.assertEqual(names.class_.ByteList(value=[names.class_.Byte(value=2)]).encode(self.codec), b"\x81\x02")
+        self.assertEqual(names.byte_list.ByteList(value=[names.byte.Byte(value=2)]).encode(self.codec), b"\x81\x02")
         with self.assertRaises((ValueError, ProtocolError)):
-            names.class_.ByteList(value=b"\x02").encode(self.codec)
+            names.byte_list.ByteList(value=b"\x02").encode(self.codec)
 
     def test_nominal_aliases_variants_options_results_and_float_widths(self):
-        point = self.types.Point(x=-0.0, y=math.inf)
+        point = self.types.point.Point(x=-0.0, y=math.inf)
         self.assertEqual(point.to_dynamic(), Named(point.TYPE_ID, {"x": -0.0, "y": math.inf}))
         decoded = type(point).decode(self.codec, point.encode(self.codec))
         self.assertLess(math.copysign(1, decoded.x), 0)
-        payload = self.types.Payload(case="sample", value=point)
+        payload = self.types.payload.Payload(case="sample", value=point)
         self.assertEqual(type(payload).decode(self.codec, payload.encode(self.codec)), payload)
-        sdk = generated.test_sdk_v1_0_0.values
-        unit = sdk.TupleResult(value=Result(True, ()))
+        sdk = generated.test_sdk_v1_0_0
+        unit = sdk.tuple_result.TupleResult(value=Result(True, ()))
         self.assertEqual(unit.encode(self.codec), bytes.fromhex("820080"))
-        self.assertEqual(sdk.AbsentResult(value=Result(True)).encode(self.codec), bytes.fromhex("8100"))
-        for value in (self.types.Payload(case="sample", value=self.types.Distance(value=1.0)),
-                      self.types.Distance(value=True), self.types.Mode(value="unknown"),
-                      self.types.Features(value=frozenset({"unknown"}))):
+        self.assertEqual(sdk.absent_result.AbsentResult(value=Result(True)).encode(self.codec), bytes.fromhex("8100"))
+        for value in (self.types.payload.Payload(case="sample", value=self.types.distance.Distance(value=1.0)),
+                      self.types.distance.Distance(value=True), self.types.mode.Mode(value="unknown"),
+                      self.types.features.Features(value=frozenset({"unknown"}))):
             with self.subTest(value=value), self.assertRaises((ValueError, ProtocolError)):
                 value.encode(self.codec)
         with self.assertRaises(ValueError):
-            self.types.Distance.from_dynamic(Named(sdk.Count.TYPE_ID, 1))
+            self.types.distance.Distance.from_dynamic(Named(sdk.count.Count.TYPE_ID, 1))
         for value in (None, Some(None), Some(Some(()))):
             # Generic containers retain every arm while walking generated dataclasses.
             self.assertEqual(generated._BINDINGS._convert(value, True), value)
 
     def test_cross_package_references_foreign_worlds_and_stream_rejection(self):
         bindings = generated.test_bindings_v1_0_0
-        point = self.types.Point(x=1.0, y=2.0)
+        point = self.types.point.Point(x=1.0, y=2.0)
         value = bindings.state.Value(
-            position=point, distance=self.types.Distance(value=3.0), names=self.types.Names(value=["a"]),
-            handle=self.types.Handle(target=Entity(self.scope, 99)), entity=Entity(self.scope, 99),
+            position=point, distance=self.types.distance.Distance(value=3.0), names=self.types.names.Names(value=["a"]),
+            handle=self.types.handle.Handle(target=Entity(self.scope, 99)), entity=Entity(self.scope, 99),
             data=Blob(self.scope, b"key"),
             sensor=Behaviour(Entity(self.scope, 99), bindings.simulated.TYPE_ID),
             service=Service(self.scope, bindings.recorder.TYPE_ID))
@@ -120,19 +120,19 @@ class GeneratedValuesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             value.encode(ValueCodec(generated.SCHEMAS, Scope(1)))
         with self.assertRaises(ValueError):
-            self.types.Readings(value=1).encode(self.codec)
-        linked = generated.demo_types_v1_0_0.values.Reading(value=7)
+            self.types.readings.Readings(value=1).encode(self.codec)
+        linked = generated.demo_types_v1_0_0.reading.Reading(value=7)
         self.assertEqual(type(linked).decode(self.codec, linked.encode(self.codec)), linked)
-        nested = generated.test_python_v1_0_0.class_.Linked(reading=linked)
+        nested = generated.test_python_v1_0_0.linked.Linked(reading=linked)
         self.assertEqual(type(nested).decode(self.codec, nested.encode(self.codec)), nested)
 
     def test_conversion_is_bounded_for_cyclic_application_values(self):
         values = []
         values.append(values)
         with self.assertRaises(ValueError):
-            self.types.Names(value=values).to_dynamic()
+            self.types.names.Names(value=values).to_dynamic()
         with self.assertRaises(ValueError):
-            self.types.Names(value=["a"] * 4097).to_dynamic()
+            self.types.names.Names(value=["a"] * 4097).to_dynamic()
 
 
 @unittest.skipUnless(generated and URL, "run tests/run_conformance.py for generated runtime contract tests")

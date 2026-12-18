@@ -2,9 +2,28 @@
   "format": "framework-schema-bundle-v0.1",
   "packages": [
     {
-      "fingerprint": "sha256:a1914c95bb8d01159e7ee1bdd03c64b65a4f7f1aef0605eea0f4ddfb83acf112",
+      "fingerprint": "sha256:4746a531db1ba22d9cbc25b9ad306cb92e406a269b53710c4166b8c4569fd5dc",
       "schema": {
         "declarations": [
+          {
+            "id": "test:sdk@1.0.0/absent-result",
+            "implements": [],
+            "kind": "type",
+            "members": [
+              {
+                "kind": "alias",
+                "name": "absent-result",
+                "value": {
+                  "kind": "result",
+                  "value": {
+                    "error": null,
+                    "ok": null
+                  }
+                }
+              }
+            ],
+            "name": "absent-result"
+          },
           {
             "id": "test:sdk@1.0.0/base",
             "implements": [],
@@ -146,6 +165,38 @@
             "name": "callables"
           },
           {
+            "id": "test:sdk@1.0.0/client",
+            "implements": [],
+            "kind": "type",
+            "members": [
+              {
+                "kind": "alias",
+                "name": "client",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              }
+            ],
+            "name": "client"
+          },
+          {
+            "id": "test:sdk@1.0.0/count",
+            "implements": [],
+            "kind": "type",
+            "members": [
+              {
+                "kind": "alias",
+                "name": "count",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              }
+            ],
+            "name": "count"
+          },
+          {
             "id": "test:sdk@1.0.0/counter",
             "implements": [],
             "kind": "component",
@@ -176,7 +227,7 @@
                     "name": "value",
                     "value": {
                       "kind": "primitive",
-                      "value": "u32"
+                      "value": "u64"
                     }
                   }
                 ],
@@ -187,6 +238,75 @@
               }
             ],
             "name": "device"
+          },
+          {
+            "id": "test:sdk@1.0.0/payload",
+            "implements": [],
+            "kind": "type",
+            "members": [
+              {
+                "cases": [
+                  {
+                    "name": "empty",
+                    "payload": null
+                  },
+                  {
+                    "name": "point",
+                    "payload": {
+                      "kind": "named",
+                      "value": "test:sdk@1.0.0/point"
+                    }
+                  }
+                ],
+                "kind": "variant",
+                "name": "payload"
+              }
+            ],
+            "name": "payload"
+          },
+          {
+            "id": "test:sdk@1.0.0/permissions",
+            "implements": [],
+            "kind": "type",
+            "members": [
+              {
+                "cases": [
+                  "read",
+                  "write"
+                ],
+                "kind": "flags",
+                "name": "permissions"
+              }
+            ],
+            "name": "permissions"
+          },
+          {
+            "id": "test:sdk@1.0.0/point",
+            "implements": [],
+            "kind": "type",
+            "members": [
+              {
+                "fields": [
+                  {
+                    "name": "x",
+                    "value": {
+                      "kind": "primitive",
+                      "value": "f64"
+                    }
+                  },
+                  {
+                    "name": "y",
+                    "value": {
+                      "kind": "primitive",
+                      "value": "f64"
+                    }
+                  }
+                ],
+                "kind": "record",
+                "name": "point"
+              }
+            ],
+            "name": "point"
           },
           {
             "id": "test:sdk@1.0.0/references",
@@ -222,82 +342,10 @@
             "name": "sensor"
           },
           {
-            "id": "test:sdk@1.0.0/values",
+            "id": "test:sdk@1.0.0/status",
             "implements": [],
-            "kind": "interface",
+            "kind": "type",
             "members": [
-              {
-                "kind": "alias",
-                "name": "absent-result",
-                "value": {
-                  "kind": "result",
-                  "value": {
-                    "error": null,
-                    "ok": null
-                  }
-                }
-              },
-              {
-                "kind": "alias",
-                "name": "client",
-                "value": {
-                  "kind": "primitive",
-                  "value": "u64"
-                }
-              },
-              {
-                "kind": "alias",
-                "name": "count",
-                "value": {
-                  "kind": "primitive",
-                  "value": "u64"
-                }
-              },
-              {
-                "cases": [
-                  {
-                    "name": "empty",
-                    "payload": null
-                  },
-                  {
-                    "name": "point",
-                    "payload": {
-                      "kind": "named",
-                      "value": "test:sdk@1.0.0/values/point"
-                    }
-                  }
-                ],
-                "kind": "variant",
-                "name": "payload"
-              },
-              {
-                "cases": [
-                  "read",
-                  "write"
-                ],
-                "kind": "flags",
-                "name": "permissions"
-              },
-              {
-                "fields": [
-                  {
-                    "name": "x",
-                    "value": {
-                      "kind": "primitive",
-                      "value": "f64"
-                    }
-                  },
-                  {
-                    "name": "y",
-                    "value": {
-                      "kind": "primitive",
-                      "value": "f64"
-                    }
-                  }
-                ],
-                "kind": "record",
-                "name": "point"
-              },
               {
                 "cases": [
                   "idle",
@@ -305,7 +353,15 @@
                 ],
                 "kind": "enum",
                 "name": "status"
-              },
+              }
+            ],
+            "name": "status"
+          },
+          {
+            "id": "test:sdk@1.0.0/tuple-result",
+            "implements": [],
+            "kind": "type",
+            "members": [
               {
                 "kind": "alias",
                 "name": "tuple-result",
@@ -321,7 +377,7 @@
                 }
               }
             ],
-            "name": "values"
+            "name": "tuple-result"
           },
           {
             "id": "test:sdk@1.0.0/worker",

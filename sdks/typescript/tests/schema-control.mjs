@@ -1,8 +1,8 @@
 // Schema installation is compiled by Rust; these same clients run in Node and a browser.
 import { READ_TOKEN } from "./online.mjs";
-const TYPES = "package test:typescript-installed-types@1.0.0; // comments are not reflected\ninterface values { type count = u64; }";
-const APP = "package test:typescript-installed@1.0.0; component counter { use test:typescript-installed-types/values@1.0.0.{count}; value: count, owner: entity-ref }";
-const ID = "test:typescript-installed@1.0.0/counter", COUNT = "test:typescript-installed-types@1.0.0/values/count";
+const TYPES = "package test:typescript-installed-types@1.0.0; // comments are not reflected\ntype count = u64;";
+const APP = "package test:typescript-installed@1.0.0; use test:typescript-installed-types@1.0.0{count}; component counter { value: count, owner: entity-ref }";
+const ID = "test:typescript-installed@1.0.0/counter", COUNT = "test:typescript-installed-types@1.0.0/count";
 const COUNTER = "test:sdk@1.0.0/counter";
 export async function runSchemaControl(sdk, url, token, handle) {
   let checks = 0;
