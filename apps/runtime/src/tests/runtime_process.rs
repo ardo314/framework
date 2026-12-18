@@ -209,6 +209,9 @@ async fn process_recovers_runtime_checkpoint_and_rejects_world_slot_remapping() 
         let directory = Directory::new();
         let mut config = directory.initialize();
         config["listen"] = json!("127.0.0.1:0");
+        let schema_root =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/schemas/zivid");
+        config["worlds"][0]["schemas"] = json!([schema_root]);
         directory.write(&config);
         let mut store = WorldStore::new().unwrap();
         let id = store.create_world().unwrap();
@@ -252,6 +255,12 @@ async fn process_recovers_runtime_checkpoint_and_rejects_world_slot_remapping() 
         let restored = checkpoints.recover().unwrap().unwrap();
         let restored_id = restored.worlds().next().unwrap();
         let world = restored.world(restored_id).unwrap();
+        let installed = world
+            .packages()
+            .map(|p| p.schema().package.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        assert!(installed.contains("examples:camera@1.0.0"));
+        assert!(installed.contains("examples:zivid@1.0.0"));
         assert_eq!(world.state(), WorldState::Inactive);
         let entity = world
             .entity(EntityId::from_u64(entity.id().to_u64()).unwrap())

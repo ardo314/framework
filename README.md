@@ -43,11 +43,11 @@ fingerprints, and generates transport-independent Rust bindings. Rust 1.85 or ne
 is required.
 
 ```sh
-cargo run -p framework-schema -- check examples/schemas/sensors.framework
-cargo run -p framework-schema -- compile examples/schemas/sensors.framework
-cargo run -p framework-schema -- compile examples/schemas/sensors.framework --output schema.json
+cargo run -p framework-schema -- check examples/schemas/sensors
+cargo run -p framework-schema -- compile examples/schemas/sensors
+cargo run -p framework-schema -- compile examples/schemas/sensors --output schema.json
 cargo run -p framework-schema -- link schema/tests/fixtures/linked/types.framework schema/tests/fixtures/linked/api.framework schema/tests/fixtures/linked/device.framework --output bundle.json
-cargo run -p framework-schema -- generate-rust examples/schemas/sensors.framework --output bindings.rs
+cargo run -p framework-schema -- generate-rust examples/schemas/sensors --output bindings.rs
 ```
 
 `check` succeeds silently. `compile` emits local reflection JSON. `link` resolves all

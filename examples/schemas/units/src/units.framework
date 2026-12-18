@@ -1,4 +1,2 @@
-package examples:units@1.0.0;
-
 type millimetres = f64;
 type radians = f64;

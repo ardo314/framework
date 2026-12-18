@@ -1,6 +1,4 @@
-package examples:zivid@1.0.0;
-
-use examples:camera@1.0.0{color2d};
+use camera.{color2d};
 
 behaviour zivid-camera implements color2d {
     // A complete native Zivid .zdf file, encoded as bytes.

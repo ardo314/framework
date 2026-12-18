@@ -1,5 +1,3 @@
-package examples:camera@1.0.0;
-
 interface color2d {
     // A complete PNG file, including its header, encoded as bytes.
     get-color2d: func() -> list<u8>;

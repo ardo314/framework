@@ -20,5 +20,5 @@ The concrete contract exposes `Client`, `Implementation` and `bind`.
 Regenerate its sources with:
 
 ```powershell
-cargo run -p framework-schema -- generate-python examples/schemas/zivid.framework examples/schemas/camera.framework --package-dir examples/zivid_bindings/src/examples_zivid
+cargo run -p framework-schema -- generate-python examples/schemas/zivid --package-dir examples/zivid_bindings/src/examples_zivid
 ```

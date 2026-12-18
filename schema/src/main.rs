@@ -5,7 +5,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: framework-schema check <input>\n       framework-schema compile <input> [--output <file>]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-python <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-typescript <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema scaffold-python <root> [dependency...] [--output <file>]\n       framework-schema scaffold-typescript <root> [dependency...] [--output <file>]\n       framework-schema scaffold-rust <root> [dependency...] [--output <file>]\n\ncheck/compile process a local package; link and generators resolve explicitly supplied packages. Package directories and scaffolds target the first input package. Package directories contain the root exports and exact linked dependency source. Scaffolds refuse to overwrite existing files. Output defaults to stdout.";
+const USAGE: &str = "Usage: framework-schema check <input> [candidate-directory...]\n       framework-schema compile <input> [candidate-directory...] [--output <file>]\n       framework-schema resolve <directory> [candidate-directory...]\n       framework-schema update <directory> [candidate-directory...]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-python <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-typescript <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema scaffold-python <root> [dependency...] [--output <file>]\n       framework-schema scaffold-typescript <root> [dependency...] [--output <file>]\n       framework-schema scaffold-rust <root> [dependency...] [--output <file>]\n\nDirectory inputs discover schema.toml and src files, and resolve local dependencies. Use resolve <directory> or update <directory> to create or refresh schema.lock. Legacy files remain supported. Package directories and scaffolds target the first input package. Package directories contain the root exports and exact linked dependency source. Scaffolds refuse to overwrite existing files. Output defaults to stdout.";
 
 fn main() -> ExitCode {
     match run() {
@@ -37,10 +37,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     {
         return package_command(args.collect(), command.to_str().ok_or(USAGE)?);
     }
+    if command == "resolve" || command == "update" {
+        return package_command(args.collect(), command.to_str().ok_or(USAGE)?);
+    }
     if command != "check" && command != "compile" {
         return Err(USAGE.into());
     }
     let input = PathBuf::from(args.next().ok_or(USAGE)?);
+    if input.is_dir() {
+        let mut package_args = vec![input.into_os_string()];
+        package_args.extend(args);
+        return package_command(package_args, command.to_str().ok_or(USAGE)?);
+    }
     let output = match args.next() {
         Some(flag) if flag == "--output" && command == "compile" => {
             Some(PathBuf::from(args.next().ok_or(USAGE)?))
@@ -90,41 +98,29 @@ fn package_command(
     if inputs.is_empty() {
         return Err(USAGE.into());
     }
-    let owned: Vec<_> = inputs
-        .iter()
-        .map(|path| {
-            fs::read_to_string(path)
-                .map(|text| (path.display().to_string(), text))
-                .map_err(|error| format!("{}: {error}", path.display()))
-        })
-        .collect::<Result<_, _>>()?;
-    let sources: Vec<_> = owned
-        .iter()
-        .map(|(name, text)| framework_schema::SchemaSource { name, text })
-        .collect();
-    let compiled = framework_schema::compile_packages(&sources)?;
+    if matches!(command, "check" | "resolve" | "update")
+        && (output.is_some() || package_dir.is_some())
+    {
+        return Err(USAGE.into());
+    }
+    let (compiled, root, protected_inputs) = load_inputs(&inputs, command)?;
+    if matches!(command, "check" | "resolve" | "update") {
+        return Ok(());
+    }
     if let Some(directory) = package_dir {
-        let root = compiled
-            .packages()
-            .iter()
-            .find(|p| p.source() == owned[0].1)
-            .ok_or("root package not found")?;
-        let root = &root.schema().package;
         let sources = match command {
-            "generate-python" => framework_schema::generate_python_package(&compiled, root),
-            "generate-typescript" => framework_schema::generate_typescript_package(&compiled, root),
-            "generate-rust-sdk" => framework_schema::generate_rust_sdk_package(&compiled, root),
+            "generate-python" => framework_schema::generate_python_package(&compiled, &root),
+            "generate-typescript" => {
+                framework_schema::generate_typescript_package(&compiled, &root)
+            }
+            "generate-rust-sdk" => framework_schema::generate_rust_sdk_package(&compiled, &root),
             _ => return Err(USAGE.into()),
         }
         .ok_or("root package not found")?;
-        return write_package_sources(&directory, sources, &inputs);
+        return write_package_sources(&directory, sources, &protected_inputs);
     }
     if command.starts_with("scaffold-") {
-        let package = compiled
-            .packages()
-            .iter()
-            .find(|p| p.source() == owned[0].1)
-            .ok_or("root package not found")?;
+        let package = compiled.package(&root).ok_or("root package not found")?;
         if !package.schema().declarations.iter().any(|d| {
             matches!(
                 d.kind,
@@ -134,11 +130,10 @@ fn package_command(
         }) {
             return Err("root package has no service or behaviour to scaffold".into());
         }
-        let root = &package.schema().package;
         let scaffold = match command {
-            "scaffold-python" => framework_schema::scaffold_python(&compiled, root),
-            "scaffold-typescript" => framework_schema::scaffold_typescript(&compiled, root),
-            "scaffold-rust" => framework_schema::scaffold_rust(&compiled, root),
+            "scaffold-python" => framework_schema::scaffold_python(&compiled, &root),
+            "scaffold-typescript" => framework_schema::scaffold_typescript(&compiled, &root),
+            "scaffold-rust" => framework_schema::scaffold_rust(&compiled, &root),
             _ => return Err(USAGE.into()),
         };
         if let Some(output) = output {
@@ -164,7 +159,68 @@ fn package_command(
     } else {
         compiled.to_json()?
     };
-    write_output(content, output, &inputs)
+    write_output(content, output, &protected_inputs)
+}
+
+fn load_inputs(
+    inputs: &[PathBuf],
+    command: &str,
+) -> Result<(framework_schema::CompiledPackages, String, Vec<PathBuf>), Box<dyn std::error::Error>>
+{
+    let directories = inputs
+        .iter()
+        .filter(|path| path.is_dir())
+        .cloned()
+        .collect::<Vec<_>>();
+    if directories.len() == inputs.len() {
+        let resolved = framework_schema::compile_directory(
+            &inputs[0],
+            &directories[1..],
+            command == "update",
+        )?;
+        return Ok((resolved.packages, resolved.root, resolved.inputs));
+    }
+    if command == "resolve" || command == "update" {
+        return Err("resolve/update require package directories".into());
+    }
+    let mut owned = Vec::new();
+    let mut protected = inputs.to_vec();
+    let mut root = None;
+    for input in inputs {
+        if input.is_dir() {
+            let resolved = framework_schema::compile_directory(input, &directories, false)?;
+            if owned.is_empty() {
+                root = Some(resolved.root.clone());
+            }
+            protected.extend(resolved.inputs);
+            owned.extend(
+                resolved
+                    .packages
+                    .packages()
+                    .iter()
+                    .map(|package| (input.display().to_string(), package.source().to_owned())),
+            );
+        } else {
+            let text = fs::read_to_string(input)
+                .map_err(|error| format!("{}: {error}", input.display()))?;
+            owned.push((input.display().to_string(), text));
+        }
+    }
+    let sources: Vec<_> = owned
+        .iter()
+        .map(|(name, text)| framework_schema::SchemaSource { name, text })
+        .collect();
+    let compiled = framework_schema::compile_packages(&sources)?;
+    let root = root
+        .or_else(|| {
+            compiled
+                .packages()
+                .iter()
+                .find(|p| p.source() == owned[0].1)
+                .map(|p| p.schema().package.clone())
+        })
+        .ok_or("root package not found")?;
+    Ok((compiled, root, protected))
 }
 
 fn write_package_sources(

@@ -207,7 +207,7 @@ fn linked_handoff_and_diamond_fixtures_generate_compilable_inherited_contracts()
     let bottom = "package test:bottom@1.0.0; behaviour bottom implements test:left/left@1.0.0, test:right/right@1.0.0;";
     let generated = generate(&[types, api, device, left, right, bottom]);
     Fixture::new(&generated).assert_compiles(HOST);
-    let handoff = include_str!("../../examples/schemas/sensors.framework");
+    let handoff = include_str!("fixtures/examples/sensors.framework");
     Fixture::new(&generate(&[handoff])).assert_compiles("");
     let consumer = "package test:consumer@1.0.0;\nuse test:bindings@1.0.0{handle, batch};\n component item {  value: handle } interface imported {  send: func(value: batch); }";
     Fixture::new(&generate(&[VALUES, consumer])).assert_compiles("");

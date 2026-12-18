@@ -78,7 +78,7 @@ Notifications retain their originating session and are similarly fenced.
 Generate SDK adapters with the same exact package/dependency inputs as `link`:
 
 ```sh
-cargo run -p framework-schema -- generate-rust-sdk examples/schemas/sensors.framework --output bindings.rs
+cargo run -p framework-schema -- generate-rust-sdk examples/schemas/sensors --output bindings.rs
 ```
 
 Include the output in a module in a crate depending on `framework-sdk`. This mode

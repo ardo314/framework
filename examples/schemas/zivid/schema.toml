@@ -1,0 +1,6 @@
+[package]
+name = "examples:zivid"
+version = "1.0.0"
+
+[dependencies]
+"examples:camera" = "^1.0.0"

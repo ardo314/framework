@@ -1,0 +1,16 @@
+{
+  "format": "framework-schema-lock-v1",
+  "root": "examples:geometry@1.0.0",
+  "packages": {
+    "examples:geometry@1.0.0": {
+      "dependencies": {
+        "examples:units": "examples:units@1.0.0"
+      },
+      "fingerprint": null
+    },
+    "examples:units@1.0.0": {
+      "dependencies": {},
+      "fingerprint": "sha256:589d3e9a92aff4ccc3d28ee5932d0abe97dab2256ab86cae114ce9bf33f39b30"
+    }
+  }
+}

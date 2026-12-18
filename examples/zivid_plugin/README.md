@@ -15,8 +15,7 @@ From the repository root, install both independent packages in a virtual environ
 python -m pip install ./sdks/python ./examples/zivid_bindings ./examples/zivid_plugin
 ```
 
-Configure the runtime world's `schemas` array with both `examples/schemas/camera.framework`
-and `examples/schemas/zivid.framework` (paths relative to the runtime configuration).
+Configure the runtime world's `schemas` array with `examples/schemas/zivid` (path relative to the runtime configuration). The camera package is resolved automatically.
 The runtime needs a native credential with Read/Execute; setup additionally needs
 Write/Lifecycle and the caller needs Invoke. Start NATS and the runtime as described
 in [the runtime guide](../../docs/runtime.md).
@@ -82,7 +81,7 @@ substantial vendor/GPU memory. Physical device behavior requires hardware valida
 Regenerate bindings and run the hardware-free tests from the repository root:
 
 ```powershell
-cargo run -p framework-schema -- generate-python examples/schemas/zivid.framework examples/schemas/camera.framework --package-dir examples/zivid_bindings/src/examples_zivid
+cargo run -p framework-schema -- generate-python examples/schemas/zivid --package-dir examples/zivid_bindings/src/examples_zivid
 python -m pip install ./sdks/python ./examples/zivid_bindings
 $env:PYTHONPATH = "examples/zivid_plugin/src"
 python -m unittest discover -s examples/zivid_plugin/tests -v

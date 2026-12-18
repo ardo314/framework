@@ -9,15 +9,17 @@ fn command() -> Command {
 
 #[test]
 fn cli_checks_and_compiles_the_example_to_stdout_or_file() {
-    let input =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/schemas/sensors.framework");
+    let input = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/schemas/sensors");
     let checked = command().arg("check").arg(&input).output().unwrap();
     assert!(checked.status.success());
     assert!(checked.stdout.is_empty());
     let stdout = command().arg("compile").arg(&input).output().unwrap();
     assert!(stdout.status.success());
     let artifact: serde_json::Value = serde_json::from_slice(&stdout.stdout).unwrap();
-    assert_eq!(artifact["package"], "examples:sensors@1.0.0");
+    assert_eq!(
+        artifact["packages"][0]["schema"]["package"],
+        "examples:sensors@1.0.0"
+    );
     let temp = TempDirectory::new();
     let output = temp.0.join("artifact.json");
     assert!(

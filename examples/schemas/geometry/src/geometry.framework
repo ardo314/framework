@@ -1,5 +1,4 @@
-package examples:geometry@1.0.0;
-use examples:units@1.0.0{millimetres, radians};
+use units.{millimetres, radians};
 
 record position3 {
     x: millimetres,
