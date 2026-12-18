@@ -114,18 +114,17 @@ pub fn scaffold_rust(packages: &CompiledPackages, root: &str) -> String {
                 let MemberKind::Function { parameters, result } = &member.definition else {
                     continue;
                 };
-                let arguments = parameters
-                    .iter()
-                    .enumerate()
-                    .map(|(i, p)| {
-                        format!(
-                            ", _arg{i}: {}",
-                            generator
-                                .sdk_type(&p.value)
-                                .replace("super::super::", "bindings::")
-                        )
-                    })
-                    .collect::<String>();
+                let mut arguments = String::new();
+                for (i, parameter) in parameters.iter().enumerate() {
+                    write!(
+                        arguments,
+                        ", _arg{i}: {}",
+                        generator
+                            .sdk_type(&parameter.value)
+                            .replace("super::super::", "bindings::")
+                    )
+                    .unwrap();
+                }
                 let result = result.as_ref().map_or_else(
                     || "()".into(),
                     |r| {

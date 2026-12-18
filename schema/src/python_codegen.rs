@@ -317,16 +317,16 @@ fn generate(packages: &CompiledPackages, scaffold: Option<&str>) -> String {
                         &[],
                         false,
                     );
-                    let arguments = parameters
-                        .iter()
-                        .map(|p| {
-                            format!(
-                                ", {}: {}",
-                                parameters_names[&p.name],
-                                annotation(&p.value, &paths)
-                            )
-                        })
-                        .collect::<String>();
+                    let mut arguments = String::new();
+                    for p in parameters {
+                        write!(
+                            arguments,
+                            ", {}: {}",
+                            parameters_names[&p.name],
+                            annotation(&p.value, &paths)
+                        )
+                        .unwrap();
+                    }
                     let result = result
                         .as_ref()
                         .map_or_else(|| "None".into(), |r| annotation(r, &paths));
@@ -355,16 +355,16 @@ fn generate(packages: &CompiledPackages, scaffold: Option<&str>) -> String {
                         &[],
                         false,
                     );
-                    let arguments = parameters
-                        .iter()
-                        .map(|p| {
-                            format!(
-                                "{}: {}, ",
-                                parameters_names[&p.name],
-                                annotation(&p.value, &paths)
-                            )
-                        })
-                        .collect::<String>();
+                    let mut arguments = String::new();
+                    for p in parameters {
+                        write!(
+                            arguments,
+                            "{}: {}, ",
+                            parameters_names[&p.name],
+                            annotation(&p.value, &paths)
+                        )
+                        .unwrap();
+                    }
                     let values = parameters
                         .iter()
                         .map(|p| format!("{},", parameters_names[&p.name]))
@@ -595,16 +595,16 @@ fn scaffold_handlers(
                 &[],
                 false,
             );
-            let arguments = parameters
-                .iter()
-                .map(|p| {
-                    format!(
-                        ", {}: {}",
-                        parameters_names[&p.name],
-                        annotation(&p.value, &paths)
-                    )
-                })
-                .collect::<String>();
+            let mut arguments = String::new();
+            for p in parameters {
+                write!(
+                    arguments,
+                    ", {}: {}",
+                    parameters_names[&p.name],
+                    annotation(&p.value, &paths)
+                )
+                .unwrap();
+            }
             let result = result
                 .as_ref()
                 .map_or_else(|| "None".into(), |r| annotation(r, &paths));

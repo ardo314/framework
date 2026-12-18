@@ -558,9 +558,10 @@ fn scaffold_handlers(
             let MemberKind::Function { parameters, .. } = &member.definition else {
                 unreachable!("function")
             };
-            let args = (0..parameters.len())
-                .map(|i| format!(", _arg{i}"))
-                .collect::<String>();
+            let mut args = String::new();
+            for i in 0..parameters.len() {
+                write!(args, ", _arg{i}").unwrap();
+            }
             writeln!(
                 out,
                 "    async {}(_context{args}) {{ throw new Error(\"not implemented\"); }},",
