@@ -1,0 +1,11 @@
+interface sensor {
+    enable: func();
+    disable: func();
+    status: func() -> sensor-status;
+    status-changed: event<sensor-status>;
+}
+
+interface color-sensor implements sensor {
+    read-color: func() -> result<color, sensor-error>;
+    colors: func() -> stream<color>;
+}

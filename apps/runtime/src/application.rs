@@ -46,6 +46,8 @@ pub enum Error {
     Blob(#[from] crate::BlobError),
     #[error(transparent)]
     Schema(#[from] framework_schema::PackageError),
+    #[error(transparent)]
+    SchemaDirectory(#[from] framework_schema::DirectoryError),
     #[error("runtime worker failed")]
     Worker,
     #[error(transparent)]
@@ -249,8 +251,27 @@ fn prepare(config: &Config, base: &Path) -> Result<Prepared, Error> {
     let mut remaining = SCHEMA_BYTES;
     for (world, settings) in ids.iter().zip(&config.worlds) {
         let mut sources = Vec::new();
+        let directories = settings
+            .schemas
+            .iter()
+            .map(|path| base.join(path))
+            .filter(|path| path.is_dir())
+            .collect::<Vec<_>>();
         for path in &settings.schemas {
-            let bytes = read_bounded(&base.join(path), remaining)?;
+            let path = base.join(path);
+            if path.is_dir() {
+                let resolved = framework_schema::read_directory(&path, &directories, remaining)?;
+                remaining -= resolved.bytes_read;
+                sources.extend(
+                    resolved
+                        .packages
+                        .packages()
+                        .iter()
+                        .map(|package| package.source().to_owned()),
+                );
+                continue;
+            }
+            let bytes = read_bounded(&path, remaining)?;
             remaining -= bytes.len();
             sources.push(
                 String::from_utf8(bytes)

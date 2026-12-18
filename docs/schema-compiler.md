@@ -5,7 +5,7 @@ This describes the compiler implemented under
 [package linking](schema-packages.md) under issue 2. These provisional rules
 do not freeze the unresolved language or schema-identity design in the handoff.
 
-`generate-python <input>... [--output <file>]` links the explicitly supplied exact
+`generate-python <input>... [--output <file>]` links the resolved exact
 dependency set and emits a Python 3.11+ module of typed values, component adapters
 and concrete inline callable/registration adapters
 for `framework-world-sdk`. See [the Python SDK guide](python-sdk.md) for generated
@@ -20,11 +20,9 @@ the same linked canonical packages and generated SDK adapters.
 
 ## Source structure
 
-One UTF-8 input contains one exact-version package, followed by declarations:
+A package contains a [manifest and automatically discovered source files](schema-packages.md). Each UTF-8 source file contains declarations:
 
 ```wit
-package example:sensors@1.0.0;
-
 record reading { value: f64, }
 enum failure { unavailable, read-failed }
 interface sensor {
@@ -42,7 +40,7 @@ relationship parent;
 ```
 
 Identifiers are lowercase kebab-case: each hyphen-separated segment starts with a
-letter and then contains lowercase ASCII letters or digits. Versions use exact
+letter and then contains lowercase ASCII letters or digits. Manifest versions use exact
 SemVer, including optional prerelease and build metadata. Whitespace, line comments
 and nested block comments are accepted. Declarations may refer forward to types.
 
@@ -73,8 +71,8 @@ semicolons. Record/enum/flags/variant definitions end with their closing brace.
 | Binary content | `blob` |
 | Ongoing sequence | `stream<T>` in function signatures |
 
-`T` may name a package-level value declaration or one imported at package scope with
-`use namespace:package@version{type-name as local-name};`. The alias is optional.
+`T` may name a package-level value declaration or one imported into the source file with
+`use package.{type-name as local-name};`. The alias is optional.
 The same import syntax works for interfaces and other declarations. Import aliases
 are lexical and cannot be re-exported. Component field names are independent of
 package declaration names. Callable reference targets must be the appropriate
@@ -110,14 +108,14 @@ Type syntax nesting is bounded at 64 to reject adversarial recursive input safel
 Alias and inheritance graph traversal is iterative, so long dependency chains do not
 consume the native call stack.
 
-## Linked packages and next compiler slice
+## Linked packages
 
-The `link` command and `compile_packages` library API resolve explicitly supplied
-exact-version external imports, implemented interfaces and callable reference targets.
+The `link` command resolves directory manifests and versionless imports. The
+`compile_directory` library API provides the same resolution and lockfile behavior.
+Legacy exact source inputs use `compile_packages`.
 The [package reference](schema-packages.md) defines canonical bytes and fingerprints.
 `generate-rust` and the `generate_rust(&CompiledPackages)` library API emit the
-[Rust bindings](rust-bindings.md) implemented under issue 3. Runtime artifact loading
-and transport SDKs remain subsequent work.
+[Rust bindings](rust-bindings.md) implemented under issue 3.
 
 ## Language package sources
 
@@ -127,9 +125,9 @@ and emits the root public API together with the linked contracts; unrelated
 supplied schemas are excluded from the generated source tree.
 
 ```powershell
-framework-schema generate-python examples/schemas/zivid.framework examples/schemas/camera.framework --package-dir examples/zivid_bindings/src/examples_zivid
-framework-schema generate-typescript examples/schemas/zivid.framework examples/schemas/camera.framework --package-dir src
-framework-schema generate-rust-sdk examples/schemas/zivid.framework examples/schemas/camera.framework --package-dir src
+framework-schema generate-python examples/schemas/zivid --package-dir examples/zivid_bindings/src/examples_zivid
+framework-schema generate-typescript examples/schemas/zivid --package-dir src
+framework-schema generate-rust-sdk examples/schemas/zivid --package-dir src
 ```
 
 | Language | Package entry point | Linked source |
@@ -163,8 +161,8 @@ Generate the bindings for the root schema and its explicit dependencies, then ge
 a one-time implementation skeleton. For example, from the repository root:
 
 ```powershell
-framework-schema generate-python examples/schemas/zivid.framework examples/schemas/camera.framework --output bindings.py
-framework-schema scaffold-python examples/schemas/zivid.framework examples/schemas/camera.framework --output main.py
+framework-schema generate-python examples/schemas/zivid --output bindings.py
+framework-schema scaffold-python examples/schemas/zivid --output main.py
 ```
 
 The first input to a scaffold command selects the root package. The skeleton includes

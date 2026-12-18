@@ -1,0 +1,6 @@
+[package]
+name = "examples:geometry"
+version = "1.0.0"
+
+[dependencies]
+"examples:units" = "^1.0.0"

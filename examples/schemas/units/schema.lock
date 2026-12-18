@@ -1,0 +1,10 @@
+{
+  "format": "framework-schema-lock-v1",
+  "root": "examples:units@1.0.0",
+  "packages": {
+    "examples:units@1.0.0": {
+      "dependencies": {},
+      "fingerprint": null
+    }
+  }
+}

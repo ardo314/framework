@@ -2,7 +2,7 @@ use std::fmt::Write as _;
 
 use framework_schema::{DeclarationKind, MemberKind, ValueType, compile};
 
-const SENSOR: &str = include_str!("../../examples/schemas/sensors.framework");
+const SENSOR: &str = include_str!("fixtures/examples/sensors.framework");
 
 #[test]
 fn compiles_handoff_and_resolves_imports_contracts_and_references() {

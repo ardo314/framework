@@ -6,9 +6,91 @@ choices, rather than a claim that the handoff had already finalized package
 compatibility, canonicalization or dependency hashing. No compatibility or migration
 between nominal versions is inferred.
 
-## Explicit inputs and exact identities
+## Source packages
 
-Each source defines one complete package with an exact SemVer identity, including
+A schema package is a directory containing `schema.toml` and a `src/` directory.
+The compiler discovers UTF-8 `.framework` files recursively below `src/`.
+
+```text
+camera/
+  schema.toml
+  schema.lock
+  src/
+    types.framework
+    interfaces.framework
+```
+
+```toml
+[package]
+name = "examples:camera"
+version = "1.2.0"
+
+[dependencies]
+"examples:geometry" = "^2.0.0"
+```
+
+Names and versions are declared in the manifest. A simple name such as `camera`
+uses the `schema:camera` nominal namespace. A qualified name preserves its explicit
+namespace, as in the migrated examples. A dependency key can be qualified to select
+that namespace. Unqualified dependency keys select a unique matching package name
+among available packages. Source imports use the short name in either case.
+
+```wit
+use geometry.{position3, rotation-vector3 as rotation};
+
+record camera-pose {
+    position: position3,
+    orientation: rotation,
+}
+```
+
+All declarations share the package namespace and can reference declarations from
+any other source file in the same package directly. Import aliases belong to the
+file containing the import. Each import must select a declaration defined directly
+by a manifest dependency. Duplicate declarations are rejected across files and
+aliases cannot collide with package declarations or reserved type names.
+
+### Local dependency resolution
+
+Sibling package directories are discovered automatically. Additional package
+paths can be passed after the root directory to the compiler commands. They supply additional dependency candidates. Versions are
+selected independently for each dependency edge, highest matching version first.
+Exact versions may coexist if different consumers require them. Multiple directories
+claiming the same exact package identity, ambiguous package names, missing versions,
+and package cycles cause errors. All declared dependencies participate in the
+fingerprint, including unused dependencies.
+
+Supported range forms include exact `1.2.3`, caret `^1.2.3`, tilde `~1.2.3`,
+comparators `>=1.0.0 <2.0.0`, wildcards `1.*` and `*`, partial versions such as
+`1.2`, hyphen ranges such as `1.2.3 - 2.0.0`, and alternatives separated by `||`. Exact versions may include prerelease
+and build metadata. Range matching uses SemVer prerelease rules.
+
+A successful first compilation writes `schema.lock` with the exact dependency
+edges and dependency fingerprints. Keep this file with the source package.
+Subsequent builds use its graph and reject changed dependency content. Dependency
+packages with their own lockfiles also pin their resolved dependency graphs.
+Conflicting lockfiles cause an error. Source edits
+to the root package remain possible. `update` explicitly resolves the graph again
+and replaces the lock upon successful compilation. Runtime configuration can load
+package directories, using their locks when present and performing no lock writes.
+
+```sh
+cargo run -p framework-schema -- check examples/schemas/zivid
+cargo run -p framework-schema -- resolve examples/schemas/zivid
+cargo run -p framework-schema -- update examples/schemas/zivid
+cargo run -p framework-schema -- compile examples/schemas/zivid --output bundle.json
+cargo run -p framework-schema -- generate-python examples/schemas/zivid --package-dir examples/zivid_bindings/src/examples_zivid
+```
+
+`compile` on a directory emits the linked canonical bundle, as does `link`.
+The exact reconstruction source carried by compiled packages retains file scopes
+and resolved dependencies. Package manifests and source paths are excluded from
+canonical bytes. Moving a declaration between files preserves its identity and
+fingerprint when its resolved definition and dependency set stay the same.
+
+## Exact source inputs and compatibility
+
+Each legacy standalone source defines one complete package with an exact SemVer identity, including
 any prerelease or build metadata. Supply every dependency explicitly:
 
 ```sh
@@ -28,7 +110,7 @@ single-package behavior and local reflection format. Use `link` or
 errors include the originating source name, line and column. Source names only aid
 diagnostics and never affect canonical bytes.
 
-## Package imports
+## Exact source imports
 
 One package-scoped `use` imports any explicitly named declaration from an exact
 package version. Types and interfaces use the same syntax:
@@ -56,7 +138,7 @@ callable references and implemented interfaces. Import aliases remain lexical.
 
 ## Dependency graph and validation
 
-A package directly depends on every other package named by an explicit import,
+A package directly depends on its manifest dependencies and every other package named by an explicit import,
 implemented interface or callable reference, including unused imports. An explicitly
 qualified reference to its own package does not create a dependency edge. Package
 dependency cycles are rejected, even when individual value types would be acyclic.

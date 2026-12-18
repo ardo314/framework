@@ -7,7 +7,7 @@ dispatch using `framework-sdk`; see [the Rust SDK guide](rust-sdk.md). The contr
 and representation descriptions below apply to dependency-free `generate-rust`.
 
 ```sh
-cargo run -p framework-schema -- generate-rust examples/schemas/sensors.framework --output bindings.rs
+cargo run -p framework-schema -- generate-rust examples/schemas/sensors --output bindings.rs
 ```
 
 Supply dependencies as additional input paths, exactly as with `link`. The library

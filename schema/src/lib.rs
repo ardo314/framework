@@ -5,6 +5,7 @@
 
 mod artifact;
 mod codegen_methods;
+mod directory;
 mod lexer;
 mod linker;
 mod model;
@@ -23,6 +24,7 @@ pub mod rust_binding {
 pub use artifact::{
     CanonicalDeclaration, CanonicalSchema, CompiledPackage, CompiledPackages, PackageDependency,
 };
+pub use directory::{DirectoryCompilation, DirectoryError, compile_directory, read_directory};
 pub use linker::{PackageError, SchemaSource, compile_packages};
 pub use model::*;
 pub use python_codegen::{generate_python, generate_python_package, scaffold_python};

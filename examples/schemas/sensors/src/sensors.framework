@@ -1,0 +1,22 @@
+component simulated-color {
+    value: color,
+}
+
+component sensor-configuration {
+    enabled: bool,
+    sampling-rate: f64,
+}
+
+behaviour simulated-color-sensor implements color-sensor;
+behaviour hardware-color-sensor implements color-sensor {
+    recalibrate: func();
+}
+
+interface asset-storage {
+    store: func(content: blob) -> entity-ref;
+    load: func(asset: entity-ref) -> blob;
+    asset-created: event<entity-ref>;
+}
+service local-asset-service implements asset-storage;
+system movement-system;
+relationship transform-parent;

@@ -1,0 +1,10 @@
+{
+  "format": "framework-schema-lock-v1",
+  "root": "examples:camera@1.0.0",
+  "packages": {
+    "examples:camera@1.0.0": {
+      "dependencies": {},
+      "fingerprint": null
+    }
+  }
+}

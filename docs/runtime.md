@@ -65,11 +65,12 @@ Additional configured slots receive handles `2`, `3`, etc. These are host slots,
 not global or persistent world identifiers. Recovery requires the same world count
 and preserves slot order; it fails rather than guessing a new grant mapping.
 
-Each world's `schemas` is a list of explicitly supplied local IDL files, including
-all exact dependencies. For example, change the first world's entry to:
+Each world's `schemas` is a list of local schema package directories and legacy IDL
+files. Package directories resolve their manifests and dependency locks automatically.
+Legacy IDL files require explicitly supplied exact dependencies. For example, change the first world's entry to:
 
 ```json
-{ "schemas": ["examples/schemas/sensors.framework"] }
+{ "schemas": ["examples/schemas/sensors"] }
 ```
 
 The supplied paths are compiled/linked at startup and installed in that world.

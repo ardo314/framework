@@ -5,12 +5,18 @@ use crate::*;
 const MAX_TYPE_DEPTH: usize = 64;
 
 pub(crate) fn parse(tokens: Vec<Token>) -> Result<Schema, Diagnostic> {
-    Parser { tokens, index: 0 }.schema()
+    Parser {
+        tokens,
+        index: 0,
+        scope: 0,
+    }
+    .schema()
 }
 
 struct Parser {
     tokens: Vec<Token>,
     index: usize,
+    scope: usize,
 }
 
 impl Parser {
@@ -92,35 +98,56 @@ impl Parser {
         })?;
         self.expect(";")?;
         let package = format!("{namespace}:{name}@{version}");
-        let mut declarations = Vec::new();
-        let mut imports = Vec::new();
-        while !self.is("") {
-            if self.eat("use") {
-                imports.extend(self.package_uses()?);
-            } else if matches!(
-                self.current().text.as_str(),
-                "record" | "enum" | "flags" | "variant" | "type"
-            ) {
-                let member = self.member()?;
-                declarations.push(Declaration {
-                    id: format!("{package}/{}", member.name),
-                    name: member.name.clone(),
-                    kind: DeclarationKind::Type,
-                    implements: Vec::new(),
-                    span: member.span,
-                    members: vec![member],
-                });
-            } else {
-                declarations.push(self.declaration(&package)?);
-            }
-        }
-        Ok(Schema {
+        let mut schema = Schema {
             span,
             format: "framework-schema-local-v0.1".into(),
             package,
-            declarations,
-            imports,
-        })
+            declarations: Vec::new(),
+            imports: Vec::new(),
+            dependencies: Vec::new(),
+        };
+        let mut next_scope = 1;
+        while !self.is("") {
+            if self.eat("dependency") {
+                let package = self.exact_package(";")?;
+                self.expect(";")?;
+                schema.dependencies.push(package);
+            } else if self.eat("fragment") {
+                self.scope = next_scope;
+                next_scope += 1;
+                self.expect("{")?;
+                while !self.eat("}") {
+                    self.schema_item(&mut schema)?;
+                }
+                self.scope = 0;
+            } else {
+                self.schema_item(&mut schema)?;
+            }
+        }
+        Ok(schema)
+    }
+
+    fn schema_item(&mut self, schema: &mut Schema) -> Result<(), Diagnostic> {
+        if self.eat("use") {
+            schema.imports.extend(self.package_uses()?);
+        } else if matches!(
+            self.current().text.as_str(),
+            "record" | "enum" | "flags" | "variant" | "type"
+        ) {
+            let member = self.member()?;
+            schema.declarations.push(Declaration {
+                id: format!("{}/{}", schema.package, member.name),
+                name: member.name.clone(),
+                kind: DeclarationKind::Type,
+                implements: Vec::new(),
+                span: member.span,
+                scope: self.scope,
+                members: vec![member],
+            });
+        } else {
+            schema.declarations.push(self.declaration(&schema.package)?);
+        }
+        Ok(())
     }
 
     fn declaration(&mut self, package: &str) -> Result<Declaration, Diagnostic> {
@@ -147,6 +174,7 @@ impl Parser {
             implements: Vec::new(),
             members: Vec::new(),
             span: start.span,
+            scope: self.scope,
         };
         if self.eat("implements") {
             loop {
@@ -191,19 +219,24 @@ impl Parser {
         Ok(declaration)
     }
 
-    fn package_uses(&mut self) -> Result<Vec<Use>, Diagnostic> {
+    fn exact_package(&mut self, end: &str) -> Result<String, Diagnostic> {
         let namespace = self.identifier()?.text;
         self.expect(":")?;
         let package = self.identifier()?.text;
         self.expect("@")?;
         let start = self.current().span;
         let mut version = String::new();
-        while !self.is("{") && !self.is("") && !self.is(";") {
+        while !self.is(end) && !self.is("") && !self.is(";") {
             version.push_str(&self.take().text);
         }
         semver::Version::parse(&version).map_err(|error| {
             Diagnostic::new(start, format!("invalid exact dependency version: {error}"))
         })?;
+        Ok(format!("{namespace}:{package}@{version}"))
+    }
+
+    fn package_uses(&mut self) -> Result<Vec<Use>, Diagnostic> {
+        let package = self.exact_package("{")?;
         self.expect("{")?;
         if self.is("}") {
             return Err(self.error("use must import at least one declaration"));
@@ -218,7 +251,8 @@ impl Parser {
             };
             imports.push(Use {
                 alias,
-                package: format!("{namespace}:{package}@{version}"),
+                package: package.clone(),
+                scope: self.scope,
                 name: name.text,
                 span: name.span,
             });

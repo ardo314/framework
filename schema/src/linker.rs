@@ -131,6 +131,18 @@ fn link(
     for schema in &schemas {
         let mut dependencies = BTreeSet::new();
         let mut span = schema.span;
+        for dependency in &schema.dependencies {
+            if !available.contains(dependency) {
+                return Err(located(
+                    Diagnostic::new(
+                        span,
+                        format!("missing exact dependency package `{dependency}`"),
+                    ),
+                    sources,
+                ));
+            }
+            dependencies.insert(dependency.clone());
+        }
         for import in &schema.imports {
             if import.package != schema.package {
                 if !available.contains(&import.package) {

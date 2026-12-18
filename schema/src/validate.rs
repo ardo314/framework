@@ -54,7 +54,9 @@ pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
         for declaration in &schema.declarations {
             scope.insert(declaration.name.clone(), declaration.id.clone());
         }
+        let mut scopes = BTreeMap::new();
         for import in &schema.imports {
+            let scope = scopes.entry(import.scope).or_insert_with(|| scope.clone());
             if reserved_type(&import.alias) || scope.contains_key(&import.alias) {
                 return Err(Diagnostic::new(
                     import.span,
@@ -73,11 +75,12 @@ pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
             }
             scope.insert(import.alias.clone(), target);
         }
-        let context = ResolveContext {
-            declarations: &declarations,
-            scope: &scope,
-        };
         for declaration in &mut schema.declarations {
+            let scope = scopes.get(&declaration.scope).unwrap_or(&scope);
+            let context = ResolveContext {
+                declarations: &declarations,
+                scope,
+            };
             if !matches!(
                 declaration.kind,
                 DeclarationKind::Interface | DeclarationKind::Behaviour | DeclarationKind::Service
@@ -120,14 +123,14 @@ pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
                         parameters: fields,
                         result: None,
                     } => {
-                        resolve_fields(fields, &scope, &context)?;
+                        resolve_fields(fields, scope, &context)?;
                     }
                     MemberKind::Function {
                         parameters,
                         result: Some(result),
                     } => {
-                        resolve_fields(parameters, &scope, &context)?;
-                        resolve(result, span, &scope, &context)?;
+                        resolve_fields(parameters, scope, &context)?;
+                        resolve(result, span, scope, &context)?;
                     }
                     MemberKind::Variant { cases } => {
                         unique(cases.iter().map(|c| c.name.as_str()), span)?;
@@ -139,7 +142,7 @@ pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
                         }
                         for case in cases {
                             if let Some(value) = &mut case.payload {
-                                resolve(value, span, &scope, &context)?;
+                                resolve(value, span, scope, &context)?;
                             }
                         }
                     }
@@ -153,7 +156,7 @@ pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
                     MemberKind::Alias { value }
                     | MemberKind::Field { value }
                     | MemberKind::Event { payload: value } => {
-                        resolve(value, span, &scope, &context)?;
+                        resolve(value, span, scope, &context)?;
                     }
                 }
             }

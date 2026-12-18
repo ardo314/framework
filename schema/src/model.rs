@@ -49,6 +49,9 @@ pub struct Schema {
     /// Package-scoped lexical imports, excluded from portable reflection.
     #[serde(skip)]
     pub imports: Vec<Use>,
+    /// Explicit exact dependencies from a resolved manifest.
+    #[serde(skip)]
+    pub dependencies: Vec<String>,
 }
 
 /// An interface, component, concrete executable type or relationship type.
@@ -64,6 +67,9 @@ pub struct Declaration {
     pub implements: Vec<String>,
     /// Locally declared types, fields, functions and events.
     pub members: Vec<Member>,
+    /// Lexical source fragment within the package.
+    #[serde(skip)]
+    pub(crate) scope: usize,
     /// Original source position.
     #[serde(skip)]
     pub span: Span,
@@ -92,6 +98,9 @@ pub enum DeclarationKind {
 /// An imported declaration from an exact-version package.
 #[derive(Debug, Clone, Serialize)]
 pub struct Use {
+    /// Lexical source fragment within the package.
+    #[serde(skip)]
+    pub(crate) scope: usize,
     /// Destination local name.
     pub alias: String,
     /// Exact nominal package identity.

@@ -1,0 +1,7 @@
+record color {
+    r: f32,
+    g: f32,
+    b: f32,
+}
+enum sensor-status { disabled, active, error }
+enum sensor-error { unavailable, read-failed }

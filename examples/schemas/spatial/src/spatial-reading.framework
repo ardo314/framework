@@ -1,5 +1,4 @@
-package examples:spatial@1.0.0;
-use examples:geometry@1.0.0{position3, rotation-vector3};
+use geometry.{position3, rotation-vector3};
 
 component sample {
     frame: string,
