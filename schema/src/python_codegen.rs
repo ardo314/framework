@@ -65,7 +65,11 @@ pub fn generate_python(packages: &CompiledPackages) -> String {
             );
             for (name, mapped) in &names {
                 paths.insert(
-                    format!("{}/{name}", declaration.id),
+                    if declaration.kind == DeclarationKind::Type {
+                        declaration.id.clone()
+                    } else {
+                        format!("{}/{name}", declaration.id)
+                    },
                     format!("{path}.{mapped}"),
                 );
             }
@@ -197,11 +201,7 @@ pub fn generate_python(packages: &CompiledPackages) -> String {
                         "{}".into()
                     }
                 };
-                registrations.push((
-                    format!("{path}.{name}"),
-                    format!("{}/{}", declaration.id, member.name),
-                    mapping,
-                ));
+                registrations.push((format!("{path}.{name}"), declaration.id.clone(), mapping));
             }
             if matches!(
                 declaration.kind,
@@ -266,6 +266,9 @@ pub fn generate_python(packages: &CompiledPackages) -> String {
             literal(&id)
         )
         .unwrap();
+    }
+    while output.ends_with("\n\n") {
+        output.pop();
     }
     output
 }

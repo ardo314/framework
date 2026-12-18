@@ -6,7 +6,7 @@ export async function runCallValues(sdk, cbor, bundle, fixtures) {
   const hex = data => [...data].map(b => b.toString(16).padStart(2, "0")).join("");
   const primitive = value => ({ kind: "primitive", value }), stream = value => ({ kind: "stream", value });
   const schemas = await sdk.Schemas.fromBundle(bundle), scope = new sdk.Scope(1n), codec = new sdk.CallValueCodec(schemas, scope), ordinary = new sdk.ValueCodec(schemas, scope);
-  const prefix = "test:typescript-call@1.0.0/values/", u64 = primitive("u64"), string = primitive("string"), handle = stream(u64);
+  const prefix = "test:typescript-call@1.0.0/", u64 = primitive("u64"), string = primitive("string"), handle = stream(u64);
   const named = value => ({ kind: "named", value: prefix + value });
   const cases = [], results = [];
   const describe = streams => streams.map(({ id, element }) => ({ id: id.toString(), element }));
@@ -41,7 +41,7 @@ export async function runCallValues(sdk, cbor, bundle, fixtures) {
   roundtrip(nested.streams[0].element, 16n, [16n]);
   // Value codecs enumerate occurrences. Invocation-wide uniqueness/ownership is a routing responsibility.
   roundtrip({ kind: "tuple", value: [handle, stream(string)] }, [7n, 7n], [7n, 7n]);
-  roundtrip(stream({ kind: "named", value: "test:sdk@1.0.0/values/count" }), 17n, [17n]);
+  roundtrip(stream({ kind: "named", value: "test:sdk@1.0.0/count" }), 17n, [17n]);
   roundtrip(stream({ kind: "behaviour-ref", value: "test:sdk@1.0.0/sensor" }), 18n, [18n]);
   roundtrip(stream({ kind: "service-ref", value: "test:sdk@1.0.0/worker" }), 19n, [19n]);
   roundtrip({ kind: "result", value: { ok: handle, error: null } }, new sdk.Result(false), []);

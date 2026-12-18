@@ -141,9 +141,10 @@ fn references_are_client_context_scoped_and_untrusted_values_are_bounded() {
 fn canonical_contracts_validate_inherited_calls_and_transitive_stream_rules() {
     let contract = serde_json::json!({"format":"framework-schema-ir-v0.1","package":"test:api@1.0.0","dependencies":[],"declarations":[
         {"id":"test:api@1.0.0/api","name":"api","kind":"interface","implements":[],"members":[
-            {"name":"chunks","kind":"alias","value":{"kind":"stream","value":{"kind":"primitive","value":"u64"}}},
-            {"name":"pull","kind":"function","parameters":[],"result":{"kind":"named","value":"test:api@1.0.0/api/chunks"}}
+
+            {"name":"pull","kind":"function","parameters":[],"result":{"kind":"named","value":"test:api@1.0.0/chunks"}}
         ]},
+        {"id":"test:api@1.0.0/chunks","name":"chunks","kind":"type","implements":[],"members":[{"name":"chunks","kind":"alias","value":{"kind":"stream","value":{"kind":"primitive","value":"u64"}}}]},
         {"id":"test:api@1.0.0/device","name":"device","kind":"behaviour","implements":["test:api@1.0.0/api"],"members":[]},
         {"id":"test:api@1.0.0/state","name":"state","kind":"component","implements":[],"members":[{"name":"count","kind":"field","value":{"kind":"primitive","value":"u64"}}]}
     ]});
@@ -158,15 +159,15 @@ fn canonical_contracts_validate_inherited_calls_and_transitive_stream_rules() {
         [&ValueType::Primitive("u64".into())]
     );
     let mut bad = contract.clone();
-    bad["declarations"][2]["members"][0]["value"] =
-        serde_json::json!({"kind":"named","value":"test:api@1.0.0/api/chunks"});
+    bad["declarations"][3]["members"][0]["value"] =
+        serde_json::json!({"kind":"named","value":"test:api@1.0.0/chunks"});
     assert!(load(&bad).is_err());
     let mut bad = contract.clone();
-    bad["declarations"][0]["members"][0]["value"] =
-        serde_json::json!({"kind":"named","value":"test:api@1.0.0/api/chunks"});
+    bad["declarations"][1]["members"][0]["value"] =
+        serde_json::json!({"kind":"named","value":"test:api@1.0.0/chunks"});
     assert!(load(&bad).is_err());
     let mut bad = contract.clone();
-    bad["declarations"][1]["members"] =
+    bad["declarations"][2]["members"] =
         serde_json::json!([{"name":"pull","kind":"function","parameters":[],"result":null}]);
     assert!(load(&bad).is_err());
     let mut bad = contract;

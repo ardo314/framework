@@ -1,6 +1,4 @@
-package framework:units@1.0.0;
+package examples:units@1.0.0;
 
-interface scalars {
-    type millimetres = f64;
-    type radians = f64;
-}
+type millimetres = f64;
+type radians = f64;

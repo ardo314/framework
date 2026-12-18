@@ -24,7 +24,7 @@ export async function runConformance(sdk, generated, url, token, handle, control
     const payload = Uint8Array.from({ length: 2 * 1024 * 1024 }, (_, i) => (i * 13 + Number(handle)) % 251);
     const entity = await hostWorld.createEntity(); entities.push(entity);
     const blob = await admitBlobUpload(sdk, options => hostWorld.blobs.uploadBytes(payload, options));
-    const asset = edition => new schema.values.Asset({ entity: world.entity(entity.id), content: new sdk.Blob(world.scope, blob.key), payload, edition });
+    const asset = edition => new schema.asset.Asset({ entity: world.entity(entity.id), content: new sdk.Blob(world.scope, blob.key), payload, edition });
     // A concrete registration and a running world do not implicitly confer readiness.
     await rejects(() => target.process(asset(0n)).result, sdk.RemoteError, "plugin_not_ready");
     await control("ready"); await until(async () => (await hostWorld.instances()).reports.every(r => r.status === sdk.PluginState.Ready));
@@ -32,7 +32,7 @@ export async function runConformance(sdk, generated, url, token, handle, control
     const state = await world.subscribeQuery({ filter: { entities: [world.entity(entity.id)] }, project: [schema.asset_state.Value, schema.verified.Value] }); feeds.push(state);
     check(state.current.rows[0].components.every(v => v === null));
     const observe = async edition => {
-      const event = await bounded(events.next()); check(!event.done && event.value.payload instanceof schema.values.Notice);
+      const event = await bounded(events.next()); check(!event.done && event.value.payload instanceof schema.notice.Notice);
       check(event.value.payload.edition === edition && event.value.payload.entity.id === entity.id && event.value.payload.content.scope === world.scope);
       while (true) {
         const change = await bounded(state.next()); check(!change.done);
@@ -52,7 +52,7 @@ export async function runConformance(sdk, generated, url, token, handle, control
       const scope = await bounded(call.streams());
       if (admission) await rejects(() => world.instances(), sdk.BusyError);
       const result = await bounded(call.result);
-      check(result instanceof schema.values.Output && result.asset instanceof schema.values.Asset && result.updates instanceof sdk.Stream);
+      check(result instanceof schema.output.Output && result.asset instanceof schema.asset.Asset && result.updates instanceof sdk.Stream);
       check(result.asset.entity.scope === world.scope && result.asset.entity.id === entity.id && result.asset.content.scope === world.scope);
       check(result.asset.edition === expected.edition && result.asset.payload.length === expected.payload.length && result.asset.payload.every((v, i) => v === expected.payload[i]));
       return { scope, result };
@@ -108,14 +108,14 @@ export async function runConformance(sdk, generated, url, token, handle, control
     // Exceed the lifetime scope count with successive complete calls to prove capacity is released.
     const small = Uint8Array.of(3,5,8), smallBlob = await admitBlobUpload(sdk, options => hostWorld.blobs.uploadBytes(small, options));
     for (let n = 0n; n < 36n; n++) {
-      const value = new schema.values.Asset({ entity: world.entity(entity.id), content: new sdk.Blob(world.scope, smallBlob.key), payload: small, edition: 100n + n });
+      const value = new schema.asset.Asset({ entity: world.entity(entity.id), content: new sdk.Blob(world.scope, smallBlob.key), payload: small, edition: 100n + n });
       const { scope, result } = await output(target.process(value), value); await consume(scope, result.updates, value.edition); await observe(value.edition);
       const status = await control("counts"); check(status.failures.length === 0 && status.tasks === 0);
     }
     // Local byte limits reject a large call before any state mutation or event publication.
     const limited = await sdk.Client.connect(url, token, { capabilities: [0,5], maxBulkBytes: 1024 * 1024, maxBlobBytes: 0n }); clients.push(limited);
     const limitWorld = await limited.world(handle), beforeCalls = (await control("counts")).calls;
-    const limitedValue = new schema.values.Asset({ entity: limitWorld.entity(entity.id), content: new sdk.Blob(limitWorld.scope, blob.key), payload, edition: 999n });
+    const limitedValue = new schema.asset.Asset({ entity: limitWorld.entity(entity.id), content: new sdk.Blob(limitWorld.scope, blob.key), payload, edition: 999n });
     await rejects(() => new schema.worker.Client(limitWorld).process(limitedValue).result, sdk.ValueError);
     check((await control("counts")).calls === beforeCalls && (await schema.asset_state.Value.get(world, world.entity(entity.id))).value.edition === 135n);
     await events.close(); await state.close();

@@ -44,7 +44,7 @@ export async function runComponentAdapters(sdk, generated, clone, stale, url, to
     await references.set(world, a);
     const restored = await References.get(world, a);
     check(restored.value instanceof References && restored.value.owner.scope === world.scope && restored.value.owner.id === b.id);
-    const Wrapped = schema.wrapped.Value, Count = live.values.Count;
+    const Wrapped = schema.wrapped.Value, Count = live.count.Count;
     await new Wrapped({ value: new Count({ value: 9007199254740993n }), owner: b }).set(world, a);
     const wrapped = (await world.query({ filter: { entities: [a] }, project: [Wrapped] })).rows[0].components[0];
     check(wrapped instanceof Wrapped && wrapped.value instanceof Count && wrapped.value.value === 9007199254740993n && wrapped.owner.scope === world.scope);
@@ -60,11 +60,11 @@ export async function runComponentAdapters(sdk, generated, clone, stale, url, to
       () => world.setComponent(a, Counter, new CopiedCounter({ value: 1n })),
       () => world.setComponent(a, Counter, new schema.counter_copy.Value({ value: 1n })),
       () => world.setComponent(a, Counter, { value: 1n }),
-      () => world.getComponent(a, live.values.Count), () => world.query({ project: [live.values.Count] }),
+      () => world.getComponent(a, live.count.Count), () => world.query({ project: [live.count.Count] }),
       () => Counter.query(world, { project: [Label] }), () => Counter.query(world, null),
       () => Counter.get(world, other.entity(a.id)), () => Counter.remove(world, other.entity(a.id)),
       () => new References({ owner: other.entity(b.id), content: references.content }).set(world, a),
-      () => new Wrapped({ value: new clone.test_sdk_v1_0_0.values.Count({ value: 1n }), owner: b }).set(world, a),
+      () => new Wrapped({ value: new clone.test_sdk_v1_0_0.count.Count({ value: 1n }), owner: b }).set(world, a),
     ]) await rejects(action, sdk.ValueError);
     const beforeRefresh = await Counter.get(world, a), scope = world.scope;
     await world.refreshSchemas(); await new Counter({ value: 9n }).set(world, a, beforeRefresh.revision);

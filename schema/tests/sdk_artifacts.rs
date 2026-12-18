@@ -44,6 +44,24 @@ const GEOMETRY_SOURCES: &[&str] = &[
 ];
 
 #[test]
+fn camera_example_has_current_python_bindings_and_exact_dependency() {
+    let camera = framework_schema::SchemaSource {
+        name: "camera.framework",
+        text: include_str!("../../examples/schemas/camera.framework"),
+    };
+    let zivid = framework_schema::SchemaSource {
+        name: "zivid.framework",
+        text: include_str!("../../examples/schemas/zivid.framework"),
+    };
+    assert!(framework_schema::compile_packages(std::slice::from_ref(&zivid)).is_err());
+    let packages = framework_schema::compile_packages(&[camera, zivid]).unwrap();
+    assert_eq!(
+        framework_schema::generate_python(&packages),
+        include_str!("../../examples/zivid_plugin/src/zivid_plugin/bindings.py")
+    );
+}
+
+#[test]
 fn standard_geometry_example_uses_exact_linked_generated_bindings() {
     let sources: Vec<_> = GEOMETRY_SOURCES
         .iter()

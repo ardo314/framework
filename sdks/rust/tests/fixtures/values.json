@@ -2,9 +2,42 @@
   "format": "framework-schema-bundle-v0.1",
   "packages": [
     {
-      "fingerprint": "sha256:6eb39eb41e79b84932aa7ec5f19d28a652140bc148b3aff736abbe73feb3c4eb",
+      "fingerprint": "sha256:9a45bd8bdb040ee5777a56e834da9be8067036f90684718e7388e889a504af29",
       "schema": {
         "declarations": [
+          {
+            "id": "t:e@1.0.0/access",
+            "implements": [],
+            "kind": "type",
+            "members": [
+              {
+                "cases": [
+                  "z",
+                  "a",
+                  "m"
+                ],
+                "kind": "flags",
+                "name": "access"
+              }
+            ],
+            "name": "access"
+          },
+          {
+            "id": "t:e@1.0.0/count",
+            "implements": [],
+            "kind": "type",
+            "members": [
+              {
+                "kind": "alias",
+                "name": "count",
+                "value": {
+                  "kind": "primitive",
+                  "value": "u64"
+                }
+              }
+            ],
+            "name": "count"
+          },
           {
             "id": "t:e@1.0.0/device",
             "implements": [
@@ -13,6 +46,22 @@
             "kind": "behaviour",
             "members": [],
             "name": "device"
+          },
+          {
+            "id": "t:e@1.0.0/mode",
+            "implements": [],
+            "kind": "type",
+            "members": [
+              {
+                "cases": [
+                  "off",
+                  "on"
+                ],
+                "kind": "enum",
+                "name": "mode"
+              }
+            ],
+            "name": "mode"
           },
           {
             "id": "t:e@1.0.0/ordered",
@@ -53,42 +102,10 @@
             "name": "other-worker"
           },
           {
-            "id": "t:e@1.0.0/sensor",
+            "id": "t:e@1.0.0/pair",
             "implements": [],
-            "kind": "interface",
-            "members": [],
-            "name": "sensor"
-          },
-          {
-            "id": "t:e@1.0.0/types",
-            "implements": [],
-            "kind": "interface",
+            "kind": "type",
             "members": [
-              {
-                "cases": [
-                  "z",
-                  "a",
-                  "m"
-                ],
-                "kind": "flags",
-                "name": "access"
-              },
-              {
-                "kind": "alias",
-                "name": "count",
-                "value": {
-                  "kind": "primitive",
-                  "value": "u64"
-                }
-              },
-              {
-                "cases": [
-                  "off",
-                  "on"
-                ],
-                "kind": "enum",
-                "name": "mode"
-              },
               {
                 "fields": [
                   {
@@ -108,7 +125,15 @@
                 ],
                 "kind": "record",
                 "name": "pair"
-              },
+              }
+            ],
+            "name": "pair"
+          },
+          {
+            "id": "t:e@1.0.0/payload",
+            "implements": [],
+            "kind": "type",
+            "members": [
               {
                 "cases": [
                   {
@@ -127,7 +152,14 @@
                 "name": "payload"
               }
             ],
-            "name": "types"
+            "name": "payload"
+          },
+          {
+            "id": "t:e@1.0.0/sensor",
+            "implements": [],
+            "kind": "interface",
+            "members": [],
+            "name": "sensor"
           },
           {
             "id": "t:e@1.0.0/vectors",
@@ -368,7 +400,7 @@
                 "name": "mode",
                 "value": {
                   "kind": "named",
-                  "value": "t:e@1.0.0/types/mode"
+                  "value": "t:e@1.0.0/mode"
                 }
               },
               {
@@ -376,7 +408,7 @@
                 "name": "access",
                 "value": {
                   "kind": "named",
-                  "value": "t:e@1.0.0/types/access"
+                  "value": "t:e@1.0.0/access"
                 }
               },
               {
@@ -384,7 +416,7 @@
                 "name": "payload",
                 "value": {
                   "kind": "named",
-                  "value": "t:e@1.0.0/types/payload"
+                  "value": "t:e@1.0.0/payload"
                 }
               },
               {
@@ -392,7 +424,7 @@
                 "name": "pair",
                 "value": {
                   "kind": "named",
-                  "value": "t:e@1.0.0/types/pair"
+                  "value": "t:e@1.0.0/pair"
                 }
               },
               {
@@ -400,7 +432,7 @@
                 "name": "count",
                 "value": {
                   "kind": "named",
-                  "value": "t:e@1.0.0/types/count"
+                  "value": "t:e@1.0.0/count"
                 }
               },
               {

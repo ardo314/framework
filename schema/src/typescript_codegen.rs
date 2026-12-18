@@ -71,7 +71,11 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
             );
             for (name, mapped) in &names {
                 paths.insert(
-                    format!("{}/{name}", declaration.id),
+                    if declaration.kind == DeclarationKind::Type {
+                        declaration.id.clone()
+                    } else {
+                        format!("{}/{name}", declaration.id)
+                    },
                     format!("{path}.{mapped}"),
                 );
             }
@@ -196,7 +200,7 @@ pub fn generate_typescript(packages: &CompiledPackages) -> String {
                 emit_class(
                     &mut output,
                     name,
-                    &format!("{}/{}", declaration.id, member.name),
+                    &declaration.id,
                     package.fingerprint(),
                     &properties,
                     false,
@@ -496,13 +500,7 @@ fn method_streaming(
         match ty {
             ValueType::Stream(_) => return true,
             ValueType::Named(id) if seen.insert(id) => {
-                let (owner, name) = id.rsplit_once('/').expect("compiled named identity");
-                let definition = &graph[owner]
-                    .members
-                    .iter()
-                    .find(|m| m.name == name)
-                    .expect("compiled named member")
-                    .definition;
+                let definition = &graph[id].members[0].definition;
                 match definition {
                     MemberKind::Alias { value } => pending.push(value),
                     MemberKind::Record { fields } => {

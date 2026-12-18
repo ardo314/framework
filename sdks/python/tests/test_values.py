@@ -68,12 +68,12 @@ class ValuesTests(unittest.TestCase):
 
     def test_nominal_identity_and_schema_copies(self):
         definition = {"name": "count", "kind": "alias", "value": {"kind": "primitive", "value": "u64"}}
-        registry = schemas([{"id": "t:p@1.0.0/types", "name": "types", "kind": "interface",
+        registry = schemas([{"id": "t:p@1.0.0/count", "name": "count", "kind": "type",
                              "implements": [], "members": [definition]}])
         codec = ValueCodec(registry, self.scope)
-        ty = {"kind": "named", "value": "t:p@1.0.0/types/count"}
+        ty = {"kind": "named", "value": "t:p@1.0.0/count"}
         self.assertEqual(codec.decode(ty, b"\x07"), Named(ty["value"], 7))
-        for value in (7, Named("t:p@2.0.0/types/count", 7)):
+        for value in (7, Named("t:p@2.0.0/count", 7)):
             with self.assertRaises(ValueError):
                 codec.encode(ty, value)
         registry.packages["t:p@1.0.0"]["declarations"].clear()

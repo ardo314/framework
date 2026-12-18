@@ -74,9 +74,9 @@ async def read_counter(world, entity):
 ```
 
 Each package has a namespace (`test_sdk_v1_0_0`), with declaration namespaces
-(`counter`, `values`) and exact `TYPE_ID`/`PACKAGE_FINGERPRINT` metadata. Components
+(`counter`, `point`) and exact `TYPE_ID`/`PACKAGE_FINGERPRINT` metadata. Components
 have a `Value` dataclass; named definitions have PascalCase dataclasses such as
-`schema.values.Point(x=1.0, y=2.0)`. Classes are frozen and fields are keyword-only.
+`schema.point.Point(x=1.0, y=2.0)`. Classes are frozen and fields are keyword-only.
 Fields use snake_case; Python keywords append `_`. Collisions with adapter methods
 receive numeric suffixes (`get` becomes `get_2`). Natural names are reserved before
 suffixes are assigned. Package namespace collisions and coexisting exact versions

@@ -21,12 +21,22 @@ async def retry_blob_read(action):
 async def retry_blob_busy(action):
     # Checkpoints can briefly reserve blob storage. Retry only explicit 429
     # rejections in test setup, never ambiguous failures or surrounding calls.
+    return await _retry_http(action, (429,))
+
+
+async def upload_fixture_blob(world, payload: bytes):
+    # This fixture PUT is content-addressed and idempotent. A lost response
+    # may mean it succeeded, so retry the same bytes in the same world.
+    return await _retry_http(lambda: world.blobs.upload_bytes(payload), (0, 429))
+
+
+async def _retry_http(action, statuses):
     deadline = asyncio.get_running_loop().time() + 5
     while True:
         try:
             return await action()
         except HttpError as error:
-            if error.status != 429 or asyncio.get_running_loop().time() >= deadline:
+            if error.status not in statuses or asyncio.get_running_loop().time() >= deadline:
                 raise
             await asyncio.sleep(.01)
 
@@ -42,6 +52,27 @@ async def read_chunks(world, blob):
 
 
 class BlobReadRetryTests(unittest.IsolatedAsyncioTestCase):
+    async def test_fixture_put_retries_lost_response_with_identical_content_only(self):
+        payload = b"fixture data"
+        for status in (0, 429, 403, 500):
+            attempts = []
+
+            async def upload(data):
+                attempts.append(data)
+                if len(attempts) == 1:
+                    raise HttpError(status, "fixture failure")
+                return "blob"
+
+            world = SimpleNamespace(blobs=SimpleNamespace(upload_bytes=upload))
+            if status in (0, 429):
+                self.assertEqual(await upload_fixture_blob(world, payload), "blob")
+                self.assertEqual(attempts, [payload, payload])
+            else:
+                with self.assertRaises(HttpError) as error:
+                    await upload_fixture_blob(world, payload)
+                self.assertEqual(error.exception.status, status)
+                self.assertEqual(attempts, [payload])
+
     async def test_upload_setup_retries_only_explicit_busy_rejections(self):
         for failure in (HttpError(429, "busy"), HttpError(403, "forbidden"),
                         HttpError(500, "failed"), ConnectionError("lost response")):

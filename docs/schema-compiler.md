@@ -25,18 +25,14 @@ One UTF-8 input contains one exact-version package, followed by declarations:
 ```wit
 package example:sensors@1.0.0;
 
-interface types {
-    record reading { value: f64, }
-    enum failure { unavailable, read-failed }
-}
+record reading { value: f64, }
+enum failure { unavailable, read-failed }
 interface sensor {
-    use types.{reading, failure};
     read: func() -> result<reading, failure>;
     samples: func() -> stream<reading>;
     changed: event<reading>;
 }
 component last-reading {
-    use types.{reading};
     reading: reading,
 }
 behaviour simulated-sensor implements sensor;
@@ -50,10 +46,10 @@ letter and then contains lowercase ASCII letters or digits. Versions use exact
 SemVer, including optional prerelease and build metadata. Whitespace, line comments
 and nested block comments are accepted. Declarations may refer forward to types.
 
-Interfaces contain records, enums, flags, variants, aliases, functions, events and
-local imports. Components contain fields and local imports. Behaviours and services
-contain functions, events and local imports, and may implement multiple interfaces.
-Interfaces may also implement multiple interfaces. Systems and relationships are
+Records, enums, flags, variants and type aliases are package-level declarations.
+Interfaces contain functions and events. Behaviours and services contain functions
+and events and can implement multiple interfaces. Interfaces can also implement
+multiple interfaces. Components contain fields. Systems and relationships are
 empty declarations in this slice. Empty declaration bodies or `;` are accepted.
 
 Records, components, function parameters, enum/flags cases and variant cases use
@@ -77,13 +73,12 @@ semicolons. Record/enum/flags/variant definitions end with their closing brace.
 | Binary content | `blob` |
 | Ongoing sequence | `stream<T>` in function signatures |
 
-`T` may name a locally declared value type or one imported with
-`use interface-name.{type-name as local-name};`. The alias is optional. Only named
-value types declared directly in the source interface can be imported; this slice
-does not re-export imported names. Component field names are independent of imported
-type names. Top-level component types are not currently usable as ordinary value
-types. Callable reference targets must be the appropriate concrete executable kind
-or an interface; names resolve within this package.
+`T` may name a package-level value declaration or one imported at package scope with
+`use namespace:package@version{type-name as local-name};`. The alias is optional.
+The same import syntax works for interfaces and other declarations. Import aliases
+are lexical and cannot be re-exported. Component field names are independent of
+package declaration names. Callable reference targets must be the appropriate
+concrete executable kind or an interface.
 
 ## Validation and reflection
 
@@ -103,10 +98,10 @@ records, aliases, lists, options, tuples and results. Event payload size is not
 enforced by this compiler; delivery bounds belong to communication implementation.
 
 Named value types and implemented interfaces resolve to nominal IDs:
-`namespace:package@version/declaration/type` and
+`namespace:package@version/type` and
 `namespace:package@version/interface`, respectively. The reflection artifact records
 direct interface contracts; consumers can compute transitive closure. Declarations,
-interface members, imports and direct contracts are sorted deterministically.
+interface members and direct contracts are sorted deterministically.
 Component/record field order and enum/flags/variant case order are preserved.
 Source positions are available in diagnostics and the in-memory model, but excluded
 from artifact JSON.

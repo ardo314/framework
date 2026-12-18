@@ -1,5 +1,5 @@
 use generated::__framework::{self as fw, Event, SchemaType};
-use generated::test_bindings_v1_0_0::{recorder, sensor, sensor_base, simulated, state, values};
+use generated::test_bindings_v1_0_0::{distance, features, handle, mode, names, payload, point, readings, recorder, scalars, sensor, sensor_base, simulated, state};
 
 pub struct TestHost;
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,14 +28,14 @@ impl sensor_base::Calls<TestHost, usize> for Plugin {
     }
 }
 impl sensor::Calls<TestHost, usize> for Plugin {
-    async fn read(context: usize) -> Result<Result<values::Point, String>, &'static str> {
+    async fn read(context: usize) -> Result<Result<point::Point, String>, &'static str> {
         if context == 0 {
             return Err("unavailable");
         }
         if context == 1 {
             return Ok(Err("disabled".into()));
         }
-        Ok(Ok(values::Point {
+        Ok(Ok(point::Point {
             x: context as f64,
             y: 1.0,
         }))
@@ -43,10 +43,10 @@ impl sensor::Calls<TestHost, usize> for Plugin {
     async fn colors(
         _: usize,
         input: std::vec::IntoIter<String>,
-    ) -> Result<values::Readings<TestHost>, &'static str> {
-        Ok(values::Readings(
+    ) -> Result<readings::Readings<TestHost>, &'static str> {
+        Ok(readings::Readings(
             input
-                .map(|text| values::Point {
+                .map(|text| point::Point {
                     x: text.len() as f64,
                     y: 0.0,
                 })
@@ -88,11 +88,11 @@ fn ready<F: std::future::Future>(future: F) -> F::Output {
 #[test]
 fn nominal_values_and_metadata() {
     assert_eq!(
-        values::Distance::TYPE_ID,
-        "test:bindings@1.0.0/values/distance"
+        distance::Distance::TYPE_ID,
+        "test:bindings@1.0.0/distance"
     );
-    assert_ne!(values::Distance::TYPE_ID, values::Point::TYPE_ID);
-    let scalar = values::Scalars {
+    assert_ne!(distance::Distance::TYPE_ID, point::Point::TYPE_ID);
+    let scalar = scalars::Scalars {
         boolean: true,
         a: 1,
         b: 2,
@@ -115,15 +115,15 @@ fn nominal_values_and_metadata() {
         unit: Ok(()),
     };
     assert_eq!(scalar.clone(), scalar);
-    let mode = values::Mode::Self3;
-    assert_eq!(mode, values::Mode::Self3);
-    let flags = values::Features {
+    let mode = mode::Mode::Self3;
+    assert_eq!(mode, mode::Mode::Self3);
+    let flags = features::Features {
         read: true,
         r#type: true,
         ..Default::default()
     };
     assert!(flags.read && flags.r#type && !flags.write && !flags.self_);
-    let point = values::Payload::Sample(values::Point { x: 1.0, y: 2.0 });
+    let point = payload::Payload::Sample(point::Point { x: 1.0, y: 2.0 });
     assert_eq!(point.clone(), point);
 }
 
@@ -145,10 +145,10 @@ fn references_preserve_world_and_concrete_target_through_inherited_upcasts() {
         concrete: recorder::Type::TYPE_ID,
     });
     let value = state::Value::<TestHost> {
-        position: values::Point { x: 1.0, y: 2.0 },
-        distance: values::Distance(4.0),
-        names: values::Names(vec!["a".into()]),
-        handle: values::Handle {
+        position: point::Point { x: 1.0, y: 2.0 },
+        distance: distance::Distance(4.0),
+        names: names::Names(vec!["a".into()]),
+        handle: handle::Handle {
             target: fw::EntityRef::new((4, 8)),
         },
         entity: fw::EntityRef::new((4, 8)),
@@ -204,7 +204,7 @@ fn stateless_functions_keep_framework_and_domain_errors_distinct() {
     .unwrap();
     assert_eq!(stream.0.collect::<Vec<_>>()[0].x, 3.0);
     let payload: <sensor::events::Changed as Event<TestHost>>::Payload =
-        values::Point { x: 4.0, y: 5.0 };
+        point::Point { x: 4.0, y: 5.0 };
     assert_eq!(payload.y, 5.0);
     let entity: <sensor::events::EntitySeen as Event<TestHost>>::Payload =
         fw::EntityRef::new((4, 8));

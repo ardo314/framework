@@ -29,7 +29,7 @@ await registerStreaming(world, schema.worker.CONTRACT, {
     }
     if (offset !== verified.payload.length) throw Error("blob size mismatch");
     await publish(schema.worker.Events.Committed.source(context.world, schema.worker.TYPE_ID),
-      new schema.values.Notice({ entity: verified.entity, content: verified.content, edition: verified.edition }));
+      new schema.notice.Notice({ entity: verified.entity, content: verified.content, edition: verified.edition }));
     const updates = new Stream(1n);
     const task = (async () => {
       const sender = await context.streams.sender(updates);
@@ -43,7 +43,7 @@ await registerStreaming(world, schema.worker.CONTRACT, {
       if (!context.signal.aborted && !(error instanceof StreamError && context.streams.reason !== undefined)) failures.push(String(error));
     });
     tasks.add(task); void task.finally(() => tasks.delete(task));
-    return new schema.values.Output({ asset: verified, updates });
+    return new schema.output.Output({ asset: verified, updates });
   },
 });
 // Registration deliberately does not report readiness. The parent must request it explicitly.

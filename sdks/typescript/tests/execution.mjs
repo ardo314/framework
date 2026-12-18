@@ -22,12 +22,12 @@ export async function runInvocation(sdk, generated, url, token, handle) {
     const fixture = new schema.fixture_worker.Client(world), node = new schema.node_worker.Client(world);
     check(await fixture.read() === 42n && await node.read() === 41n);
     check(await world.callable(EXEC + "fixture-worker").call("sum", [3n, 4n]) === 7n);
-    const value = new schema.values.Reading({ value: 9007199254740993n, owner: entity });
+    const value = new schema.reading.Reading({ value: 9007199254740993n, owner: entity });
     const rustEcho = await fixture.echo(value), nodeEcho = await node.echo(value);
-    check(rustEcho instanceof schema.values.Reading && rustEcho.owner.scope === world.scope && rustEcho.value === value.value);
-    check(nodeEcho instanceof schema.values.Reading && nodeEcho.value === value.value + 1n);
-    const count = await fixture.alias(new schema.values.Count({ value: (1n << 64n) - 1n }));
-    check(count instanceof schema.values.Count && count.value === (1n << 64n) - 1n);
+    check(rustEcho instanceof schema.reading.Reading && rustEcho.owner.scope === world.scope && rustEcho.value === value.value);
+    check(nodeEcho instanceof schema.reading.Reading && nodeEcho.value === value.value + 1n);
+    const count = await fixture.alias(new schema.count.Count({ value: (1n << 64n) - 1n }));
+    check(count instanceof schema.count.Count && count.value === (1n << 64n) - 1n);
     check((await fixture.domain()).ok === false && (await node.domain()).value === "node-domain");
     check(await node.unit() === undefined);
     check(await node.nested() === 85n, "Node/fixture/nested Node dispatch must keep reading");

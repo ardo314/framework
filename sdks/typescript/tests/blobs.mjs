@@ -3,24 +3,25 @@ export async function runBlobs(sdk, generated, url, token, handle) {
   let checks = 0;
   const check = (v, message = "blob acceptance failed") => { checks++; if (!v) throw Error(message); };
   const rejects = async (action, type, status) => { try { await action(); } catch (error) {
-    check(error instanceof type, `expected ${type.name}, got ${error}`); if (status !== undefined) check(error.status === status); return;
+    check(error instanceof type, `expected ${type.name}, got ${error}${error instanceof sdk.HttpError ? ` (HTTP ${error.status})` : ""}`); if (status !== undefined) check(error.status === status); return;
   } throw Error(`expected ${type.name}`); };
   const clients = [], controller = new AbortController();
   const hash = async data => new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(data).buffer));
   const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
-  const retryRead = async action => {
+  const retryBusy = async action => {
     const deadline = performance.now() + 5000;
     while (true) {
       try { return await action(); }
       catch (error) {
-        // Checkpoints can reserve blob storage. Retry only immutable reads.
+        // Checkpoints can reserve blob storage. Callers must supply a safe,
+        // repeatable fixture action and recreate any consumed iterator.
         if (!(error instanceof sdk.HttpError && error.status === 429) || performance.now() >= deadline) throw error;
         await new Promise(resolve => setTimeout(resolve, 10));
       }
     }
   };
-  const readRange = (view, ...args) => retryRead(() => view.blobs.readRange(...args));
-  const consume = create => retryRead(async () => { const result = []; for await (const chunk of create()) result.push(chunk); return result; });
+  const readRange = (view, ...args) => retryBusy(() => view.blobs.readRange(...args));
+  const consume = create => retryBusy(async () => { const result = []; for await (const chunk of create()) result.push(chunk); return result; });
   try {
     const client = await sdk.Client.connect(url, token, { capabilities: [0, 1], maxTransfers: 2 }); clients.push(client);
     const world = await client.world(handle), other = await client.world(handle === 1n ? 2n : 1n);
@@ -66,9 +67,11 @@ export async function runBlobs(sdk, generated, url, token, handle) {
       }
     } };
     async function* wrong() { yield Uint8Array.of(1, 2, 3); }
-    await rejects(() => world.blobs.upload(wrong(), { length: 3n, sha256: new Uint8Array(32) }), sdk.ValueError); await idle();
+    // Neither malformed fixture can commit content. A checkpoint's temporary
+    // admission rejection must not mask the client-side validation assertion.
+    await rejects(() => retryBusy(() => world.blobs.upload(wrong(), { length: 3n, sha256: new Uint8Array(32) })), sdk.ValueError); await idle();
     async function* oversized() { yield new Uint8Array(65537); }
-    await rejects(() => world.blobs.upload(oversized(), { length: 65537n, sha256: new Uint8Array(32) }), sdk.ValueError); await idle();
+    await rejects(() => retryBusy(() => world.blobs.upload(oversized(), { length: 65537n, sha256: new Uint8Array(32) })), sdk.ValueError); await idle();
     let started = false, returned = false;
     const stalled = { [Symbol.asyncIterator]() { return this; }, next() { started = true; return new Promise(() => {}); }, async return() { returned = true; return { done: true }; } };
     const cancelled = world.blobs.upload(stalled, { length: 1n, sha256: new Uint8Array(32), signal: controller.signal }); void cancelled.catch(() => {});
@@ -78,7 +81,7 @@ export async function runBlobs(sdk, generated, url, token, handle) {
     const disconnected = abandonedWorld.blobs.upload(stalled, { length: 1n, sha256: new Uint8Array(32) }); void disconnected.catch(() => {});
     while (!started) await new Promise(resolve => setTimeout(resolve, 0)); abandonedClient.close(); await rejects(() => disconnected, sdk.ClosedError); await idle();
     // Early iteration return performs no speculative next range request or retained HTTP I/O.
-    let iterator; const first = await retryRead(async () => { iterator = world.blobs.read(blob); return await iterator.next(); }); check(!first.done); check((await iterator.return()).done); await idle();
+    let iterator; const first = await retryBusy(async () => { iterator = world.blobs.read(blob); return await iterator.next(); }); check(!first.done); check((await iterator.return()).done); await idle();
     await world.deleteEntity(entity);
     return { checks };
   } finally { controller.abort(); clients.forEach(c => c.close()); }

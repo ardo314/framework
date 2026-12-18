@@ -176,7 +176,7 @@ fn disconnect_preserves_declarations_data_and_references_and_reconnect_restores_
         (
             "history".into(),
             Value::named(
-                format!("{PREFIX}/values/history"),
+                format!("{PREFIX}/history"),
                 Value::Record(std::collections::BTreeMap::from([(
                     "entities".into(),
                     Value::List(vec![]),

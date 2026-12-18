@@ -42,7 +42,7 @@ assert_eq!(codec.decode_component(&component, &encoded)?, value);
 # }
 ```
 
-`encode`/`decode` accept a compiler `ValueType`, including named interface value types,
+`encode`/`decode` accept a compiler `ValueType`, including package-level named value types,
 function parameter/result types and event payload types. `encode_component` and
 `decode_component` use the installed component's fields. Streams have no inline value
 encoding; their protocol handles belong to #15. Release borrowed world access before

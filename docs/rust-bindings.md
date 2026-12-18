@@ -26,9 +26,9 @@ pub mod generated {
 ## Modules and nominal identity
 
 Each exact package version gets its own module, for example
-`robotics_sensors_v1_0_0`. Each schema declaration has a nested snake-case module.
+`examples_sensors_v1_0_0`. Each schema declaration has a nested snake-case module.
 Interfaces, behaviours, services, systems and relationships expose a `Type` marker;
-components expose a `Value` struct. Named interface values use UpperCamelCase.
+components expose a `Value` struct. Package-level named values use UpperCamelCase within their declaration modules, for example `color::Color`.
 
 Every marker, component, named value and event marker implements the generated
 `__framework::SchemaType` contract. Its inherent `TYPE_ID` is the exact nominal

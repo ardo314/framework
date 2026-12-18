@@ -8,7 +8,6 @@ pub(crate) fn validate(schema: &mut Schema) -> Result<(), Diagnostic> {
 
 pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
     let mut declarations = BTreeMap::new();
-    let mut types = BTreeMap::new();
     for declaration in schemas.iter().flat_map(|schema| &schema.declarations) {
         if declarations
             .insert(
@@ -31,20 +30,17 @@ pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
                 ));
             }
             validate_placement(declaration, member)?;
-            if is_type(&member.definition) {
-                if reserved_type(&member.name) {
-                    return Err(Diagnostic::new(
-                        member.span,
-                        format!("reserved type name `{}`", member.name),
-                    ));
-                }
-                types.insert(format!("{}/{}", declaration.id, member.name), member.span);
+            if is_type(&member.definition) && reserved_type(&member.name) {
+                return Err(Diagnostic::new(
+                    member.span,
+                    format!("reserved type name `{}`", member.name),
+                ));
             }
         }
         if matches!(
             declaration.kind,
             DeclarationKind::System | DeclarationKind::Relationship
-        ) && (!declaration.members.is_empty() || !declaration.uses.is_empty())
+        ) && !declaration.members.is_empty()
         {
             return Err(Diagnostic::new(
                 declaration.span,
@@ -54,9 +50,32 @@ pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
     }
 
     for schema in schemas.iter_mut() {
+        let mut scope = BTreeMap::new();
+        for declaration in &schema.declarations {
+            scope.insert(declaration.name.clone(), declaration.id.clone());
+        }
+        for import in &schema.imports {
+            if reserved_type(&import.alias) || scope.contains_key(&import.alias) {
+                return Err(Diagnostic::new(
+                    import.span,
+                    format!(
+                        "import alias `{}` conflicts with an existing or reserved name",
+                        import.alias
+                    ),
+                ));
+            }
+            let target = format!("{}/{}", import.package, import.name);
+            if !declarations.contains_key(&target) {
+                return Err(Diagnostic::new(
+                    import.span,
+                    format!("unknown imported declaration `{target}`"),
+                ));
+            }
+            scope.insert(import.alias.clone(), target);
+        }
         let context = ResolveContext {
-            package: &schema.package,
             declarations: &declarations,
+            scope: &scope,
         };
         for declaration in &mut schema.declarations {
             if !matches!(
@@ -93,56 +112,6 @@ pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
             }
             declaration.implements.sort();
 
-            let mut scope = BTreeMap::new();
-            // Component field names do not occupy the value-type namespace.
-            let mut occupied: BTreeSet<_> = declaration
-                .members
-                .iter()
-                .filter(|m| !matches!(m.definition, MemberKind::Field { .. }))
-                .map(|m| m.name.clone())
-                .collect();
-            for member in &declaration.members {
-                if is_type(&member.definition) {
-                    scope.insert(
-                        member.name.clone(),
-                        format!("{}/{}", declaration.id, member.name),
-                    );
-                }
-            }
-            for import in &declaration.uses {
-                if reserved_type(&import.alias) || !occupied.insert(import.alias.clone()) {
-                    return Err(Diagnostic::new(
-                        import.span,
-                        format!(
-                            "import alias `{}` conflicts with an existing or reserved name",
-                            import.alias
-                        ),
-                    ));
-                }
-                let Some((id, DeclarationKind::Interface)) = context.declaration(&import.interface)
-                else {
-                    let hint = if import.interface.contains(':') {
-                        " (supply cross-package dependencies using link)"
-                    } else {
-                        ""
-                    };
-                    return Err(Diagnostic::new(
-                        import.span,
-                        format!("unknown type interface `{}`{hint}", import.interface),
-                    ));
-                };
-                let target = format!("{id}/{}", import.name);
-                if !types.contains_key(&target) {
-                    return Err(Diagnostic::new(
-                        import.span,
-                        format!(
-                            "unknown imported value type `{}.{}`",
-                            import.interface, import.name
-                        ),
-                    ));
-                }
-                scope.insert(import.alias.clone(), target);
-            }
             for member in &mut declaration.members {
                 let span = member.span;
                 match &mut member.definition {
@@ -188,7 +157,6 @@ pub(crate) fn validate_all(schemas: &mut [Schema]) -> Result<(), Diagnostic> {
                     }
                 }
             }
-            declaration.uses.sort_by(|a, b| a.alias.cmp(&b.alias));
             if declaration.kind != DeclarationKind::Component {
                 declaration.members.sort_by(|a, b| a.name.cmp(&b.name));
             }
@@ -244,7 +212,11 @@ fn reserved_type(name: &str) -> bool {
 
 fn validate_placement(declaration: &Declaration, member: &Member) -> Result<(), Diagnostic> {
     let valid = match declaration.kind {
-        DeclarationKind::Interface => !matches!(member.definition, MemberKind::Field { .. }),
+        DeclarationKind::Type => is_type(&member.definition),
+        DeclarationKind::Interface => matches!(
+            member.definition,
+            MemberKind::Function { .. } | MemberKind::Event { .. }
+        ),
         DeclarationKind::Component => matches!(member.definition, MemberKind::Field { .. }),
         DeclarationKind::Behaviour | DeclarationKind::Service => matches!(
             member.definition,
@@ -282,8 +254,8 @@ type Declarations = BTreeMap<String, (String, DeclarationKind)>;
 type Scope = BTreeMap<String, String>;
 
 struct ResolveContext<'a> {
-    package: &'a str,
     declarations: &'a Declarations,
+    scope: &'a Scope,
 }
 
 impl ResolveContext<'_> {
@@ -291,7 +263,9 @@ impl ResolveContext<'_> {
         if name.contains(':') {
             self.declarations.get(name)
         } else {
-            self.declarations.get(&format!("{}/{name}", self.package))
+            self.scope
+                .get(name)
+                .and_then(|id| self.declarations.get(id))
         }
     }
 }
@@ -321,6 +295,12 @@ fn resolve(
         ValueType::Named(name) => {
             *name = scope
                 .get(name)
+                .filter(|id| {
+                    context
+                        .declarations
+                        .get(*id)
+                        .is_some_and(|(_, kind)| *kind == DeclarationKind::Type)
+                })
                 .ok_or_else(|| Diagnostic::new(span, format!("unknown value type `{name}`")))?
                 .clone();
         }
@@ -415,7 +395,7 @@ fn validate_type_graph(schemas: &[Schema]) -> Result<(), Diagnostic> {
     for declaration in schemas.iter().flat_map(|schema| &schema.declarations) {
         for member in &declaration.members {
             if is_type(&member.definition) {
-                let id = format!("{}/{}", declaration.id, member.name);
+                let id = declaration.id.clone();
                 let mut dependencies = BTreeSet::new();
                 let transient = inspect_types(values(member), &mut dependencies);
                 spans.insert(id.clone(), member.span);

@@ -80,14 +80,13 @@ fn inspect_streams<'a>(
                 pending.extend(ok.iter().chain(error).map(|v| v.as_ref()))
             }
             ValueType::Named(id) if visited.insert(id.as_str()) => {
-                let (owner, name) = id.rsplit_once('/').ok_or_else(ProtocolError::malformed)?;
-                let declaration = world.declaration(owner).ok_or_else(|| {
+                let declaration = world.declaration(id).ok_or_else(|| {
                     ProtocolError::new("schema_error", "named callable value missing")
                 })?;
                 let mut found = None;
                 for member in &declaration.members {
                     visit(&mut work, pending.len())?;
-                    if member.name == name {
+                    if member.name == declaration.name {
                         found = Some(&member.definition);
                         break;
                     }
@@ -139,7 +138,7 @@ mod tests {
     fn inherited_stream_signatures_expand_aliases_records_variants_and_nested_containers() {
         let packages = compile_packages(&[SchemaSource {
             name: "streams.framework",
-            text: "package test:streams@1.0.0; interface base { type chunks = stream<list<u8>>; record input { data: option<chunks>, count: u64 } variant output { done, numbers(stream<u16>) } duplex: func(input: input) -> result<output, string>; nested: func(data: list<stream<stream<u32>>>); plain: func() -> u64; } interface left implements base; interface right implements base; behaviour device implements left, right; service worker implements base;",
+            text: "package test:streams@1.0.0; type chunks = stream<list<u8>>;\nrecord input { data: option<chunks>, count: u64 }\nvariant output { done, numbers(stream<u16>) }\ninterface base {    duplex: func(input: input) -> result<output, string>; nested: func(data: list<stream<stream<u32>>>); plain: func() -> u64; } interface left implements base; interface right implements base; behaviour device implements left, right; service worker implements base;",
         }]).unwrap();
         let mut store = WorldStore::new().unwrap();
         let id = store.create_world().unwrap();

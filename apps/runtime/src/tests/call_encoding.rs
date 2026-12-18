@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 fn transient_call_handles_round_trip_nested_schema_values_without_widening_stored_value_codec() {
     let packages = compile_packages(&[SchemaSource {
         name: "call.framework",
-        text: "package test:call@1.0.0; interface types { type chunks = stream<list<u8>>; record input { data: option<chunks>, other: stream<stream<u64>>, target: entity-ref } }",
+        text: "package test:call@1.0.0; type chunks = stream<list<u8>>;\nrecord input { data: option<chunks>, other: stream<stream<u64>>, target: entity-ref }",
     }]).unwrap();
     let mut store = WorldStore::new().unwrap();
     let id = store.create_world().unwrap();
@@ -15,14 +15,14 @@ fn transient_call_handles_round_trip_nested_schema_values_without_widening_store
     let world = store.world_mut(id).unwrap();
     world.install_packages(&packages).unwrap();
     let entity = world.create_entity().unwrap();
-    let ty = ValueType::Named("test:call@1.0.0/types/input".into());
+    let ty = ValueType::Named("test:call@1.0.0/input".into());
     let value = Value::named(
-        "test:call@1.0.0/types/input",
+        "test:call@1.0.0/input",
         Value::Record(BTreeMap::from([
             (
                 "data".into(),
                 Value::Option(Some(Box::new(Value::named(
-                    "test:call@1.0.0/types/chunks",
+                    "test:call@1.0.0/chunks",
                     Value::U64(7),
                 )))),
             ),

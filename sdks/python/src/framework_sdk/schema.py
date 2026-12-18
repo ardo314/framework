@@ -41,7 +41,7 @@ class Schemas:
                 for declaration in schema["declarations"]:
                     type_id = cbor.text(declaration["id"])
                     cbor.text(declaration["name"])
-                    if declaration["kind"] not in ("component", "interface", "behaviour", "service", "system", "relationship"):
+                    if declaration["kind"] not in ("type", "component", "interface", "behaviour", "service", "system", "relationship"):
                         raise ValueError("unknown declaration kind")
                     for contract in cbor.array(declaration["implements"]):
                         cbor.text(contract)
@@ -49,6 +49,8 @@ class Schemas:
                     if type_id != package + "/" + declaration["name"] or type_id in self._declarations:
                         raise ValueError("invalid declaration identity")
                     self._declarations[type_id] = declaration
+                    if declaration["kind"] == "type" and (len(declaration["members"]) != 1 or declaration["members"][0]["name"] != declaration["name"] or declaration["implements"]):
+                        raise ValueError("invalid type declaration")
                     names = set()
                     for member in declaration["members"]:
                         name = cbor.text(member["name"])
@@ -56,8 +58,12 @@ class Schemas:
                             raise ValueError("duplicate member name")
                         names.add(name)
                         cbor.text(member["kind"])
+                        if declaration["kind"] == "type" and member["kind"] not in ("record", "alias", "enum", "flags", "variant"):
+                            raise ValueError("invalid type definition")
                         if member["kind"] in ("record", "alias", "enum", "flags", "variant"):
-                            key = type_id + "/" + member["name"]
+                            if declaration["kind"] != "type":
+                                raise ValueError("value definitions belong at package scope")
+                            key = type_id
                             if key in self._definitions:
                                 raise ValueError("duplicate value identity")
                             self._definitions[key] = member

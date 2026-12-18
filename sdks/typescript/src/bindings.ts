@@ -99,7 +99,7 @@ export class Bindings {
     require(type._bindings === this && typeof create === "function" && !this.#types.has(type.TYPE_ID)
       && !this.#classes.has(type), "duplicate or foreign generated binding");
     require(type.PACKAGE_FINGERPRINT === this.schemas.fingerprint(type.TYPE_ID), "generated fingerprint mismatch");
-    const component = !type.TYPE_ID.slice(type.TYPE_ID.indexOf("/") + 1).includes("/");
+    const component = this.schemas.declaration(type.TYPE_ID).kind === "component";
     const definition = component ? { kind: "component" as const, fields: this.schemas.component(type.TYPE_ID) }
       : this.schemas.definition(type.TYPE_ID);
     const expected = definition.kind === "component" || definition.kind === "record" ? definition.fields.map(f => f.name) : [];

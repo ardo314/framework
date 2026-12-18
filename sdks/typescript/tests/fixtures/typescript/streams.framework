@@ -1,7 +1,6 @@
 package test:typescript-streams@1.0.0;
-interface values { record reading { value: u64, owner: entity-ref } }
+record reading { value: u64, owner: entity-ref }
 interface operations {
-    use values.{reading};
     input: func(data: stream<u64>) -> u64;
     output: func() -> stream<u64>;
     failure: func() -> stream<u64>;

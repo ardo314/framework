@@ -117,7 +117,7 @@ fn generated_type_system_rejects_erased_aliases_wrong_reference_kinds_and_invali
     let fixture = Fixture::new(&generate(&[VALUES]));
     for (extra, expected) in [
         (
-            "pub fn wrong() { let _: generated::test_bindings_v1_0_0::values::Distance = 1.0; }",
+            "pub fn wrong() { let _: generated::test_bindings_v1_0_0::distance::Distance = 1.0; }",
             "Distance",
         ),
         (
@@ -125,7 +125,7 @@ fn generated_type_system_rejects_erased_aliases_wrong_reference_kinds_and_invali
             "mismatched types",
         ),
         (
-            "pub fn wrong(value: generated::__framework::BehaviourRef<TestHost, generated::test_bindings_v1_0_0::simulated::Type>) { let _ = value.upcast::<generated::test_bindings_v1_0_0::values::Type>(); }",
+            "pub fn wrong(value: generated::__framework::BehaviourRef<TestHost, generated::test_bindings_v1_0_0::simulated::Type>) { let _ = value.upcast::<generated::test_bindings_v1_0_0::distance::Distance>(); }",
             "Implements",
         ),
         (
@@ -155,16 +155,14 @@ fn generated_type_system_rejects_erased_aliases_wrong_reference_kinds_and_invali
 fn rust_keywords_shadowed_builtins_and_generated_names_compile_without_warnings() {
     let source = r#"
         package self:crate@1.0.0;
-        interface type {
-            record type { type: string, self: u32, crate: bool, super: char, match: u8 }
-            record type2 { value: u8 }
-            record self { value: u8 }
-            record self2 { value: u8 }
-            record calls { value: u8 }
-            record implementation { value: u8 }
-            record string { value: string }
-            record vec { values: list<u8> }
-        }
+        record type { type: string, self: u32, crate: bool, super: char, match: u8 }
+        record type2 { value: u8 }
+        record self { value: u8 }
+        record self2 { value: u8 }
+        record calls { value: u8 }
+        record implementation { value: u8 }
+        record string { value: string }
+        record vec { values: list<u8> }
     "#;
     // `string` is a reserved IDL primitive, unlike Rust's `Vec` prelude name.
     let source = source.replace("record string", "record option-type");
@@ -178,16 +176,16 @@ fn rust_keywords_shadowed_builtins_and_generated_names_compile_without_warnings(
         "{source}\ncomponent super {{ {fields} }} interface impl {{ match: func(self: u8, type: bool, context: u8); async: func(); gen: func(); use: func(); }}"
     );
     let generated = generate(&[&source]);
-    assert!(generated.contains("pub struct Type3"));
     assert!(generated.contains("pub struct Type2"));
-    assert!(generated.contains("pub struct Self3"));
+    assert!(generated.contains("pub struct Type2"));
+    assert!(generated.contains("pub struct Self2"));
     Fixture::new(&generated).assert_compiles("");
 }
 
 #[test]
 fn colliding_package_names_and_versions_remain_distinct_rust_modules() {
-    let a = "package a-b:c@1.0.0; interface values { type alias = u8; }";
-    let b = "package a:b-c@1.0.0; interface values { type alias = u8; }";
+    let a = "package a-b:c@1.0.0; type alias = u8;";
+    let b = "package a:b-c@1.0.0; type alias = u8;";
     let upper = "package a:case@1.0.0+A; component value { x: u8 }";
     let lower = "package a:case@1.0.0+a; component value { x: u16 }";
     let generated = generate(&[a, b, upper, lower]);
@@ -211,9 +209,9 @@ fn linked_handoff_and_diamond_fixtures_generate_compilable_inherited_contracts()
     Fixture::new(&generated).assert_compiles(HOST);
     let handoff = include_str!("../../examples/schemas/sensors.framework");
     Fixture::new(&generate(&[handoff])).assert_compiles("");
-    let consumer = "package test:consumer@1.0.0; component item { use test:bindings/values@1.0.0.{handle, batch}; value: handle } interface imported { use test:bindings/values@1.0.0.{batch}; send: func(value: batch); }";
+    let consumer = "package test:consumer@1.0.0;\nuse test:bindings@1.0.0{handle, batch};\n component item {  value: handle } interface imported {  send: func(value: batch); }";
     Fixture::new(&generate(&[VALUES, consumer])).assert_compiles("");
-    Fixture::new(&generate(&["package test:empty@1.0.0; component empty; interface values { flags none {} record empty {} } system empty-system; relationship empty-relationship;"])).assert_compiles("");
+    Fixture::new(&generate(&["package test:empty@1.0.0; component empty; flags none {}\nrecord empty-record {} system empty-system; relationship empty-relationship;"])).assert_compiles("");
     assert_eq!(
         generated,
         generate(&[bottom, right, left, device, api, types])

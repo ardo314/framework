@@ -1,7 +1,7 @@
-package demo:spatial@1.0.0;
+package examples:spatial@1.0.0;
+use examples:geometry@1.0.0{position3, rotation-vector3};
 
 component sample {
-    use framework:geometry/types@1.0.0.{position3, rotation-vector3};
     frame: string,
     position: position3,
     rotation: rotation-vector3,

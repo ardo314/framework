@@ -62,7 +62,7 @@ export async function runStreams(sdk, url, token, handle, hostControl, concrete 
     const childOutput = await scope.receiver(2n); check((await bounded(childOutput.next())).value === 99n);
     check((await bounded(childOutput.next())).done && await bounded(scope.ended()) === "completed");
     call = target.start("relay", [1n]); scope = await bounded(call.streams()); await call.result;
-    const relayInput = await scope.sender(1n), relayOutput = await scope.receiver(1n), typeId = "test:typescript-streams@1.0.0/values/reading";
+    const relayInput = await scope.sender(1n), relayOutput = await scope.receiver(1n), typeId = "test:typescript-streams@1.0.0/reading";
     await relayInput.send(new sdk.Named(typeId, { value: (1n << 64n) - 1n, owner: world.entity(1n) })); await relayInput.close();
     const reading = (await bounded(relayOutput.next())).value;
     check(reading instanceof sdk.Named && reading.value.value === (1n << 64n) - 1n && reading.value.owner.scope === world.scope);

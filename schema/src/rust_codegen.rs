@@ -105,7 +105,7 @@ impl Generator {
                 }
                 for member in &declaration.members {
                     if let Some(name) = members.get(&member.name) {
-                        let id = format!("{}/{}", declaration.id, member.name);
+                        let id = declaration.id.clone();
                         types.insert(
                             id.clone(),
                             RustType {
@@ -243,7 +243,7 @@ impl Generator {
                 .collect();
             self.record(out, "Value", ty.host, &fields);
             self.identity(out, "Value", ty.host, &declaration.id, fingerprint, 2);
-        } else {
+        } else if declaration.kind != DeclarationKind::Type {
             out.push_str("#[derive(Debug, Clone, Copy, PartialEq, Eq)]\npub struct Type;\n");
             self.identity(out, "Type", false, &declaration.id, fingerprint, 2);
             if matches!(
@@ -347,7 +347,7 @@ impl Generator {
         member: &Member,
         fingerprint: &str,
     ) {
-        let id = format!("{}/{}", declaration.id, member.name);
+        let id = declaration.id.clone();
         let ty = &self.types[&id];
         let name = ty.path.rsplit("::").next().expect("type path");
         let generic = if ty.host {

@@ -8,8 +8,8 @@ const SENSOR: &str = include_str!("../../examples/schemas/sensors.framework");
 fn compiles_handoff_and_resolves_imports_contracts_and_references() {
     let compiled = compile(SENSOR).unwrap();
     let schema = compiled.schema();
-    assert_eq!(schema.package, "robotics:sensors@1.0.0");
-    assert_eq!(schema.declarations.len(), 11);
+    assert_eq!(schema.package, "examples:sensors@1.0.0");
+    assert_eq!(schema.declarations.len(), 13);
     let component = schema
         .declarations
         .iter()
@@ -18,7 +18,7 @@ fn compiles_handoff_and_resolves_imports_contracts_and_references() {
     assert_eq!(component.kind, DeclarationKind::Component);
     assert!(
         matches!(&component.members[0].definition, MemberKind::Field { value: ValueType::Named(id) }
-        if id == "robotics:sensors@1.0.0/types/color")
+        if id == "examples:sensors@1.0.0/color")
     );
     let behaviour = schema
         .declarations
@@ -27,7 +27,7 @@ fn compiles_handoff_and_resolves_imports_contracts_and_references() {
         .unwrap();
     assert_eq!(
         behaviour.implements,
-        ["robotics:sensors@1.0.0/color-sensor"]
+        ["examples:sensors@1.0.0/color-sensor"]
     );
 }
 
@@ -35,34 +35,33 @@ fn compiles_handoff_and_resolves_imports_contracts_and_references() {
 fn supports_value_algebra_aliases_and_callable_references() {
     let source = r#"
         package test:values@2.3.4-beta.1+build;
+        use test:values@2.3.4-beta.1+build{config as settings};
+
+        flags permissions { read, write }
+        variant item { empty, color(tuple<f32, f32, f32>) }
+        type items = list<option<item>>;
+        record config {
+            entity: entity-ref,
+            sensor: behaviour-ref<base>,
+            concrete: behaviour-ref<concrete>,
+            storage: service-ref<storage>,
+            fallback: service-ref<base>,
+            data: blob,
+        }
         interface base { call: func(); }
-        behaviour concrete implements base;
-        service storage implements base;
         interface values {
-            flags permissions { read, write }
-            variant item { empty, color(tuple<f32, f32, f32>) }
-            type items = list<option<item>>;
-            record config {
-                entity: entity-ref,
-                sensor: behaviour-ref<base>,
-                concrete: behaviour-ref<concrete>,
-                storage: service-ref<storage>,
-                fallback: service-ref<base>,
-                data: blob,
-            }
             test: func(items: items) -> result<_, string>;
             nothing: func() -> result;
             empty-error: func() -> result<u8, _>;
         }
-        component stored {
-            use values.{config as settings};
-            settings: settings,
-        }
+        behaviour concrete implements base;
+        service storage implements base;
+        component stored { settings: settings }
     "#;
     let json = compile(source).unwrap().to_json().unwrap();
     let artifact: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(artifact["format"], "framework-schema-local-v0.1");
-    assert!(json.contains("test:values@2.3.4-beta.1+build/values/config"));
+    assert!(json.contains("test:values@2.3.4-beta.1+build/config"));
     assert!(json.contains("test:values@2.3.4-beta.1+build/concrete"));
     assert!(!json.contains("span"));
 }
@@ -76,8 +75,8 @@ fn accepts_diamond_inheritance_but_rejects_unrelated_collisions() {
 
 #[test]
 fn declaration_order_whitespace_and_import_order_do_not_change_artifact() {
-    let first = "package a:b@1.0.0; interface types { enum b { one, two } record a { z: u8, a: string } } component c { use types.{a,b}; value: a }";
-    let second = "/* outer /* nested */ */ package a:b@1.0.0;\n component c { use types.{b,a}; value: a, } // comment\n interface types { record a { z: u8, a: string, } enum b { one, two, } }";
+    let first = "package a:b@1.0.0; enum b { one, two }\nrecord a { z: u8, a: string } component c {  value: a }";
+    let second = "/* outer /* nested */ */ package a:b@1.0.0;\n component c {  value: a, } // comment\n record a { z: u8, a: string, }\nenum b { one, two, }";
     assert_eq!(
         compile(first).unwrap().to_json().unwrap(),
         compile(second).unwrap().to_json().unwrap()
@@ -86,7 +85,7 @@ fn declaration_order_whitespace_and_import_order_do_not_change_artifact() {
 
 #[test]
 fn preserves_field_and_case_order() {
-    let source = "package a:b@1.0.0; interface types { record r { z: u8, a: u8 } enum e { z, a } } component c { z: u8, a: u8 }";
+    let source = "package a:b@1.0.0; record r { z: u8, a: u8 }\nenum e { z, a } component c { z: u8, a: u8 }";
     let compiled = compile(source).unwrap();
     assert_eq!(compiled.schema().declarations[0].members[0].name, "z");
     let declaration = &compiled.schema().declarations[1];
@@ -94,7 +93,8 @@ fn preserves_field_and_case_order() {
         panic!("expected enum")
     };
     assert_eq!(cases, &["z", "a"]);
-    let MemberKind::Record { fields } = &declaration.members[1].definition else {
+    let MemberKind::Record { fields } = &compiled.schema().declarations[2].members[0].definition
+    else {
         panic!("expected record")
     };
     assert_eq!(
@@ -121,19 +121,19 @@ fn rejects_invalid_semantics_and_syntax_without_panicking() {
             "unknown value type",
         ),
         (
-            "package a:b@1.0.0; interface a { use missing.{x}; }",
-            "unknown type interface",
+            "package a:b@1.0.0; use a:b@1.0.0{missing};",
+            "unknown imported declaration",
         ),
         (
-            "package a:b@1.0.0; interface a { run: func(); } component b { use a.{run}; }",
-            "unknown imported value type",
+            "package a:b@1.0.0; use a:b@1.0.0{run}; interface a { run: func(); }",
+            "unknown imported declaration",
         ),
         (
-            "package a:b@1.0.0; interface a { record x {} } component b { use a.{x as u8}; }",
+            "package a:b@1.0.0;\nuse a:b@1.0.0{x as u8};\n record x {} component b {  }",
             "reserved name",
         ),
         (
-            "package a:b@1.0.0; interface a { record x {} } component b { use a.{x,x}; }",
+            "package a:b@1.0.0; use a:b@1.0.0{x as y, x as y}; record x {}",
             "conflicts",
         ),
         (
@@ -149,37 +149,25 @@ fn rejects_invalid_semantics_and_syntax_without_panicking() {
             "only interfaces",
         ),
         (
-            "package a:b@1.0.0; interface a { type x = y; type y = x; }",
+            "package a:b@1.0.0; type x = y;\ntype y = x;",
             "recursive value type",
         ),
         (
-            "package a:b@1.0.0; interface a { record x { child: list<x> } }",
+            "package a:b@1.0.0; record x { child: list<x> }",
             "recursive value type",
         ),
         (
-            "package a:b@1.0.0; interface a { type x = tuple<stream<u8>, x>; }",
+            "package a:b@1.0.0; type x = tuple<stream<u8>, x>;",
             "recursive value type",
         ),
-        (
-            "package a:b@1.0.0; interface a { enum x { a, a } }",
-            "duplicate field",
-        ),
-        (
-            "package a:b@1.0.0; interface a { enum x {} }",
-            "at least one case",
-        ),
-        (
-            "package a:b@1.0.0; interface a { variant x {} }",
-            "at least one case",
-        ),
+        ("package a:b@1.0.0; enum x { a, a }", "duplicate field"),
+        ("package a:b@1.0.0; enum x {}", "at least one case"),
+        ("package a:b@1.0.0; variant x {}", "at least one case"),
         (
             "package a:b@1.0.0; interface a { f: func(x: u8, x: u8); }",
             "duplicate field",
         ),
-        (
-            "package a:b@1.0.0; interface a { record u8 {} }",
-            "reserved type",
-        ),
+        ("package a:b@1.0.0; record u8 {}", "reserved type"),
         (
             "package a:b@1.0.0; service a; component b { r: behaviour-ref<a> }",
             "wrong declaration kind",
@@ -193,8 +181,8 @@ fn rejects_invalid_semantics_and_syntax_without_panicking() {
             "unknown callable",
         ),
         (
-            "package a:b@1.0.0; interface a { use other:package/types@1.0.0.{x}; }",
-            "cross-package",
+            "package a:b@1.0.0;\nuse other:package@1.0.0{x};\n interface a {  }",
+            "unknown imported declaration",
         ),
         (
             "package a:b@1.0.0; system a { run: func(); }",
@@ -204,10 +192,7 @@ fn rejects_invalid_semantics_and_syntax_without_panicking() {
             "package a:b@1.0.0; behaviour a { record x {} }",
             "not allowed",
         ),
-        (
-            "package a:b@1.0.0; interface a { use a.{}; }",
-            "at least one",
-        ),
+        ("package a:b@1.0.0; use a:b@1.0.0{};", "at least one"),
         ("package a:b@1.0.0; /* unfinished", "unterminated"),
         ("package a:b@1.0.0; component a { x: u8", "expected"),
         ("package a:b@1.0.0; ?", "unexpected character"),
@@ -234,11 +219,11 @@ fn rejects_invalid_semantics_and_syntax_without_panicking() {
 #[test]
 fn rejects_transitive_streams_in_state_and_events_but_allows_function_streams() {
     for suffix in [
-        "component state { use types.{outer}; x: outer }",
-        "interface events { use types.{outer}; changed: event<outer>; }",
+        "component state { x: outer }",
+        "interface events { changed: event<outer>; }",
     ] {
         let source = format!(
-            "package a:b@1.0.0; interface types {{ type inner = stream<u8>; record outer {{ value: list<inner> }} }} {suffix}"
+            "package a:b@1.0.0; type inner = stream<u8>;\nrecord outer {{ value: list<inner> }} {suffix}"
         );
         assert!(
             compile(&source)
@@ -274,7 +259,7 @@ fn bounds_deep_type_input_and_handles_long_alias_graph_iteratively() {
     for i in 0..2000 {
         write!(&mut aliases, "type t{i} = t{};", i + 1).unwrap();
     }
-    let source = format!("package a:b@1.0.0; interface a {{ {aliases} type t2000 = u8; }}");
+    let source = format!("package a:b@1.0.0; {aliases} type t2000 = u8;");
     compile(&source).unwrap();
 }
 

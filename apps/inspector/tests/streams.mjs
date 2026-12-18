@@ -5,10 +5,11 @@ import { LifecycleAction, Named, Result, Some } from "@framework/world-sdk";
 
 const longField = "field" + "x".repeat(507);
 const source = `package test:inspector-streams@1.0.0;
+type numbers = stream<u64>;
+record request { input: option<numbers>, label: string }
+record reading { count: u64, owner: entity-ref, bytes: list<u8>, optional: option<option<u64>>, result: result<u64,string> }
+record wide { ${longField}: u8 }
 interface api {
-  type numbers = stream<u64>;
-  record request { input: option<numbers>, label: string }
-  record reading { count: u64, owner: entity-ref, bytes: list<u8>, optional: option<option<u64>>, result: result<u64,string> }
   input: func(request: request) -> u64;
   output: func() -> numbers;
   duplex: func(input: numbers) -> numbers;
@@ -16,7 +17,6 @@ interface api {
   nested-output: func() -> stream<numbers>;
   failure: func() -> numbers;
   payloads: func() -> stream<reading>;
-  record wide { ${longField}: u8 }
   oversized: func() -> stream<list<wide>>;
   oversized-result: func() -> tuple<list<wide>,numbers>;
   verdict: func(ok: bool) -> result<numbers,string>;
@@ -37,34 +37,34 @@ export async function runStreams({ page, world, other, connect, waitText }) {
     if (method === "progress") return BigInt(progress.get(context.world.scope.world) ?? 0);
     calls.push({ world: context.world.scope.world, method, entity: context.entity?.id });
     const scope = context.streams;
-    if (method === "idle") return new Named(base + "api/numbers", 1n);
+    if (method === "idle") return new Named(base + "numbers", 1n);
     if (method === "stalled-input") return 0n;
     if (method === "verdict") {
       if (!args[0]) return new Result(false, "application failure");
-      detach(context, async () => { const sender = await scope.sender(1n); await sender.send(42n); await sender.close(); }); return new Result(true, new Named(base + "api/numbers", 1n));
+      detach(context, async () => { const sender = await scope.sender(1n); await sender.send(42n); await sender.close(); }); return new Result(true, new Named(base + "numbers", 1n));
     }
-    if (method === "oversized-result") return [Array.from({ length: 4000 }, () => new Named(base + "api/wide", { [longField]: 0 })), new Named(base + "api/numbers", 1n)];
+    if (method === "oversized-result") return [Array.from({ length: 4000 }, () => new Named(base + "wide", { [longField]: 0 })), new Named(base + "numbers", 1n)];
     if (method === "input") { let sum = 0n; const input = args[0].value.input; if (input) for await (const n of await scope.receiver(input.value.value)) sum += n; return sum; }
     if (method === "nested-input") { let sum = 0n; for await (const id of await scope.receiver(args[0])) for await (const n of await scope.receiver(id.value)) sum += n; return sum; }
     if (method === "duplex") {
       detach(context, async () => { const sender = await scope.sender(1n); for await (const n of await scope.receiver(args[0].value)) await sender.send(n * 2n); await sender.close(); });
-      return new Named(base + "api/numbers", 1n);
+      return new Named(base + "numbers", 1n);
     }
     if (method === "nested-output") {
-      detach(context, async () => { const outer = await scope.sender(1n); await outer.send(new Named(base + "api/numbers", 2n)); await outer.close(); const child = await scope.sender(2n); await child.send(99n); await child.close(); }); return 1n;
+      detach(context, async () => { const outer = await scope.sender(1n); await outer.send(new Named(base + "numbers", 2n)); await outer.close(); const child = await scope.sender(2n); await child.send(99n); await child.close(); }); return 1n;
     }
     if (method === "payloads") {
-      detach(context, async () => { const sender = await scope.sender(1n); await sender.send(new Named(base + "api/reading", { count: 18446744073709551615n, owner: context.world.entity(1n), bytes: new Uint8Array([0,255]), optional: new Some(new Some(0n)), result: new Result(false, "<img src=x onerror=alert(1)> data") })); await sender.close(); }); return 1n;
+      detach(context, async () => { const sender = await scope.sender(1n); await sender.send(new Named(base + "reading", { count: 18446744073709551615n, owner: context.world.entity(1n), bytes: new Uint8Array([0,255]), optional: new Some(new Some(0n)), result: new Result(false, "<img src=x onerror=alert(1)> data") })); await sender.close(); }); return 1n;
     }
     if (method === "failure") {
-      detach(context, async () => { const sender = await scope.sender(1n); await sender.send(7n); await sender.fail("<img src=x> producer failed"); }); return new Named(base + "api/numbers", 1n);
+      detach(context, async () => { const sender = await scope.sender(1n); await sender.send(7n); await sender.fail("<img src=x> producer failed"); }); return new Named(base + "numbers", 1n);
     }
     if (method === "oversized") {
-      detach(context, async () => { const sender = await scope.sender(1n); await sender.send(Array.from({ length: 600 }, () => new Named(base + "api/wide", { [longField]: 0 }))); await sender.close(); }); return 1n;
+      detach(context, async () => { const sender = await scope.sender(1n); await sender.send(Array.from({ length: 600 }, () => new Named(base + "wide", { [longField]: 0 }))); await sender.close(); }); return 1n;
     }
     if (method === "output" || method === "many") {
       progress.set(context.world.scope.world, 0);
-      detach(context, async () => { const sender = await scope.sender(1n); for (let i = 0n; i < (method === "many" ? 120n : 20n); i++) { await sender.send(i); progress.set(context.world.scope.world, Number(i + 1n)); } await sender.close(); }); return new Named(base + "api/numbers", 1n);
+      detach(context, async () => { const sender = await scope.sender(1n); for (let i = 0n; i < (method === "many" ? 120n : 20n); i++) { await sender.send(i); progress.set(context.world.scope.world, Number(i + 1n)); } await sender.close(); }); return new Named(base + "numbers", 1n);
     }
     throw new Error("Unexpected stream method");
   };

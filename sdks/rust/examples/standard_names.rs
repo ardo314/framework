@@ -3,11 +3,11 @@ pub mod bindings {
     include!("standard/names_bindings.rs");
 }
 
-pub use bindings::framework_names_v1_0_0::name::Value as Name;
+pub use bindings::examples_names_v1_0_0::name::Value as Name;
 use framework_sdk::{Client, EntityHandle, PeerConfig, RemoteWorld, Result};
 
 /// Create an entity with a display label using generated component bindings.
-/// The host must first install `framework:names@1.0.0` in this world.
+/// The host must first install `examples:names@1.0.0` in this world.
 pub async fn create_named(world: &RemoteWorld, value: String) -> Result<EntityHandle> {
     world.check_type(Name::TYPE_ID, Name::PACKAGE_FINGERPRINT)?;
     let entity = world.create_entity().await?;

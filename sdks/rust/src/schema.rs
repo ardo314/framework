@@ -158,6 +158,14 @@ pub fn from_rows(rows: &[SchemaRow<'_>]) -> Result<SchemaPackages, MetadataError
             {
                 return Err(invalid("duplicate declaration"));
             }
+            if declaration.kind == DeclarationKind::Type
+                && (declaration.members.len() != 1
+                    || declaration.members[0].name != declaration.name)
+            {
+                return Err(invalid(
+                    "a type declaration requires exactly one same-named value definition",
+                ));
+            }
             let mut members = BTreeSet::new();
             for member in &declaration.members {
                 tick(&mut work)?;
@@ -165,18 +173,17 @@ pub fn from_rows(rows: &[SchemaRow<'_>]) -> Result<SchemaPackages, MetadataError
                     return Err(invalid("invalid/duplicate member"));
                 }
                 if member.definition.is_value() {
-                    definitions.insert(
-                        format!("{}/{}", declaration.id, member.name),
-                        &member.definition,
-                    );
+                    definitions.insert(declaration.id.clone(), &member.definition);
                 }
                 let allowed = match declaration.kind {
                     DeclarationKind::Component => {
                         matches!(member.definition, MemberKind::Field { .. })
                     }
-                    DeclarationKind::Interface => {
-                        !matches!(member.definition, MemberKind::Field { .. })
-                    }
+                    DeclarationKind::Type => member.definition.is_value(),
+                    DeclarationKind::Interface => matches!(
+                        member.definition,
+                        MemberKind::Function { .. } | MemberKind::Event { .. }
+                    ),
                     DeclarationKind::Behaviour | DeclarationKind::Service => matches!(
                         member.definition,
                         MemberKind::Function { .. } | MemberKind::Event { .. }
@@ -214,7 +221,10 @@ pub fn from_rows(rows: &[SchemaRow<'_>]) -> Result<SchemaPackages, MetadataError
         };
         if matches!(
             declaration.kind,
-            DeclarationKind::Component | DeclarationKind::Relationship | DeclarationKind::System
+            DeclarationKind::Type
+                | DeclarationKind::Component
+                | DeclarationKind::Relationship
+                | DeclarationKind::System
         ) && !declaration.implements.is_empty()
         {
             return Err(invalid("invalid inheritance kind"));
@@ -501,7 +511,9 @@ fn tick(work: &mut usize) -> Result<(), MetadataError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum DeclarationKind {
-    /// Abstract callable contract and/or value-type namespace.
+    /// Package-scoped named value definition.
+    Type,
+    /// Abstract callable contract containing functions and events.
     Interface,
     /// Entity data value.
     Component,

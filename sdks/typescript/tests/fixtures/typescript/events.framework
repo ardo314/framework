@@ -1,9 +1,10 @@
 package test:typescript-events@1.0.0;
+use test:sdk@1.0.0{count};
+
+record reading { value: u64, owner: entity-ref }
+type events = u64;
+type events2 = u32;
 interface base {
-    use test:sdk/values@1.0.0.{count};
-    record reading { value: u64, owner: entity-ref }
-    type events = u64;
-    type events2 = u32;
     changed: event<reading>;
     tick: event<u64>;
     counted: event<count>;

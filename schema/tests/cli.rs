@@ -17,7 +17,7 @@ fn cli_checks_and_compiles_the_example_to_stdout_or_file() {
     let stdout = command().arg("compile").arg(&input).output().unwrap();
     assert!(stdout.status.success());
     let artifact: serde_json::Value = serde_json::from_slice(&stdout.stdout).unwrap();
-    assert_eq!(artifact["package"], "robotics:sensors@1.0.0");
+    assert_eq!(artifact["package"], "examples:sensors@1.0.0");
     let temp = TempDirectory::new();
     let output = temp.0.join("artifact.json");
     assert!(
@@ -297,14 +297,10 @@ fn linking_errors_keep_output_intact_and_cannot_overwrite_any_input() {
     let base = temp.0.join("types.framework");
     let consumer = temp.0.join("api.framework");
     let output = temp.0.join("bundle.json");
-    fs::write(
-        &base,
-        "package demo:types@1.0.0; interface values { type reading = u32; }",
-    )
-    .unwrap();
+    fs::write(&base, "package demo:types@1.0.0; type reading = u32;").unwrap();
     fs::write(
         &consumer,
-        "package demo:api@1.0.0; interface api { use demo:types/values@2.0.0.{reading}; }",
+        "package demo:api@1.0.0;\nuse demo:types@2.0.0{reading};\n interface api {  }",
     )
     .unwrap();
     fs::write(&output, "preserve existing artifact").unwrap();
@@ -318,7 +314,7 @@ fn linking_errors_keep_output_intact_and_cannot_overwrite_any_input() {
         .unwrap();
     assert!(!failed.status.success());
     let error = String::from_utf8(failed.stderr).unwrap();
-    assert!(error.contains("api.framework:1:"));
+    assert!(error.contains("api.framework:2:"));
     assert!(error.contains("missing exact dependency"));
     assert_eq!(
         fs::read_to_string(&output).unwrap(),
@@ -326,7 +322,7 @@ fn linking_errors_keep_output_intact_and_cannot_overwrite_any_input() {
     );
     fs::write(
         &consumer,
-        "package demo:api@1.0.0; interface api { use demo:types/values@1.0.0.{reading}; }",
+        "package demo:api@1.0.0;\nuse demo:types@1.0.0{reading};\n interface api {  }",
     )
     .unwrap();
     for path in [&base, &consumer] {
@@ -391,9 +387,9 @@ fn cli_generates_stream_clients_and_linked_nominal_contracts() {
         String::from_utf8_lossy(&result.stderr)
     );
     let text = String::from_utf8(result.stdout).unwrap();
-    assert!(text.contains("echo(arg0: test_typescript_stream_values_v1_0_0.values.Packet, options: _fw.InvokeOptions = {}): _fw.GeneratedStreamCall<test_typescript_stream_values_v1_0_0.values.Packet>"));
+    assert!(text.contains("echo(arg0: test_typescript_stream_values_v1_0_0.packet.Packet, options: _fw.InvokeOptions = {}): _fw.GeneratedStreamCall<test_typescript_stream_values_v1_0_0.packet.Packet>"));
     assert!(text.contains("context: _fw.GeneratedStreamCallContext"));
-    assert!(text.contains("_fw.Stream<test_typescript_stream_values_v1_0_0.values.Reading>"));
+    assert!(text.contains("_fw.Stream<test_typescript_stream_values_v1_0_0.reading.Reading>"));
     assert!(text.contains("async progress(options: _fw.InvokeOptions = {}): Promise<bigint>"));
     assert!(!text.contains(": never"));
 }

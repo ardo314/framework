@@ -23,9 +23,9 @@ export async function runTransfers(sdk, generated, url, token, handle) {
       check(same(await owner.echo(large), large));
       check(same(await owner.relay(large), large));
       check(same(await owner.large(), large));
-      const packet = new schema.values.Packet({ data: large, count: (1n << 64n) - 1n, owner: world.entity(1n) });
+      const packet = new schema.packet.Packet({ data: large, count: (1n << 64n) - 1n, owner: world.entity(1n) });
       const result = await owner.nominal(packet);
-      check(result instanceof schema.values.Packet && result.count === packet.count && result.owner.scope === world.scope && same(result.data, large));
+      check(result instanceof schema.packet.Packet && result.count === packet.count && result.owner.scope === world.scope && same(result.data, large));
     }
     check(same(await world.callable(schema.node_worker.TYPE_ID).call("echo", [large]), large));
     check(requests.includes("PUT") && requests.includes("GET"));

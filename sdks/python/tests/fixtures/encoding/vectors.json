@@ -1,11 +1,11 @@
 {
   "profile": "framework-value-cbor-v1",
   "definitions": {
-    "t:e@1.0.0/types/pair": {"record": ["z", "a"]},
-    "t:e@1.0.0/types/count": {"alias": true},
-    "t:e@1.0.0/types/mode": {"enum": ["off", "on"]},
-    "t:e@1.0.0/types/access": {"flags": ["z", "a", "m"]},
-    "t:e@1.0.0/types/payload": {"variant": ["empty", "number"]}
+    "t:e@1.0.0/pair": {"record": ["z", "a"]},
+    "t:e@1.0.0/count": {"alias": true},
+    "t:e@1.0.0/mode": {"enum": ["off", "on"]},
+    "t:e@1.0.0/access": {"flags": ["z", "a", "m"]},
+    "t:e@1.0.0/payload": {"variant": ["empty", "number"]}
   },
   "vectors": [
     {"name":"false","field":"boolean","value":{"bool":false},"hex":"f4"},
@@ -56,12 +56,12 @@
     {"name":"unit-error","field":"unit","value":{"result":{"ok":false,"payload":null}},"hex":"8101"},
     {"name":"some-empty-tuple","field":"optional-unit","value":{"option":{"tuple":[]}},"hex":"8180"},
     {"name":"ok-empty-tuple","field":"tuple-result","value":{"result":{"ok":true,"payload":{"tuple":[]}}},"hex":"820080"},
-    {"name":"enum","field":"mode","value":{"named":{"id":"t:e@1.0.0/types/mode","value":{"enum":"on"}}},"hex":"01"},
-    {"name":"flags-schema-order","field":"access","value":{"named":{"id":"t:e@1.0.0/types/access","value":{"flags":["m","z"]}}},"hex":"820002"},
-    {"name":"variant-unit","field":"payload","value":{"named":{"id":"t:e@1.0.0/types/payload","value":{"variant":{"case":"empty","payload":null}}}},"hex":"8100"},
-    {"name":"variant-payload","field":"payload","value":{"named":{"id":"t:e@1.0.0/types/payload","value":{"variant":{"case":"number","payload":{"u16":"256"}}}}},"hex":"8201190100"},
-    {"name":"record-schema-order","field":"pair","value":{"named":{"id":"t:e@1.0.0/types/pair","value":{"record":{"a":{"string":"ok"},"z":{"u16":"7"}}}}},"hex":"8207626f6b"},
-    {"name":"alias","field":"count","value":{"named":{"id":"t:e@1.0.0/types/count","value":{"u64":"7"}}},"hex":"07"},
+    {"name":"enum","field":"mode","value":{"named":{"id":"t:e@1.0.0/mode","value":{"enum":"on"}}},"hex":"01"},
+    {"name":"flags-schema-order","field":"access","value":{"named":{"id":"t:e@1.0.0/access","value":{"flags":["m","z"]}}},"hex":"820002"},
+    {"name":"variant-unit","field":"payload","value":{"named":{"id":"t:e@1.0.0/payload","value":{"variant":{"case":"empty","payload":null}}}},"hex":"8100"},
+    {"name":"variant-payload","field":"payload","value":{"named":{"id":"t:e@1.0.0/payload","value":{"variant":{"case":"number","payload":{"u16":"256"}}}}},"hex":"8201190100"},
+    {"name":"record-schema-order","field":"pair","value":{"named":{"id":"t:e@1.0.0/pair","value":{"record":{"a":{"string":"ok"},"z":{"u16":"7"}}}}},"hex":"8207626f6b"},
+    {"name":"alias","field":"count","value":{"named":{"id":"t:e@1.0.0/count","value":{"u64":"7"}}},"hex":"07"},
     {"name":"entity-ref","field":"entity","value":{"entity":"1"},"hex":"01"},
     {"name":"behaviour-ref","field":"behaviour","value":{"behaviour":{"entity":"1","type":"t:e@1.0.0/device"}},"hex":"820170743a6540312e302e302f646576696365"},
     {"name":"service-ref","field":"service","value":{"service":"t:e@1.0.0/worker"},"hex":"70743a6540312e302e302f776f726b6572"},

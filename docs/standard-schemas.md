@@ -1,12 +1,21 @@
 # Standard schema packages
 
-Standard contracts are ordinary versioned packages under `examples/schemas/`.
+Example contracts are ordinary versioned `examples:...@1.0.0` packages under `examples/schemas/`.
 Hosts install them explicitly in each world through the normal schema installation
 path. Entity identity and runtime fields remain independent of these packages.
 
+## Camera and Zivid
+
+`examples:camera@1.0.0/color2d` defines `get-color2d`, returning a complete PNG file
+as `list<u8>`. `examples:zivid@1.0.0/zivid-camera` is a behaviour implementing that
+interface and adding `get-zivid-frame`, which returns native `.zdf` file bytes.
+Supply both sources when linking or generating bindings. The independent Python
+[zivid_plugin example](../examples/zivid_plugin/README.md) implements both methods
+using the vendor SDK and includes setup, capture and test instructions.
+
 ## Display names
 
-`framework:names@1.0.0` defines one component:
+`examples:names@1.0.0` defines one component:
 
 ```text
 component name {
@@ -14,7 +23,7 @@ component name {
 }
 ```
 
-Its exact type ID is `framework:names@1.0.0/name`. A name is optional display text;
+Its exact type ID is `examples:names@1.0.0/name`. A name is optional display text;
 entity identity remains the world-scoped entity ID. Labels can repeat, contain
 Unicode or be empty. Renaming or removing a name does not replace the entity or
 affect another entity's label. The field uses the ordinary string codec and its
@@ -37,12 +46,12 @@ package version; no built-in package registry or automatic installation is requi
 
 ## Geometry and units
 
-`framework:units@1.0.0/scalars` defines nominal `millimetres` and `radians` types,
+`examples:units@1.0.0` defines nominal `millimetres` and `radians` types,
 both represented by `f64`. They remain distinct named types through generated
 bindings and the ordinary value codec. A radian value cannot be substituted for
 a millimetre field simply because both contain an `f64`.
 
-`framework:geometry@1.0.0/types` imports those exact unit definitions and provides:
+`examples:geometry@1.0.0` imports those exact unit definitions and provides:
 
 | Record | Fields | Meaning |
 | --- | --- | --- |
@@ -56,7 +65,7 @@ unit axis with a separately stored angle. Stored values use the ordinary `f64`
 profile; applications performing geometry calculations check numerical validity
 for their operation. There is no implicit unit conversion or angle normalization.
 
-The application example `demo:spatial@1.0.0/sample` stores a frame label, position
+The application example `examples:spatial@1.0.0/sample` stores a frame label, position
 and rotation using these linked types. Its frame label is application data. The
 standard records introduce no intrinsic world coordinate frame or runtime fields.
 

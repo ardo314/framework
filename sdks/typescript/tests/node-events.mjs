@@ -1,6 +1,6 @@
 // Independent native owner controlled by the shared Node/browser subscriber acceptance.
 export async function startEventOwner(sdk, native, generated, url, token, handle) {
-  const schema = generated.test_typescript_events_v1_0_0, Count = generated.test_sdk_v1_0_0.values.Count;
+  const schema = generated.test_typescript_events_v1_0_0, Count = generated.test_sdk_v1_0_0.count.Count;
   const connections = [], registrations = []; let serviceWorld, serviceRegistration;
   const connect = async () => {
     const client = await sdk.Client.connect(url, token, { capabilities: [0, 1, 3, 4] }); connections.push(client); return await client.world(handle);
@@ -11,7 +11,7 @@ export async function startEventOwner(sdk, native, generated, url, token, handle
   serviceRegistration = await native.register(world, schema.node_emitter.CONTRACT, {}); registrations.push(serviceRegistration);
   registrations.push(await native.register(world, schema.device.CONTRACT, {}));
   const source = (view = serviceWorld) => schema.node_emitter.Events.Changed.source(view, schema.node_emitter.TYPE_ID);
-  const publication = async (value, view = serviceWorld) => native.publish(source(view), new schema.base.Reading({ value: BigInt(value), owner: view.entity(entity.id) }));
+  const publication = async (value, view = serviceWorld) => native.publish(source(view), new schema.reading.Reading({ value: BigInt(value), owner: view.entity(entity.id) }));
   const waitReady = async () => {
     const deadline = performance.now() + 5000;
     while (!(await world.instances()).reports.every(r => r.status === sdk.PluginState.Ready)) {
@@ -32,7 +32,7 @@ export async function startEventOwner(sdk, native, generated, url, token, handle
           case "publish": await publication(value); break;
           case "oldPublish": await publication(value, world); break;
           case "device": await native.publish(schema.base.Events.Changed.source(world, schema.device.TYPE_ID, entity),
-            new schema.base.Reading({ value: BigInt(value), owner: entity })); break;
+            new schema.reading.Reading({ value: BigInt(value), owner: entity })); break;
           case "counted": await native.publish(schema.base.Events.Counted.source(serviceWorld, schema.node_emitter.TYPE_ID), new Count({ value: BigInt(value) })); break;
           case "tick": await native.publish(schema.base.Events.Tick.source(serviceWorld, schema.node_emitter.TYPE_ID), BigInt(value)); break;
           case "bytes": await native.publish(schema.base.Events.Bytes.source(serviceWorld, schema.node_emitter.TYPE_ID), new Uint8Array(Number(value))); break;

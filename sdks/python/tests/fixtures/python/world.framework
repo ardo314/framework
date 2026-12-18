@@ -3,8 +3,8 @@ component label { text: string }
 relationship parent;
 system processing;
 
+record reading { value: u64, entity: entity-ref }
 interface events {
-    record reading { value: u64, entity: entity-ref }
     changed: event<reading>;
     tick: event<u64>;
     emit: func(value: u64) -> u64;
@@ -16,4 +16,5 @@ service publisher implements diamond;
 service python-publisher implements diamond;
 behaviour emitter implements diamond;
 interface unrelated { changed: event<string>; }
-interface event-names { type changed-value = u64; changed-value-event: event<u64>; }
+type changed-value = u64;
+interface event-names {  changed-value-event: event<u64>; }

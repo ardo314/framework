@@ -23,7 +23,7 @@ async def main():
             await types.asset_state.Value(content=asset.content, edition=asset.edition).set(ctx.world, asset.entity)
             verified = await types.checker.Client(ctx.world).verify(asset=asset)
             await types.worker.Committed.source(ctx.world, ROOT + "worker").publish(
-                types.values.Notice(entity=asset.entity, content=asset.content, edition=asset.edition))
+                types.notice.Notice(entity=asset.entity, content=asset.content, edition=asset.edition))
             async def produce():
                 try:
                     sender = await ctx.streams.sender(1)
@@ -39,7 +39,7 @@ async def main():
                 if not task.cancelled():
                     task.result()
             task.add_done_callback(finished)
-            return types.values.Output(asset=verified, updates=1)
+            return types.output.Output(asset=verified, updates=1)
         async with await types.worker.register(world, dict(process=process)):
             await world.ready()
             print("ready", flush=True)

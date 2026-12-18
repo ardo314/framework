@@ -54,31 +54,31 @@ export async function startStreamOwner(sdk, native, url, token, handle, generate
       : await native.registerStreaming(world, CONCRETE, implementation);
     let linked;
     if (generated) {
-      const schema = generated.test_typescript_streams_v1_0_0, values = generated.test_typescript_stream_values_v1_0_0.values;
+      const schema = generated.test_typescript_streams_v1_0_0, values = generated.test_typescript_stream_values_v1_0_0;
       await world.declareService(schema.generated_worker.TYPE_ID);
       linked = await native.registerStreaming(world, schema.generated_worker.CONTRACT, {
         echo: (context, packet) => {
-          if (!(packet instanceof values.Packet) || !context.streams) throw Error("linked generated packet context missing");
+          if (!(packet instanceof values.packet.Packet) || !context.streams) throw Error("linked generated packet context missing");
           const relays = [];
           const channel = value => {
-            if (!(value instanceof values.Channel)) throw Error("linked alias missing");
+            if (!(value instanceof values.channel.Channel)) throw Error("linked alias missing");
             const result = new sdk.Stream(value.value.id);
-            relays.push([value.value, result]); return new values.Channel({ value: result });
+            relays.push([value.value, result]); return new values.channel.Channel({ value: result });
           };
           const channels = packet.channels.map(([optional, result]) => [optional === null ? null : new sdk.Some(channel(optional.value)),
-            result.ok ? new sdk.Result(true, new values.Selection({ value: result.value.value.case === "absent" ? { case: "absent", value: null }
+            result.ok ? new sdk.Result(true, new values.selection.Selection({ value: result.value.value.case === "absent" ? { case: "absent", value: null }
               : { case: "active", value: channel(result.value.value.value) } })) : result]);
           detached(context, async () => {
             await Promise.all(relays.map(async ([input, output]) => {
               const sender = await context.streams.sender(output);
               for await (const reading of await context.streams.receiver(input)) {
-                if (!(reading instanceof values.Reading) || !(reading.value instanceof values.Count)) throw Error("linked item conversion missing");
-                await sender.send(new values.Reading({ value: new values.Count({ value: reading.value.value + 1n }), owner: reading.owner }));
+                if (!(reading instanceof values.reading.Reading) || !(reading.value instanceof values.count.Count)) throw Error("linked item conversion missing");
+                await sender.send(new values.reading.Reading({ value: new values.count.Count({ value: reading.value.value + 1n }), owner: reading.owner }));
               }
               await sender.close();
             }));
           });
-          return new values.Packet({ channels });
+          return new values.packet.Packet({ channels });
         },
       });
     }
