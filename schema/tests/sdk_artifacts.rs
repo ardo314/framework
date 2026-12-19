@@ -51,6 +51,20 @@ fn example(name: &str) -> framework_schema::CompiledPackages {
 #[test]
 fn camera_example_has_current_python_bindings_and_exact_dependency() {
     let packages = example("zivid");
+    use std::path::Path;
+    for (identity, expected) in [
+        (
+            "examples:camera@1.0.0",
+            include_str!("../../examples/bindings/py/examples_camera/pyproject.toml"),
+        ),
+        (
+            "examples:zivid@1.0.0",
+            include_str!("../../examples/bindings/py/examples_zivid/pyproject.toml"),
+        ),
+    ] {
+        let files = framework_schema::generate_python_distribution(&packages, identity).unwrap();
+        assert_eq!(files[Path::new("pyproject.toml")], expected);
+    }
     let camera =
         framework_schema::generate_python_package(&packages, "examples:camera@1.0.0").unwrap();
     assert_eq!(

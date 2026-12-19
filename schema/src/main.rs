@@ -1,11 +1,12 @@
 use std::{
+    collections::BTreeMap,
     env, fs,
     io::Write,
     path::{Path, PathBuf},
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: framework-schema check <input> [candidate-directory...]\n       framework-schema compile <input> [candidate-directory...] [--output <file>]\n       framework-schema resolve <directory> [candidate-directory...]\n       framework-schema update <directory> [candidate-directory...]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-python <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-typescript <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema scaffold-python <root> [dependency...] [--output <file>]\n       framework-schema scaffold-typescript <root> [dependency...] [--output <file>]\n       framework-schema scaffold-rust <root> [dependency...] [--output <file>]\n\nDirectory inputs discover schema.toml and src files, and resolve local dependencies. Use resolve <directory> or update <directory> to create or refresh schema.lock. Legacy files remain supported. Package directories and scaffolds target the first input package. Package directories contain root exports. Python imports independent dependency packages; Rust and TypeScript bundle linked sources. Scaffolds refuse to overwrite existing files. Output defaults to stdout.";
+const USAGE: &str = "Usage: framework-schema check <input> [candidate-directory...]\n       framework-schema compile <input> [candidate-directory...] [--output <file>]\n       framework-schema resolve <directory> [candidate-directory...]\n       framework-schema update <directory> [candidate-directory...]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-python <input>... [--output <file> | --package-dir <source-dir> | --distribution-dir <directory>]\n       framework-schema generate-typescript <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema scaffold-python <root> [dependency...] [--output <file>]\n       framework-schema scaffold-typescript <root> [dependency...] [--output <file>]\n       framework-schema scaffold-rust <root> [dependency...] [--output <file>]\n\nDirectory inputs discover schema.toml and src files, and resolve local dependencies. Use resolve <directory> or update <directory> to create or refresh schema.lock. Legacy files remain supported. Package directories and scaffolds target the first input package. Package directories contain root exports. Python imports independent dependency packages; Rust and TypeScript bundle linked sources. Python distribution directories include pyproject.toml and src. Scaffolds refuse to overwrite existing files. Output defaults to stdout.";
 
 fn main() -> ExitCode {
     match run() {
@@ -77,11 +78,14 @@ fn package_command(
     let mut inputs = Vec::new();
     let mut output = None;
     let mut package_dir = None;
+    let mut distribution_dir = None;
     while let Some(arg) = args.next() {
-        if arg == "--output" || arg == "--package-dir" {
+        if arg == "--output" || arg == "--package-dir" || arg == "--distribution-dir" {
             let path = PathBuf::from(args.next().ok_or(USAGE)?);
             if arg == "--package-dir" {
                 package_dir = Some(path);
+            } else if arg == "--distribution-dir" {
+                distribution_dir = Some(path);
             } else {
                 output = Some(path);
             }
@@ -98,6 +102,9 @@ fn package_command(
     if inputs.is_empty() {
         return Err(USAGE.into());
     }
+    if distribution_dir.is_some() && command != "generate-python" {
+        return Err(USAGE.into());
+    }
     if matches!(command, "check" | "resolve" | "update")
         && (output.is_some() || package_dir.is_some())
     {
@@ -106,6 +113,10 @@ fn package_command(
     let (compiled, root, protected_inputs) = load_inputs(&inputs, command)?;
     if matches!(command, "check" | "resolve" | "update") {
         return Ok(());
+    }
+    if let Some(directory) = distribution_dir {
+        let files = framework_schema::generate_python_distribution(&compiled, &root)?;
+        return write_package_sources(&directory, files, &protected_inputs);
     }
     if let Some(directory) = package_dir {
         let sources = match command {
@@ -223,9 +234,9 @@ fn load_inputs(
     Ok((compiled, root, protected))
 }
 
-fn write_package_sources(
+fn write_package_sources<K: AsRef<Path> + Ord>(
     directory: &Path,
-    sources: framework_schema::PackageSources,
+    sources: BTreeMap<K, String>,
     inputs: &[PathBuf],
 ) -> Result<(), Box<dyn std::error::Error>> {
     // Check every destination before changing any generated source.
@@ -234,7 +245,14 @@ fn write_package_sources(
         .map(fs::canonicalize)
         .collect::<Result<Vec<_>, _>>()?;
     for (name, source) in &sources {
-        let destination = directory.join(name);
+        let destination = directory.join(name.as_ref());
+        for parent in destination.ancestors().skip(1) {
+            if parent.exists() && !parent.is_dir() {
+                return Err(
+                    format!("output parent is not a directory: {}", parent.display()).into(),
+                );
+            }
+        }
         if destination.exists() {
             if input_paths.contains(&fs::canonicalize(&destination)?) {
                 return Err("output must not overwrite the input schema".into());
@@ -254,7 +272,11 @@ fn write_package_sources(
     }
     fs::create_dir_all(directory)?;
     for (name, source) in sources {
-        fs::write(directory.join(name), source)?;
+        let destination = directory.join(name.as_ref());
+        if let Some(parent) = destination.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fs::write(destination, source)?;
     }
     Ok(())
 }

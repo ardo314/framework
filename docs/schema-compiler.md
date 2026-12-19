@@ -119,15 +119,17 @@ The [package reference](schema-packages.md) defines canonical bytes and fingerpr
 
 ## Language package sources
 
-The SDK generators accept `--package-dir <source-dir>`. The first schema input
+The SDK generators accept `--package-dir <source-dir>`. Python also accepts
+`--distribution-dir <directory>` to emit an installable distribution with
+`pyproject.toml` and the generated module under `src/`. The first schema input
 selects the root package. The compiler links its exact transitive dependencies
 and emits the root public API. Python package source trees import independently
 generated dependency packages. Rust and TypeScript source trees currently bundle
 the linked declarations. Unrelated supplied schemas are excluded.
 
 ```powershell
-framework-schema generate-python examples/schemas/camera --package-dir examples/bindings/py/examples_camera/src/examples_camera
-framework-schema generate-python examples/schemas/zivid --package-dir examples/bindings/py/examples_zivid/src/examples_zivid
+framework-schema generate-python examples/schemas/camera --distribution-dir examples/bindings/py/examples_camera
+framework-schema generate-python examples/schemas/zivid --distribution-dir examples/bindings/py/examples_zivid
 framework-schema generate-typescript examples/schemas/zivid --package-dir src
 framework-schema generate-rust-sdk examples/schemas/zivid --package-dir src
 ```
@@ -152,17 +154,27 @@ contracts. A consuming Python plugin imports `zivid_camera` from
 whose declarations it imports. Both bindings packages can be installed independently
 of the camera vendor SDK and plugin implementation.
 
-The generator produces language source trees. Distribution metadata such as
-`pyproject.toml`, `package.json` and `Cargo.toml` is maintained by the package
-owner. For Python, generate each schema in the exact dependency graph into its own
-module. Module names use the namespace and package name joined with underscores
-(hyphens become underscores). Example binding distributions live under
-`examples/bindings/py/<module-name>/`, with their importable modules in `src/`.
-Declare each direct dependency with its resolved
-version in `pyproject.toml`. The SDK composes fingerprints and binding classes
-from the imported dependencies. Conflicting module names, including coexisting
-versions of the same schema package, are rejected during Python package generation.
-The existing `--output` mode supports linked single-file bindings.
+`--distribution-dir` generates the Python manifest with the target SDK version
+and exact direct dependencies from the resolved schema graph, including unused
+declared dependencies. Each schema distribution has its own module. Distribution
+names join namespace and schema name with hyphens; module names use underscores.
+Example distributions live under `examples/bindings/py/<module-name>/`.
+Generate each dependency distribution separately and supply the resulting packages
+to the installer. The SDK composes fingerprints and binding classes from the
+imported packages. Conflicting module names, including coexisting versions of the
+same schema package, are rejected during Python package generation.
+
+Distribution versions support ordinary numeric SemVer releases and `alpha.N`,
+`beta.N`, `rc.N` prereleases mapped to Python `aN`, `bN`, `rcN`. Build labels
+are supported when their dot-separated lowercase alphanumeric segments remain
+unchanged by Python version normalization. Other valid schema versions produce a
+diagnostic in distribution mode. Schema identities and canonical fingerprints
+retain the original SemVer in all modes.
+
+Distribution mode updates compiler-owned files and refuses to overwrite a manually
+maintained manifest. Use `--package-dir` for owner-managed metadata and `--output`
+for linked single-file bindings. Rust and TypeScript currently require their
+package manifests to be maintained by the package owner.
 
 ## Plugin handler scaffolds
 

@@ -81,8 +81,8 @@ substantial vendor/GPU memory. Physical device behavior requires hardware valida
 Regenerate bindings and run the hardware-free tests from the repository root:
 
 ```powershell
-cargo run -p framework-schema -- generate-python examples/schemas/camera --package-dir examples/bindings/py/examples_camera/src/examples_camera
-cargo run -p framework-schema -- generate-python examples/schemas/zivid --package-dir examples/bindings/py/examples_zivid/src/examples_zivid
+cargo run -p framework-schema -- generate-python examples/schemas/camera --distribution-dir examples/bindings/py/examples_camera
+cargo run -p framework-schema -- generate-python examples/schemas/zivid --distribution-dir examples/bindings/py/examples_zivid
 python -m pip install ./sdks/python ./examples/bindings/py/examples_camera ./examples/bindings/py/examples_zivid
 $env:PYTHONPATH = "examples/zivid_plugin/src"
 python -m unittest discover -s examples/zivid_plugin/tests -v

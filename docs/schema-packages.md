@@ -79,8 +79,8 @@ cargo run -p framework-schema -- check examples/schemas/zivid
 cargo run -p framework-schema -- resolve examples/schemas/zivid
 cargo run -p framework-schema -- update examples/schemas/zivid
 cargo run -p framework-schema -- compile examples/schemas/zivid --output bundle.json
-cargo run -p framework-schema -- generate-python examples/schemas/camera --package-dir examples/bindings/py/examples_camera/src/examples_camera
-cargo run -p framework-schema -- generate-python examples/schemas/zivid --package-dir examples/bindings/py/examples_zivid/src/examples_zivid
+cargo run -p framework-schema -- generate-python examples/schemas/camera --distribution-dir examples/bindings/py/examples_camera
+cargo run -p framework-schema -- generate-python examples/schemas/zivid --distribution-dir examples/bindings/py/examples_zivid
 ```
 
 `compile` on a directory emits the linked canonical bundle, as does `link`.
