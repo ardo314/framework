@@ -127,3 +127,26 @@ fn rust_example_distributions_match_compiler_artifacts() {
         }
     }
 }
+
+#[test]
+fn typescript_example_distributions_match_compiler_artifacts() {
+    let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    for name in ["camera", "zivid", "units", "geometry", "spatial"] {
+        let packages = example(name);
+        let identity = format!("examples:{name}@1.0.0");
+        let files =
+            framework_schema::generate_typescript_distribution(&packages, &identity).unwrap();
+        let directory = workspace
+            .join("examples/bindings/ts")
+            .join(format!("examples_{name}"));
+        for (file, expected) in files {
+            let path = directory.join(file);
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                expected,
+                "{}",
+                path.display()
+            );
+        }
+    }
+}

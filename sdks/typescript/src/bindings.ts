@@ -1,7 +1,7 @@
 /** Runtime conversions shared by compiler-generated ordinary value classes. */
 import { ValueError } from "./errors.js";
 import { Schemas } from "./schema.js";
-import type { Definition, Field, ValueType } from "./schema.js";
+import type { Definition, Field, ReflectionRow, ValueType } from "./schema.js";
 import { Behaviour, Blob, CallValueCodec, Entity, Named, Result, Service, Some, ValueCodec, Variant } from "./values.js";
 import type { ComponentSnapshot, RequestOptions, Revision, World } from "./client.js";
 import type { Query, QueryResult } from "./queries.js";
@@ -92,6 +92,29 @@ export class Bindings {
     this.#packages = new Map(schemas.packages.map(p => [p.package, {
       fingerprint: schemas.fingerprint(p.package), dependencies: p.dependencies.map(d => d.package),
     }]));
+  }
+  /** Compose independent generated binding packages without replacing their class ownership. */
+  static async forPackage(row: ReflectionRow, dependencies: readonly Bindings[] = []): Promise<Bindings> {
+    require(Array.isArray(dependencies) && dependencies.length <= 4096, "invalid generated dependencies");
+    const entries = new Map<string, Entry>(), schemas: Schemas[] = [];
+    let work = 0;
+    // Capture the registries before hashing metadata; later registration on a
+    // dependency must not change this composition while it awaits Web Crypto.
+    for (const dependency of dependencies) {
+      require(dependency instanceof Bindings, "invalid generated dependency binding");
+      schemas.push(dependency.schemas);
+      for (const [id, entry] of dependency.#types) {
+        require(++work <= 32768, "binding dependency work limit");
+        const previous = entries.get(id);
+        require(!previous || previous === entry, "conflicting generated dependency binding");
+        entries.set(id, entry);
+      }
+    }
+    const result = new Bindings(await Schemas.forPackage(row, schemas));
+    for (const [id, entry] of entries) {
+      result.#types.set(id, entry); result.#classes.set(entry.type, entry);
+    }
+    return result;
   }
   /** Registers generated value adapters, independently of execution registration. */
   register<T extends ValueBinding>(type: BindingType<T>, create: (fields: Record<string, unknown>) => T,

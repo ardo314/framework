@@ -1262,12 +1262,15 @@ remain the later #26 scope, dependent on the inspector, standard schemas and run
 
 ## Generated native plugin implementations
 
-The `generate-typescript --package-dir` command produces a package source directory with a direct root API. Generated services and behaviours expose `bind(implementation)`, with context and
+The `generate-typescript --distribution-dir` command produces an independent ESM
+package with a generated `package.json`, exact direct dependencies and a TypeScript
+build configuration. Use `--package-dir` when maintaining distribution metadata
+yourself. Generated services and behaviours expose `bind(implementation)`, with context and
 parameters inferred from the complete inherited schema contract. For example:
 
 ```typescript
 import { runPlugin } from "@framework/world-sdk/node";
-import { zivid_camera } from "./bindings/index.js";
+import { zivid_camera } from "@examples/zivid";
 
 await runPlugin(zivid_camera.bind({
   async getColor2d(ctx) {

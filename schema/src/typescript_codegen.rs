@@ -1,18 +1,99 @@
-use std::{collections::BTreeMap, fmt::Write};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fmt::Write,
+    path::Path,
+};
 
-use crate::{CompiledPackages, DeclarationKind, MemberKind, ValueType, rust_names};
+use crate::{
+    CompiledPackages, DeclarationKind, MemberKind, ValueType,
+    native_package::NativePackageIdentity, rust_names,
+};
+
+const SDK_PACKAGE: &str = "@framework/world-sdk";
+const SDK_VERSION: &str = "0.1.0";
+
+/// A schema graph cannot be represented by independent npm packages.
+#[derive(Debug, thiserror::Error)]
+pub enum TypeScriptPackageError {
+    #[error("root schema package `{0}` not found")]
+    MissingRoot(String),
+    #[error("schema package `{0}` conflicts with the Framework TypeScript SDK package name")]
+    ReservedName(String),
+    #[error("npm package name is too long: `{0}`")]
+    InvalidName(String),
+    #[error("schema package `{0}` has a version that npm cannot pin exactly")]
+    UnsupportedVersion(String),
+}
+
+fn npm_name(identity: &str) -> String {
+    let identity = NativePackageIdentity::from_compiled(identity);
+    format!("@{}/{}", identity.namespace, identity.name)
+}
+
+fn validate_graph(packages: &CompiledPackages) -> Result<(), TypeScriptPackageError> {
+    const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
+    for package in packages.packages() {
+        let identity = &package.schema().package;
+        let name = npm_name(identity);
+        if name == SDK_PACKAGE {
+            return Err(TypeScriptPackageError::ReservedName(identity.clone()));
+        }
+        if name.len() > 214 {
+            return Err(TypeScriptPackageError::InvalidName(name));
+        }
+        let exact = NativePackageIdentity::from_compiled(identity).version;
+        let version = semver::Version::parse(exact).expect("compiled version");
+        // npm's version resolver uses JavaScript safe integer components and
+        // ignores SemVer build metadata when matching exact requirements.
+        let oversized_prerelease = version.pre.as_str().split('.').any(|part| {
+            !part.is_empty()
+                && part.bytes().all(|byte| byte.is_ascii_digit())
+                && part
+                    .parse::<u64>()
+                    .map_or(true, |number| number > MAX_SAFE_INTEGER)
+        });
+        if !version.build.is_empty()
+            || exact.len() > 256
+            || oversized_prerelease
+            || [version.major, version.minor, version.patch]
+                .into_iter()
+                .any(|number| number > MAX_SAFE_INTEGER)
+        {
+            return Err(TypeScriptPackageError::UnsupportedVersion(identity.clone()));
+        }
+    }
+    Ok(())
+}
+
+fn dependency_aliases(
+    package: &crate::CompiledPackage,
+) -> Result<BTreeMap<String, String>, TypeScriptPackageError> {
+    let aliases = rust_names::allocate(
+        package
+            .schema()
+            .dependencies
+            .iter()
+            .map(|dependency| (dependency.package.clone(), npm_name(&dependency.package))),
+        &[SDK_PACKAGE],
+        false,
+    );
+    if let Some(alias) = aliases.values().find(|alias| alias.len() > 214) {
+        return Err(TypeScriptPackageError::InvalidName(alias.clone()));
+    }
+    Ok(aliases)
+}
 
 /// Generates a TypeScript ESM module of typed values and exact local contracts.
 ///
 /// The complete linked input becomes one module. Its top-level await verifies canonical
 /// reflection before exposing value, component and callable contracts.
 pub fn generate_typescript(packages: &CompiledPackages) -> String {
-    generate(packages, None)
+    generate(packages, None, None)
 }
 
 /// Generate editable native handler objects for one root package.
 pub fn scaffold_typescript(packages: &CompiledPackages, root: &str) -> String {
-    generate(packages, Some(root))
+    generate(packages, Some(root), None)
 }
 
 fn declaration_names(
@@ -34,21 +115,111 @@ fn declaration_names(
 pub fn generate_typescript_package(
     packages: &CompiledPackages,
     root: &str,
-) -> Option<crate::PackageSources> {
-    let packages = packages.dependency_closure(root)?;
-    let package = packages.package(root)?;
+) -> Result<crate::PackageSources, TypeScriptPackageError> {
+    let packages = packages
+        .dependency_closure(root)
+        .ok_or_else(|| TypeScriptPackageError::MissingRoot(root.into()))?;
+    validate_graph(&packages)?;
+    let package = packages.package(root).expect("selected root");
+    let aliases = dependency_aliases(package)?;
+    Ok(package_sources(&packages, root, &aliases))
+}
+
+/// Generate a complete npm distribution with exact direct schema dependencies.
+pub fn generate_typescript_distribution(
+    packages: &CompiledPackages,
+    root: &str,
+) -> Result<crate::DistributionFiles, TypeScriptPackageError> {
+    let packages = packages
+        .dependency_closure(root)
+        .ok_or_else(|| TypeScriptPackageError::MissingRoot(root.into()))?;
+    validate_graph(&packages)?;
+    let package = packages.package(root).expect("selected root");
+    let aliases = dependency_aliases(package)?;
+    let sources = package_sources(&packages, root, &aliases);
+    let version = NativePackageIdentity::from_compiled(root).version;
+    let mut dependencies = BTreeMap::from([(SDK_PACKAGE.to_owned(), SDK_VERSION.to_owned())]);
+    for dependency in &package.schema().dependencies {
+        let name = npm_name(&dependency.package);
+        let version = NativePackageIdentity::from_compiled(&dependency.package).version;
+        let alias = &aliases[&dependency.package];
+        let requirement = if *alias == name {
+            version.into()
+        } else {
+            format!("npm:{name}@{version}")
+        };
+        dependencies.insert(alias.clone(), requirement);
+    }
+    let manifest = serde_json::json!({
+        "_frameworkGenerated": "framework-schema",
+        "name": npm_name(root),
+        "version": version,
+        "description": format!("Typed Framework bindings for {root}"),
+        "type": "module",
+        "exports": { ".": "./dist/index.js" },
+        "types": "./dist/index.d.ts",
+        "files": ["dist"],
+        "engines": { "node": ">=22" },
+        "scripts": { "build": "tsc -p tsconfig.json", "prepack": "npm run build" },
+        "dependencies": dependencies,
+        "devDependencies": { "typescript": "7.0.2" }
+    });
+    let config = serde_json::json!({ "compilerOptions": {
+        "target": "ES2022", "module": "NodeNext", "moduleResolution": "NodeNext",
+        "lib": ["ES2022", "ESNext.Disposable", "DOM"], "types": [], "strict": true,
+        "skipLibCheck": true, "noUncheckedIndexedAccess": true, "exactOptionalPropertyTypes": true,
+        "noUnusedLocals": true, "noUnusedParameters": true, "verbatimModuleSyntax": true,
+        "declaration": true, "noEmitOnError": true, "rootDir": "src", "outDir": "dist",
+        "forceConsistentCasingInFileNames": true
+    }, "include": ["src/**/*.ts"] });
+    let mut files = crate::DistributionFiles::from([
+        (
+            "package.json".into(),
+            format!(
+                "{}\n",
+                serde_json::to_string_pretty(&manifest).expect("manifest serialization")
+            ),
+        ),
+        (
+            "tsconfig.json".into(),
+            format!(
+                "// Generated by framework-schema. Do not edit.\n{}\n",
+                serde_json::to_string_pretty(&config).expect("config serialization")
+            ),
+        ),
+    ]);
+    files.extend(
+        sources
+            .into_iter()
+            .map(|(name, source)| (Path::new("src").join(name), source)),
+    );
+    Ok(files)
+}
+
+fn package_sources(
+    packages: &CompiledPackages,
+    root: &str,
+    aliases: &BTreeMap<String, String>,
+) -> crate::PackageSources {
+    let package = packages.package(root).expect("selected root");
     let namespaces =
-        crate::codegen_methods::package_names(&packages, &["SCHEMAS", "_BINDINGS", "_fw"], false);
+        crate::codegen_methods::package_names(packages, &["SCHEMAS", "_BINDINGS", "_fw"], false);
     let mut reserved: Vec<_> = namespaces.values().map(String::as_str).collect();
     reserved.extend(["TYPE_ID", "PACKAGE_FINGERPRINT"]);
     let names = declaration_names(package, &reserved);
     let exports = rust_names::allocate(
         names.iter().map(|(id, name)| (id.clone(), name.clone())),
-        &["linked", "SCHEMAS", "PACKAGE_ID", "PACKAGE_FINGERPRINT"],
+        &[
+            "linked",
+            "SCHEMAS",
+            "BINDINGS",
+            "PACKAGE_ID",
+            "PACKAGE_FINGERPRINT",
+        ],
         false,
     );
     let mut entry = String::from(
-        "// Generated by framework-schema. Do not edit.\nexport * as linked from \"./bindings.js\";\nexport { SCHEMAS } from \"./bindings.js\";\n",
+        "// Generated by framework-schema. Do not edit.\nexport * as linked from \"./bindings.js\";\nexport { SCHEMAS, BINDINGS } from \"./bindings.js\";\n",
     );
     writeln!(
         entry,
@@ -60,13 +231,20 @@ pub fn generate_typescript_package(
     for (id, name) in names {
         writeln!(entry, "export import {} = _root.{name};", exports[&id]).unwrap();
     }
-    Some(BTreeMap::from([
+    BTreeMap::from([
         ("index.ts", entry),
-        ("bindings.ts", generate_typescript(&packages)),
-    ]))
+        (
+            "bindings.ts",
+            generate(packages, None, Some((root, aliases))),
+        ),
+    ])
 }
 
-fn generate(packages: &CompiledPackages, scaffold: Option<&str>) -> String {
+fn generate(
+    packages: &CompiledPackages,
+    scaffold: Option<&str>,
+    distribution: Option<(&str, &BTreeMap<String, String>)>,
+) -> String {
     let graph: BTreeMap<_, _> = packages
         .packages()
         .iter()
@@ -81,7 +259,23 @@ fn generate(packages: &CompiledPackages, scaffold: Option<&str>) -> String {
     let mut reserved: Vec<_> = package_names.values().map(String::as_str).collect();
     reserved.extend(["TYPE_ID", "PACKAGE_FINGERPRINT"]);
     for package in packages.packages() {
-        let names = declaration_names(package, &reserved);
+        let names = if distribution.is_some_and(|(root, _)| package.schema().package != root) {
+            // External declarations were named in their own package closure,
+            // independent of extra namespace names in the importing graph.
+            let closure = packages
+                .dependency_closure(&package.schema().package)
+                .expect("linked dependency");
+            let namespaces = crate::codegen_methods::package_names(
+                &closure,
+                &["SCHEMAS", "_BINDINGS", "_fw"],
+                false,
+            );
+            let mut reserved: Vec<_> = namespaces.values().map(String::as_str).collect();
+            reserved.extend(["TYPE_ID", "PACKAGE_FINGERPRINT"]);
+            declaration_names(package, &reserved)
+        } else {
+            declaration_names(package, &reserved)
+        };
         for declaration in &package.schema().declarations {
             let path = format!(
                 "{}.{}",
@@ -125,37 +319,92 @@ fn generate(packages: &CompiledPackages, scaffold: Option<&str>) -> String {
         return scaffold_handlers(root, &graph, &declarations);
     }
     let mut output = String::from(
-        "// Generated by framework-schema generate-typescript. Do not edit.\nimport * as _fw from \"@framework/world-sdk\";\n\nexport const SCHEMAS = await _fw.Schemas.fromRows([\n",
+        "// Generated by framework-schema generate-typescript. Do not edit.\nimport * as _fw from \"@framework/world-sdk\";\n",
     );
-    for package in packages.packages() {
-        writeln!(
-            output,
-            "  [{}, {}, new globalThis.TextEncoder().encode({})],",
-            literal(&package.schema().package),
-            literal(package.fingerprint()),
-            literal(std::str::from_utf8(package.canonical_bytes()).expect("canonical UTF-8"))
-        )
-        .unwrap();
-    }
-    output.push_str("]);\n");
-    if packages.packages().iter().any(|p| {
-        p.schema().declarations.iter().any(|d| {
-            matches!(
-                d.kind,
-                DeclarationKind::Component
-                    | DeclarationKind::Behaviour
-                    | DeclarationKind::Service
-                    | DeclarationKind::System
-            ) || d.members.iter().any(|m| {
-                m.definition.is_value() || matches!(m.definition, MemberKind::Event { .. })
+    if let Some((root, aliases)) = distribution {
+        let package = packages.package(root).expect("selected root");
+        let mut imported = BTreeSet::new();
+        let mut bindings = Vec::new();
+        for (index, dependency) in package.schema().dependencies.iter().enumerate() {
+            let alias = &aliases[&dependency.package];
+            let binding = format!("_dependency_{index}");
+            let linked = format!("_linked_{index}");
+            // Import the registry from every direct dependency, and re-export
+            // its namespaces through one path for each exact package identity.
+            let closure = packages
+                .dependency_closure(&dependency.package)
+                .expect("linked dependency");
+            let namespaces = crate::codegen_methods::package_names(
+                &closure,
+                &["SCHEMAS", "_BINDINGS", "_fw"],
+                false,
+            );
+            let namespaces = namespaces
+                .into_iter()
+                .filter(|(identity, _)| imported.insert(identity.clone()))
+                .collect::<Vec<_>>();
+            if namespaces.is_empty() {
+                writeln!(
+                    output,
+                    "import {{ BINDINGS as {binding} }} from {};",
+                    literal(alias)
+                )
+                .unwrap();
+            } else {
+                writeln!(
+                    output,
+                    "import {{ BINDINGS as {binding}, linked as {linked} }} from {};",
+                    literal(alias)
+                )
+                .unwrap();
+                for (identity, original) in namespaces {
+                    writeln!(
+                        output,
+                        "export import {} = {linked}.{original};",
+                        package_names[&identity]
+                    )
+                    .unwrap();
+                }
+            }
+            bindings.push(binding);
+        }
+        writeln!(output, "\nconst _BINDINGS = await _fw.Bindings.forPackage(\n  [{}, {}, new globalThis.TextEncoder().encode({})],\n  [{}],\n);\nexport const BINDINGS = _BINDINGS;\nexport const SCHEMAS = _BINDINGS.schemas;", literal(root), literal(package.fingerprint()), literal(std::str::from_utf8(package.canonical_bytes()).expect("canonical UTF-8")), bindings.join(", ")).unwrap();
+    } else {
+        output.push_str("\nexport const SCHEMAS = await _fw.Schemas.fromRows([\n");
+        for package in packages.packages() {
+            writeln!(
+                output,
+                "  [{}, {}, new globalThis.TextEncoder().encode({})],",
+                literal(&package.schema().package),
+                literal(package.fingerprint()),
+                literal(std::str::from_utf8(package.canonical_bytes()).expect("canonical UTF-8"))
+            )
+            .unwrap();
+        }
+        output.push_str("]);\n");
+        if packages.packages().iter().any(|p| {
+            p.schema().declarations.iter().any(|d| {
+                matches!(
+                    d.kind,
+                    DeclarationKind::Component
+                        | DeclarationKind::Behaviour
+                        | DeclarationKind::Service
+                        | DeclarationKind::System
+                ) || d.members.iter().any(|m| {
+                    m.definition.is_value() || matches!(m.definition, MemberKind::Event { .. })
+                })
             })
-        })
-    }) {
-        output.push_str("const _BINDINGS = new _fw.Bindings(SCHEMAS);\n");
+        }) {
+            output.push_str("const _BINDINGS = new _fw.Bindings(SCHEMAS);\n");
+        }
     }
     output.push('\n');
     let mut registrations = Vec::new();
-    for package in packages.packages() {
+    for package in packages
+        .packages()
+        .iter()
+        .filter(|package| distribution.is_none_or(|(root, _)| package.schema().package == root))
+    {
         writeln!(
             output,
             "export namespace {} {{",
@@ -261,6 +510,11 @@ fn generate(packages: &CompiledPackages, scaffold: Option<&str>) -> String {
     }
     for (path, mapping) in registrations {
         writeln!(output, "_BINDINGS.register({path}, data => new {path}(data as _fw.ConstructorFields<typeof {path}>), {mapping});").unwrap();
+    }
+    if distribution.is_some() {
+        while output.ends_with("\n\n") {
+            output.pop();
+        }
     }
     output
 }

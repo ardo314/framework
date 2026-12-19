@@ -1,0 +1,27 @@
+{
+  "_frameworkGenerated": "framework-schema",
+  "dependencies": {
+    "@framework/world-sdk": "0.1.0"
+  },
+  "description": "Typed Framework bindings for examples:units@1.0.0",
+  "devDependencies": {
+    "typescript": "7.0.2"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": "./dist/index.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "name": "@examples/units",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "prepack": "npm run build"
+  },
+  "type": "module",
+  "types": "./dist/index.d.ts",
+  "version": "1.0.0"
+}

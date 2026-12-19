@@ -96,10 +96,34 @@ function acyclic(graph: Map<string, Set<string>>): void {
 }
 
 export class Schemas {
-  #packages = new Map<string, { fingerprint: string; schema: CanonicalSchema }>();
+  #packages = new Map<string, { fingerprint: string; schema: CanonicalSchema; canonicalBytes: Uint8Array }>();
   #declarations = new Map<string, Declaration>();
   #definitions = new Map<string, Definition>();
   private constructor() {}
+
+  /** Compose one generated package with previously validated dependency graphs. */
+  static async forPackage(row: ReflectionRow, dependencies: readonly Schemas[]): Promise<Schemas> {
+    const bound = limits(), rows = new Map<string, ReflectionRow>();
+    require(Array.isArray(row) && row.length === 3, "invalid generated package row");
+    packageMetadata(row[0], row[1]);
+    array(dependencies, bound);
+    let work = 0, total = 0;
+    for (const dependency of dependencies) {
+      require(dependency instanceof Schemas, "invalid generated dependency");
+      for (const [id, { fingerprint, canonicalBytes }] of dependency.#packages) {
+        require(++work <= bound.maxItems, "reflection work limit");
+        const previous = rows.get(id);
+        if (previous) require(previous[1] === fingerprint, "conflicting generated dependency fingerprint");
+        else {
+          total += canonicalBytes.length;
+          require(total <= bound.maxBytes && rows.size < bound.maxArray, "reflection composition limit");
+          rows.set(id, [id, fingerprint, canonicalBytes]);
+        }
+      }
+    }
+    require(!rows.has(row[0]), "duplicate generated root package");
+    return await Schemas.fromRows([...rows.values(), row], bound);
+  }
 
   /** Load the compiler's linked JSON bundle, checking the same canonical fingerprints as reflection rows. */
   static async fromBundle(bundle: unknown, options: Partial<Limits> = {}): Promise<Schemas> {
@@ -140,7 +164,7 @@ export class Schemas {
         const hash = new Uint8Array(await globalThis.crypto.subtle.digest("SHA-256", hashInput));
         require(fingerprint === "sha256:" + Array.from(hash, byte => byte.toString(16).padStart(2, "0")).join(""), "reflection fingerprint mismatch");
         // Full structural/link validation follows after all exact packages are present.
-        result.#packages.set(id, { fingerprint, schema: schema as CanonicalSchema });
+        result.#packages.set(id, { fingerprint, schema: schema as CanonicalSchema, canonicalBytes: data });
       }
       result.#validate(bound); return result;
     } catch (error) { if (error instanceof ValueError) throw error; throw new ValueError("invalid reflection artifact"); }
