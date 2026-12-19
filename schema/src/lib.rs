@@ -37,7 +37,8 @@ pub use rust_codegen::{
     generate_rust_sdk_package, scaffold_rust,
 };
 pub use typescript_codegen::{
-    generate_typescript, generate_typescript_package, scaffold_typescript,
+    TypeScriptPackageError, generate_typescript, generate_typescript_distribution,
+    generate_typescript_package, scaffold_typescript,
 };
 
 /// Generated source files relative to the language package's source root.

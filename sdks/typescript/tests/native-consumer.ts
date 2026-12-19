@@ -83,13 +83,20 @@ schema.node_worker.bind({ ...implementation, read: () => "wrong" });
 // @ts-expect-error behaviour clients require an entity
 new schema.node_device.Client(world);
 
-import { zivid_camera, linked, PACKAGE_ID } from "./schema-package/index.js";
+import { zivid_camera, linked, PACKAGE_ID } from "@examples/zivid";
+import { color2d } from "@examples/camera";
+import { position3 } from "@examples/geometry";
+import { millimetres } from "@examples/units";
+import { sample } from "@examples/spatial";
 const packageImpl: zivid_camera.Implementation = {
   getColor2d: context => new Uint8Array(Number(context.entity.id)),
   getZividFrame: () => new Uint8Array(),
 };
 void zivid_camera.bind(packageImpl);
 const sameContract: typeof zivid_camera = linked.examples_zivid_v1_0_0.zivid_camera;
-void [sameContract, PACKAGE_ID];
+const sameInterface: typeof color2d = linked.examples_camera_v1_0_0.color2d;
+const coordinate = new millimetres.Millimetres({ value: 1 });
+const position: sample.Value["position"] = new position3.Position3({ x: coordinate, y: coordinate, z: coordinate });
+void [sameContract, sameInterface, PACKAGE_ID, position];
 // @ts-expect-error the root package exports inherited handlers with exact result types
 zivid_camera.bind({ ...packageImpl, getColor2d: () => "not bytes" });

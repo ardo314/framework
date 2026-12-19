@@ -119,18 +119,18 @@ The [package reference](schema-packages.md) defines canonical bytes and fingerpr
 
 ## Language package sources
 
-The SDK generators accept `--package-dir <source-dir>`. Python and Rust also accept
-`--distribution-dir <directory>` to emit an installable distribution with
-`pyproject.toml` or `Cargo.toml` and the generated sources under `src/`. The first schema input
-selects the root package. The compiler links its exact transitive dependencies
-and emits the root public API. Python and Rust package source trees import independently
-generated dependency packages. TypeScript source trees currently bundle the linked
-declarations. Unrelated supplied schemas are excluded.
+The SDK generators accept `--package-dir <source-dir>` to emit an independent
+source tree, or `--distribution-dir <directory>` to include the native manifest
+and generated sources under `src/`. The first schema input selects
+the root package. The compiler links its exact transitive dependencies and emits
+the root public API. All three generators import independent dependency packages.
+Unrelated supplied schemas are excluded.
 
 ```powershell
 framework-schema generate-python examples/schemas/camera --distribution-dir examples/bindings/py/examples_camera
 framework-schema generate-python examples/schemas/zivid --distribution-dir examples/bindings/py/examples_zivid
-framework-schema generate-typescript examples/schemas/zivid --package-dir src
+framework-schema generate-typescript examples/schemas/camera --distribution-dir examples/bindings/ts/examples_camera
+framework-schema generate-typescript examples/schemas/zivid --distribution-dir examples/bindings/ts/examples_zivid
 framework-schema generate-rust-sdk examples/schemas/camera --distribution-dir examples/bindings/rust/examples_camera
 framework-schema generate-rust-sdk examples/schemas/zivid --distribution-dir examples/bindings/rust/examples_zivid
 ```
@@ -189,10 +189,24 @@ the corresponding exact packages through a registry or configure local `[patch.c
 the consuming project's root manifest. Generated distribution manifests contain
 portable version requirements.
 
+TypeScript distribution generation emits an ESM npm package scoped by schema
+namespace, for example `@examples/zivid`. Its `package.json` lists the target SDK
+and exact direct dependencies, and `tsconfig.json` builds JavaScript and declaration
+files in `dist/`. Install the corresponding SDK and dependency packages from a
+registry or local archives before running `npm run build` in the generated package.
+`npm pack` builds and packages its ESM output, which works in Node and in a browser
+using a bundler or import map. Native implementation registration still requires
+the SDK's Node entry point.
+
+The SDK composes and validates the imported reflection rows and value classes,
+deduplicating diamond dependencies. Conflicting fingerprints or duplicate native
+class identities for the same nominal type cause an explicit error. npm-scoped
+names preserve schema namespaces; coexisting direct versions use npm dependency
+aliases. Build metadata and versions outside npm's exact pinning limits are rejected.
+
 Distribution mode updates compiler-owned files and refuses to overwrite a manually
 maintained manifest. Use `--package-dir` for owner-managed metadata and `--output`
-for linked single-file bindings. TypeScript currently requires its package
-manifest to be maintained by the package owner.
+for linked single-file bindings.
 
 ## Plugin handler scaffolds
 

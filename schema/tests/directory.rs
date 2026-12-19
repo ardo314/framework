@@ -3,7 +3,7 @@ mod common;
 use common::TempDirectory;
 use framework_schema::{
     SchemaSource, compile_directory, compile_packages, generate_python_distribution,
-    generate_rust_distribution,
+    generate_rust_distribution, generate_typescript_distribution,
 };
 use std::{
     fs,
@@ -148,6 +148,8 @@ fn version_ranges_lock_and_update_the_exact_dependency() {
     assert!(locked_distribution[Path::new("pyproject.toml")].contains("schema-camera==1.2.0"));
     let locked_rust = generate_rust_distribution(&locked.packages, &locked.root).unwrap();
     assert!(locked_rust[Path::new("Cargo.toml")].contains("schema-camera = \"=1.2.0\""));
+    let locked_ts = generate_typescript_distribution(&locked.packages, &locked.root).unwrap();
+    assert!(locked_ts[Path::new("package.json")].contains("\"@schema/camera\": \"1.2.0\""));
     let updated = compile_directory(&root, &[], true).unwrap();
     assert!(updated.packages.package("schema:camera@1.4.0").is_some());
     let updated_distribution =
@@ -155,6 +157,8 @@ fn version_ranges_lock_and_update_the_exact_dependency() {
     assert!(updated_distribution[Path::new("pyproject.toml")].contains("schema-camera==1.4.0"));
     let updated_rust = generate_rust_distribution(&updated.packages, &updated.root).unwrap();
     assert!(updated_rust[Path::new("Cargo.toml")].contains("schema-camera = \"=1.4.0\""));
+    let updated_ts = generate_typescript_distribution(&updated.packages, &updated.root).unwrap();
+    assert!(updated_ts[Path::new("package.json")].contains("\"@schema/camera\": \"1.4.0\""));
     fs::write(
         newer.join("src/main.framework"),
         "record frame { data: string }",
@@ -237,6 +241,8 @@ fn import_scopes_and_manifest_dependencies_are_enforced() {
     assert!(distribution[Path::new("pyproject.toml")].contains("schema-camera==1.0.0"));
     let rust = generate_rust_distribution(&compiled.packages, &compiled.root).unwrap();
     assert!(rust[Path::new("Cargo.toml")].contains("schema-camera = \"=1.0.0\""));
+    let ts = generate_typescript_distribution(&compiled.packages, &compiled.root).unwrap();
+    assert!(ts[Path::new("package.json")].contains("\"@schema/camera\": \"1.0.0\""));
 }
 
 #[test]

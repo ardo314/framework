@@ -500,8 +500,11 @@ fn package_output_selects_root_and_exact_dependency_closure() {
             assert!(!content.contains("pub mod a_leaf_v1_0_0 {"));
             assert!(content.contains("a_leaf_v1_0_0::bytes::Bytes"));
         } else {
-            assert!(content.contains("a:dep@1.0.0/camera"));
-            assert!(content.contains("a:leaf@1.0.0/bytes"));
+            assert!(content.contains("from \"@a/dep\""));
+            assert!(!content.contains("from \"@a/leaf\""));
+            assert!(!content.contains("export namespace a_dep_v1_0_0 {"));
+            assert!(!content.contains("export namespace a_leaf_v1_0_0 {"));
+            assert!(content.contains("a_leaf_v1_0_0.bytes.Bytes"));
         }
         assert!(content.contains("capture"));
         assert!(!content.contains("a:unrelated@1.0.0"));
@@ -522,6 +525,59 @@ fn package_output_selects_root_and_exact_dependency_closure() {
             content
         );
     }
+}
+
+#[test]
+fn typescript_distribution_cli_emits_and_protects_native_manifests() {
+    let temp = TempDirectory::new();
+    let root = temp.0.join("root.framework");
+    let dep = temp.0.join("dep.framework");
+    fs::write(
+        &dep,
+        "package demo:camera@1.0.0; interface camera { capture: func() -> list<u8>; }",
+    )
+    .unwrap();
+    fs::write(&root, "package demo:zivid@2.0.0; use demo:camera@1.0.0{camera}; behaviour device implements camera;").unwrap();
+    let distribution = temp.0.join("typescript-distribution");
+    let generate = || {
+        command()
+            .arg("generate-typescript")
+            .arg(&root)
+            .arg(&dep)
+            .arg("--distribution-dir")
+            .arg(&distribution)
+            .output()
+            .unwrap()
+    };
+    let output = generate();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let manifest = fs::read_to_string(distribution.join("package.json")).unwrap();
+    let parsed: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(parsed["name"], "@demo/zivid");
+    assert_eq!(parsed["dependencies"]["@demo/camera"], "1.0.0");
+    assert_eq!(parsed["dependencies"]["@framework/world-sdk"], "0.1.0");
+    assert!(distribution.join("tsconfig.json").is_file());
+    assert!(distribution.join("src/index.ts").is_file());
+    assert!(distribution.join("src/bindings.ts").is_file());
+    assert!(generate().status.success());
+    assert_eq!(
+        fs::read_to_string(distribution.join("package.json")).unwrap(),
+        manifest
+    );
+    fs::write(
+        distribution.join("package.json"),
+        "{\"name\":\"hand-written\"}",
+    )
+    .unwrap();
+    assert!(!generate().status.success());
+    assert_eq!(
+        fs::read_to_string(distribution.join("package.json")).unwrap(),
+        "{\"name\":\"hand-written\"}"
+    );
 }
 
 #[test]

@@ -35,6 +35,7 @@ import { runBlobs } from "./blobs.mjs";
 import { runTransferEdges } from "./transfers-peer.mjs";
 import { runTransfers, startTransferOwner } from "./transfers.mjs";
 import { runCalleeEdges } from "./stream-callee-peer.mjs";
+import { runPackageBindings, runPackagedZivid } from "./package-bindings.mjs";
 import { configureNats } from "../../../tools/testing/nats.mjs";
 
 const sdkRoot = fileURLToPath(new URL("../", import.meta.url));
@@ -81,8 +82,21 @@ try {
   generate("stale-online", inputs.map(input => input === "sdks/typescript/tests/fixtures/sdk.framework" ? staleSdk : input));
   const metadata = path.join(directory, "metadata.framework"); await writeFile(metadata, "package empty:metadata@1.0.0; system processing; relationship parent;");
   generate("metadata", [metadata]);
-  execFileSync(compiler, ["generate-typescript", "examples/schemas/zivid",
-    "--package-dir", path.join(directory, "schema-package")], { cwd: root, stdio: "inherit" });
+  // Build and install exact distributions in dependency order. The SDK and
+  // previously installed packages resolve from the consumer's node_modules.
+  const packageNames = ["camera", "zivid", "units", "geometry", "spatial", "diamond"];
+  const diamondSource = path.join(directory, "diamond.framework");
+  await writeFile(diamondSource, "package examples:diamond@1.0.0; use examples:geometry@1.0.0{position3}; use examples:units@1.0.0{millimetres}; record measurement { position: position3, distance: millimetres }");
+  for (const name of packageNames) {
+    const packageDir = path.join(directory, "schema-distributions", `examples_${name}`);
+    const sources = name === "diamond" ? [diamondSource, "examples/schemas/geometry"] : [`examples/schemas/${name}`];
+    execFileSync(compiler, ["generate-typescript", ...sources, "--distribution-dir", packageDir], { cwd: root, stdio: "inherit" });
+    execFileSync(process.execPath, [path.join(sdkRoot, "node_modules/typescript/bin/tsc"), "-p", path.join(packageDir, "tsconfig.json")],
+      { cwd: packageDir, stdio: "inherit" });
+    const [packedPackage] = JSON.parse(npm(["pack", "--ignore-scripts", "--json", "--pack-destination", directory], packageDir));
+    npm(["install", "--ignore-scripts", "--no-audit", "--no-fund", "--offline", "--cache", path.join(directory, "npm-cache"), path.join(directory, packedPackage.filename)], directory);
+  }
+  await writeFile(path.join(directory, "installed-packages.mjs"), packageNames.map(name => `export * as ${name} from "@examples/${name}";`).join("\n"));
   await writeFile(path.join(directory, "consumer.ts"), await readFile(new URL("consumer.ts", import.meta.url)));
   await writeFile(path.join(directory, "generated-consumer.ts"), await readFile(new URL("generated-consumer.ts", import.meta.url)));
   await writeFile(path.join(directory, "native-consumer.ts"), await readFile(new URL("native-consumer.ts", import.meta.url)));
@@ -96,6 +110,9 @@ try {
   await writeFile(path.join(directory, "plugin-process.mjs"), await readFile(new URL("plugin-process.mjs", import.meta.url)));
   await writeFile(path.join(directory, "entry.mjs"), 'export * from "@framework/world-sdk";\n');
   const sdk = await import(pathToFileURL(path.join(directory, "entry.mjs")).href);
+  const installedPackages = await import(pathToFileURL(path.join(directory, "installed-packages.mjs")).href);
+  const packageResult = await runPackageBindings(sdk, installedPackages);
+  console.log(`Node independent installed schema packages: ${packageResult.checks} assertions`);
   await writeFile(path.join(directory, "native.mjs"), 'export * from "@framework/world-sdk/node";\n');
   const native = await import(pathToFileURL(path.join(directory, "native.mjs")).href);
   const cbor = await import(pathToFileURL(path.join(directory, "node_modules/@framework/world-sdk/dist/cbor.js")).href);
@@ -137,6 +154,14 @@ try {
   console.log(`Node installed package: ${result.vectors} shared vectors; ${result.checks} assertions`);
 
   const dist = path.join(directory, "node_modules/@framework/world-sdk/dist"), routes = new Map();
+  const importMap = { "@framework/world-sdk": "/sdk/index.js" };
+  for (const name of packageNames) {
+    const packageDist = path.join(directory, `node_modules/@examples/${name}/dist`);
+    importMap[`@examples/${name}`] = `/packages/${name}/index.js`;
+    for (const file of await readdir(packageDist)) if (file.endsWith(".js")) routes.set(`/packages/${name}/${file}`, ["text/javascript", await readFile(path.join(packageDist, file))]);
+  }
+  routes.set("/installed-packages.mjs", ["text/javascript", await readFile(path.join(directory, "installed-packages.mjs"))]);
+  routes.set("/package-bindings.mjs", ["text/javascript", await readFile(new URL("package-bindings.mjs", import.meta.url))]);
   for (const name of await readdir(dist)) if (name.endsWith(".js")) routes.set("/sdk/" + name, ["text/javascript", await readFile(path.join(dist, name))]);
   routes.set("/shared.mjs", ["text/javascript", await readFile(new URL("shared.mjs", import.meta.url))]);
   routes.set("/online.mjs", ["text/javascript", await readFile(new URL("online.mjs", import.meta.url))]);
@@ -168,7 +193,7 @@ try {
   routes.set("/bundle.json", ["application/json", JSON.stringify(bundle)]);
   routes.set("/vectors.json", ["application/json", JSON.stringify(fixtures)]);
   server = createServer((request, response) => {
-    const [mime, data] = routes.get(request.url) ?? ["text/html", "<!doctype html><title>Framework SDK acceptance</title>"];
+    const [mime, data] = routes.get(request.url) ?? ["text/html", `<!doctype html><title>Framework SDK acceptance</title><script type="importmap">${JSON.stringify({ imports: importMap })}</script>`];
     response.writeHead(200, { "content-type": mime }); response.end(data);
   });
   await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -176,6 +201,7 @@ try {
   if (!process.env.FRAMEWORK_RUNTIME_BIN) execFileSync("cargo", ["build", "--locked", "-p", "framework-runtime", "--bin", "framework-runtime"], { cwd: root, stdio: "inherit" });
   const config = path.join(directory, "runtime.json");
   const runtimeSources = inputs.filter(input => typeof input === "string").map(input => path.resolve(root, input));
+  runtimeSources.push(path.resolve(root, "examples/schemas/zivid"));
   const caps = ["read", "write", "install-schema", "execute", "lifecycle", "invoke"];
   await writeFile(config, JSON.stringify({ version: 1, listen: "127.0.0.1:0", data_dir: "data",
     network: { allowed_origins: [origin] }, worlds: [{ schemas: runtimeSources }, { schemas: runtimeSources }], credentials: [
@@ -273,6 +299,12 @@ try {
   const page = await browser.newPage(), errors = [];
   page.on("pageerror", error => errors.push(error.message));
   await page.goto(origin);
+  const browserPackages = await page.evaluate(async () => {
+    const { runPackageBindings } = await import("/package-bindings.mjs");
+    return await runPackageBindings(await import("/sdk/index.js"), await import("/installed-packages.mjs"));
+  });
+  assert.deepEqual(browserPackages, packageResult); assert.deepEqual(errors, []);
+  console.log(`Browser independent installed schema packages: ${browserPackages.checks} assertions`);
   const browserSessions = await page.evaluate(async () => {
     const sdk = await import("/sdk/index.js"), cbor = await import("/sdk/cbor.js"), { runSessionEdges } = await import("/session.mjs");
     return await runSessionEdges(sdk, cbor, await (await fetch("/bundle.json")).json(), {
@@ -427,6 +459,15 @@ try {
   assert.equal(browserInvocation.checks, (await runInvocation(sdk, generated, runtimeUrl, NATIVE_TOKEN, 2n)).checks);
   console.log(`Browser to Node/fixture invocation: ${browserInvocation.checks} assertions`);
   await browserPlugin.close(); browserPlugin = undefined;
+  await runPackagedZivid(sdk, native, installedPackages.zivid, runtimeUrl, NATIVE_TOKEN, id => page.evaluate(async ({ url, token, id }) => {
+    const sdk = await import("/sdk/index.js"), { zivid } = await import("/installed-packages.mjs");
+    const client = await sdk.Client.connect(url, token, { capabilities: [0, 5] });
+    try {
+      const world = await client.world(2n), camera = new zivid.zivid_camera.Client(world, world.entity(BigInt(id)));
+      return [[...await camera.getColor2d()], [...await camera.getZividFrame()]];
+    } finally { client.close(); }
+  }, { url: runtimeUrl, token: BROWSER_TOKEN, id: String(id) }));
+  console.log("Installed Zivid native implementation and browser caller: inherited and custom calls passed");
   console.log(`Browser real-runtime generated component/projection adapters: ${browserOnline.adapters.checks} assertions`);
   await verifySources("browser", browserOnline.schemas);
   console.log(`Browser real-runtime schema control: ${browserOnline.schemas.checks} assertions; schema source/fingerprint roundtrip`);
