@@ -28,17 +28,18 @@ pub use artifact::{
 pub use directory::{DirectoryCompilation, DirectoryError, compile_directory, read_directory};
 pub use linker::{PackageError, SchemaSource, compile_packages};
 pub use model::*;
+pub use native_package::{NativeLanguage, NativePackageError, generate_native_packages};
 pub use python_codegen::{
     PythonPackageError, generate_python, generate_python_distribution, generate_python_package,
-    scaffold_python,
+    scaffold_python, scaffold_python_package,
 };
 pub use rust_codegen::{
     RustPackageError, generate_rust, generate_rust_distribution, generate_rust_sdk,
-    generate_rust_sdk_package, scaffold_rust,
+    generate_rust_sdk_package, scaffold_rust, scaffold_rust_package,
 };
 pub use typescript_codegen::{
     TypeScriptPackageError, generate_typescript, generate_typescript_distribution,
-    generate_typescript_package, scaffold_typescript,
+    generate_typescript_package, scaffold_typescript, scaffold_typescript_package,
 };
 
 /// Generated source files relative to the language package's source root.

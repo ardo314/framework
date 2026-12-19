@@ -6,7 +6,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: framework-schema check <input> [candidate-directory...]\n       framework-schema compile <input> [candidate-directory...] [--output <file>]\n       framework-schema resolve <directory> [candidate-directory...]\n       framework-schema update <directory> [candidate-directory...]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file> | --package-dir <source-dir> | --distribution-dir <directory>]\n       framework-schema generate-python <input>... [--output <file> | --package-dir <source-dir> | --distribution-dir <directory>]\n       framework-schema generate-typescript <input>... [--output <file> | --package-dir <source-dir> | --distribution-dir <directory>]\n       framework-schema scaffold-python <root> [dependency...] [--output <file>]\n       framework-schema scaffold-typescript <root> [dependency...] [--output <file>]\n       framework-schema scaffold-rust <root> [dependency...] [--output <file>]\n\nDirectory inputs discover schema.toml and src files, and resolve local dependencies. Use resolve <directory> or update <directory> to create or refresh schema.lock. Legacy files remain supported. Package directories and scaffolds target the first input package. Package directories contain root exports. Package directories import independent dependency packages. Distribution directories include their native manifest and src. Scaffolds refuse to overwrite existing files. Output defaults to stdout.";
+const USAGE: &str = "Usage: framework-schema check <input> [candidate-directory...]\n       framework-schema compile <input> [candidate-directory...] [--output <file>]\n       framework-schema resolve <directory> [candidate-directory...]\n       framework-schema update <directory> [candidate-directory...]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file> | --package-dir <source-dir> | --distribution-dir <directory> | --recursive-dir <directory>]\n       framework-schema generate-python <input>... [--output <file> | --package-dir <source-dir> | --distribution-dir <directory> | --recursive-dir <directory>]\n       framework-schema generate-typescript <input>... [--output <file> | --package-dir <source-dir> | --distribution-dir <directory> | --recursive-dir <directory>]\n       framework-schema generate-packages <root> [dependency...] --recursive-dir <directory>\n       framework-schema scaffold-python <root> [dependency...] [--linked] [--output <file>]\n       framework-schema scaffold-typescript <root> [dependency...] [--linked] [--output <file>]\n       framework-schema scaffold-rust <root> [dependency...] [--linked] [--output <file>]\n\nDirectory inputs discover schema.toml and src files, and resolve local dependencies. Use resolve <directory> or update <directory> to create or refresh schema.lock. Legacy files remain supported. Package directories and scaffolds target the first input package. Package directories contain root exports. Package directories import independent dependency packages. Distribution directories include their native manifest and src. Recursive generation emits the exact dependency closure in language-first directories. Scaffolds import independent packages by default; --linked targets single-file bindings. Scaffolds refuse to overwrite existing files. Output defaults to stdout.";
 
 fn main() -> ExitCode {
     match run() {
@@ -32,6 +32,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         || command == "generate-rust-sdk"
         || command == "generate-python"
         || command == "generate-typescript"
+        || command == "generate-packages"
         || command == "scaffold-python"
         || command == "scaffold-typescript"
         || command == "scaffold-rust"
@@ -79,13 +80,25 @@ fn package_command(
     let mut output = None;
     let mut package_dir = None;
     let mut distribution_dir = None;
+    let mut recursive_dir = None;
+    let mut linked_scaffold = false;
     while let Some(arg) = args.next() {
-        if arg == "--output" || arg == "--package-dir" || arg == "--distribution-dir" {
+        if arg == "--linked" && command.starts_with("scaffold-") {
+            linked_scaffold = true;
+            continue;
+        }
+        if arg == "--output"
+            || arg == "--package-dir"
+            || arg == "--distribution-dir"
+            || arg == "--recursive-dir"
+        {
             let path = PathBuf::from(args.next().ok_or(USAGE)?);
             if arg == "--package-dir" {
                 package_dir = Some(path);
             } else if arg == "--distribution-dir" {
                 distribution_dir = Some(path);
+            } else if arg == "--recursive-dir" {
+                recursive_dir = Some(path);
             } else {
                 output = Some(path);
             }
@@ -100,6 +113,17 @@ fn package_command(
         inputs.push(PathBuf::from(arg));
     }
     if inputs.is_empty() {
+        return Err(USAGE.into());
+    }
+    if command == "generate-packages" && recursive_dir.is_none() {
+        return Err(USAGE.into());
+    }
+    if recursive_dir.is_some()
+        && !matches!(
+            command,
+            "generate-packages" | "generate-python" | "generate-rust-sdk" | "generate-typescript"
+        )
+    {
         return Err(USAGE.into());
     }
     if distribution_dir.is_some()
@@ -118,6 +142,18 @@ fn package_command(
     let (compiled, root, protected_inputs) = load_inputs(&inputs, command)?;
     if matches!(command, "check" | "resolve" | "update") {
         return Ok(());
+    }
+    if let Some(directory) = recursive_dir {
+        use framework_schema::NativeLanguage::*;
+        let languages: &[_] = match command {
+            "generate-python" => &[Python],
+            "generate-rust-sdk" => &[Rust],
+            "generate-typescript" => &[TypeScript],
+            "generate-packages" => &[Python, Rust, TypeScript],
+            _ => return Err(USAGE.into()),
+        };
+        let files = framework_schema::generate_native_packages(&compiled, &root, languages)?;
+        return write_package_sources(&directory, files, &protected_inputs);
     }
     if let Some(directory) = distribution_dir {
         let files = match command {
@@ -155,11 +191,22 @@ fn package_command(
         }) {
             return Err("root package has no service or behaviour to scaffold".into());
         }
-        let scaffold = match command {
-            "scaffold-python" => framework_schema::scaffold_python(&compiled, &root),
-            "scaffold-typescript" => framework_schema::scaffold_typescript(&compiled, &root),
-            "scaffold-rust" => framework_schema::scaffold_rust(&compiled, &root),
-            _ => return Err(USAGE.into()),
+        let scaffold = if linked_scaffold {
+            match command {
+                "scaffold-python" => framework_schema::scaffold_python(&compiled, &root),
+                "scaffold-typescript" => framework_schema::scaffold_typescript(&compiled, &root),
+                "scaffold-rust" => framework_schema::scaffold_rust(&compiled, &root),
+                _ => return Err(USAGE.into()),
+            }
+        } else {
+            match command {
+                "scaffold-python" => framework_schema::scaffold_python_package(&compiled, &root)?,
+                "scaffold-typescript" => {
+                    framework_schema::scaffold_typescript_package(&compiled, &root)?
+                }
+                "scaffold-rust" => framework_schema::scaffold_rust_package(&compiled, &root)?,
+                _ => return Err(USAGE.into()),
+            }
         };
         if let Some(output) = output {
             fs::OpenOptions::new()

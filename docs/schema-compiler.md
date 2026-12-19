@@ -127,13 +127,19 @@ the root public API. All three generators import independent dependency packages
 Unrelated supplied schemas are excluded.
 
 ```powershell
-framework-schema generate-python examples/schemas/camera --distribution-dir examples/bindings/py/examples_camera
-framework-schema generate-python examples/schemas/zivid --distribution-dir examples/bindings/py/examples_zivid
-framework-schema generate-typescript examples/schemas/camera --distribution-dir examples/bindings/ts/examples_camera
-framework-schema generate-typescript examples/schemas/zivid --distribution-dir examples/bindings/ts/examples_zivid
-framework-schema generate-rust-sdk examples/schemas/camera --distribution-dir examples/bindings/rust/examples_camera
-framework-schema generate-rust-sdk examples/schemas/zivid --distribution-dir examples/bindings/rust/examples_zivid
+framework-schema generate-packages examples/schemas/zivid --recursive-dir examples/bindings
 ```
+
+`generate-packages` generates all three native distributions for every package in
+the exact resolved dependency closure. Generation visits dependencies first and
+deduplicates shared dependencies. The output uses `py/`, `rust/` and `ts/`, each
+containing directories such as `examples_camera` and `examples_zivid`. To generate
+only one language, use its existing SDK generator with `--recursive-dir`.
+When multiple supported versions of one package are in the closure, its directories
+include `@<version>`. Scoped npm packages with the same flattened directory name
+use `<namespace>@<package>` directories. Remaining directory collisions and
+language-specific unsupported graphs are errors. All generated destinations are
+checked before any file is written.
 
 | Language | Package entry point | Linked source |
 | --- | --- | --- |
@@ -160,8 +166,7 @@ and exact direct dependencies from the resolved schema graph, including unused
 declared dependencies. Each schema distribution has its own module. Distribution
 names join namespace and schema name with hyphens; module names use underscores.
 Example distributions live under `examples/bindings/py/<module-name>/`.
-Generate each dependency distribution separately and supply the resulting packages
-to the installer. The SDK composes fingerprints and binding classes from the
+Supply the generated dependency distributions to the installer. The SDK composes fingerprints and binding classes from the
 imported packages. Conflicting module names, including coexisting versions of the
 same schema package, are rejected during Python package generation.
 
@@ -214,20 +219,27 @@ Generate the bindings for the root schema and its explicit dependencies, then ge
 a one-time implementation skeleton. For example, from the repository root:
 
 ```powershell
-framework-schema generate-python examples/schemas/zivid --output bindings.py
+framework-schema generate-python examples/schemas/zivid --recursive-dir examples/bindings
 framework-schema scaffold-python examples/schemas/zivid --output main.py
 ```
 
 The first input to a scaffold command selects the root package. The skeleton includes
 each concrete service and behaviour in that package, including inherited functions.
-Dependencies are linked for types and inherited functions. The skeleton references the
-generated bindings file and leaves handler bodies for the developer.
+Dependencies are linked for types and inherited functions. The skeleton imports the
+installed root bindings package and leaves handler bodies for the developer. Install
+the generated root package, its resolved dependencies and the target SDK before
+building or running the plugin. Rust skeletons also require Tokio with the `macros`
+and `rt-multi-thread` features.
 
-| Language | Bindings command | Scaffold command | Bindings filename |
+| Language | Bindings command | Scaffold command | Example package import |
 | --- | --- | --- | --- |
-| Python | `generate-python` | `scaffold-python` | `bindings.py` |
-| Node TypeScript | `generate-typescript` | `scaffold-typescript` | `bindings.ts` |
-| Rust | `generate-rust-sdk` | `scaffold-rust` | `bindings.rs` |
+| Python | `generate-python` | `scaffold-python` | `examples_zivid` |
+| Node TypeScript | `generate-typescript` | `scaffold-typescript` | `@examples/zivid` |
+| Rust | `generate-rust-sdk` | `scaffold-rust` | `examples_zivid` |
+
+For linked single-file bindings, generate the bindings with `--output` and pass
+`--linked` before the scaffold's output option. The skeleton then imports the local
+`bindings.py`, `bindings.ts` or `bindings.rs` file.
 
 Scaffold commands refuse to overwrite existing files. Regenerate bindings when the
 schema evolves and update the implementation to satisfy the new typed contract.

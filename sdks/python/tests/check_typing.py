@@ -50,6 +50,7 @@ def run() -> None:
             sys.executable, "-m", "pyright", "--project", str(config.resolve()),
             "--pythonpath", sys.executable, "--outputjson",
             str((root / "generated.py").resolve()), str(consumer.resolve()),
+            str((root / "native_scaffold.py").resolve()),
             str(repo / "examples/zivid_plugin/src/zivid_plugin"),
             str(repo / "examples/bindings/py/examples_zivid/src/examples_zivid"),
             str(repo / "sdks/python/src/framework_sdk/plugin.py"),

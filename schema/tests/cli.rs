@@ -407,10 +407,25 @@ fn scaffold_commands_generate_inherited_handlers_without_overwriting_implementat
     )
     .unwrap();
     fs::write(&root, "package a:root@1.0.0; use a:dep@1.0.0{camera}; behaviour device implements camera; service worker { read: func() -> u64; }").unwrap();
-    for (generator, expected) in [
-        ("scaffold-python", "async def capture"),
-        ("scaffold-typescript", "async capture"),
-        ("scaffold-rust", "async fn capture"),
+    for (generator, expected, import, linked_import) in [
+        (
+            "scaffold-python",
+            "async def capture",
+            "from a_root import linked as _schema",
+            "import bindings as _schema",
+        ),
+        (
+            "scaffold-typescript",
+            "async capture",
+            "import { linked as bindings } from \"@a/root\"",
+            "from \"./bindings.js\"",
+        ),
+        (
+            "scaffold-rust",
+            "async fn capture",
+            "use a_root::linked as bindings",
+            "include!(\"bindings.rs\")",
+        ),
     ] {
         let path = temp.0.join(generator);
         let result = command()
@@ -428,6 +443,7 @@ fn scaffold_commands_generate_inherited_handlers_without_overwriting_implementat
         );
         let content = fs::read_to_string(&path).unwrap();
         assert!(content.contains(expected), "{content}");
+        assert!(content.contains(import), "{content}");
         assert!(!content.contains("unrelated"), "{content}");
         assert!(content.contains("worker"), "{content}");
         assert!(
@@ -443,6 +459,207 @@ fn scaffold_commands_generate_inherited_handlers_without_overwriting_implementat
                 .success()
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), content);
+        let legacy = command()
+            .args([generator, "--linked"])
+            .arg(&root)
+            .arg(&dep)
+            .output()
+            .unwrap();
+        assert!(legacy.status.success());
+        assert!(
+            String::from_utf8(legacy.stdout)
+                .unwrap()
+                .contains(linked_import)
+        );
+    }
+}
+
+#[test]
+fn recursive_generation_emits_diamond_once_and_preflights_the_whole_tree() {
+    let temp = TempDirectory::new();
+    let root = temp.0.join("root.framework");
+    let left = temp.0.join("left.framework");
+    let right = temp.0.join("right.framework");
+    let leaf = temp.0.join("leaf.framework");
+    let unused = temp.0.join("unused.framework");
+    fs::write(&leaf, "package a:leaf@1.2.3; type bytes = list<u8>;").unwrap();
+    fs::write(
+        &left,
+        "package a:left@1.0.0; dependency a:leaf@1.2.3; service left;",
+    )
+    .unwrap();
+    fs::write(
+        &right,
+        "package a:right@1.0.0; dependency a:leaf@1.2.3; service right;",
+    )
+    .unwrap();
+    fs::write(
+        &root,
+        "package a:root@1.0.0; dependency a:left@1.0.0; dependency a:right@1.0.0; service root;",
+    )
+    .unwrap();
+    fs::write(&unused, "package a:unused@1.0.0; service unused;").unwrap();
+    let output = temp.0.join("bindings");
+    let generate = |dependencies: &[&PathBuf]| {
+        command()
+            .arg("generate-packages")
+            .arg(&root)
+            .args(dependencies)
+            .arg("--recursive-dir")
+            .arg(&output)
+            .output()
+            .unwrap()
+    };
+    let result = generate(&[&left, &right, &leaf, &unused]);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for (language, manifest) in [
+        ("py", "pyproject.toml"),
+        ("rust", "Cargo.toml"),
+        ("ts", "package.json"),
+    ] {
+        let directory = output.join(language);
+        assert_eq!(fs::read_dir(&directory).unwrap().count(), 4);
+        for name in ["root", "leaf", "left", "right"] {
+            assert!(directory.join(format!("a_{name}")).join(manifest).is_file());
+        }
+        let root_manifest = fs::read_to_string(directory.join("a_root").join(manifest)).unwrap();
+        assert!(!root_manifest.contains("1.2.3"));
+        assert!(
+            fs::read_to_string(directory.join("a_left").join(manifest))
+                .unwrap()
+                .contains("1.2.3")
+        );
+    }
+    let manifest = output.join("py/a_root/pyproject.toml");
+    let original = fs::read(&manifest).unwrap();
+    assert!(generate(&[&unused, &leaf, &right, &left]).status.success());
+    assert_eq!(fs::read(&manifest).unwrap(), original);
+    let owned = output.join("ts/a_root/package.json");
+    fs::write(&owned, "{}").unwrap();
+    fs::write(
+        &root,
+        "package a:root@1.0.1; dependency a:left@1.0.0; dependency a:right@1.0.0; service root;",
+    )
+    .unwrap();
+    assert!(!generate(&[&left, &right, &leaf, &unused]).status.success());
+    assert_eq!(fs::read(&manifest).unwrap(), original);
+    assert_eq!(fs::read_to_string(&owned).unwrap(), "{}");
+}
+
+#[test]
+fn recursive_generation_uses_locked_directories_and_supports_per_language_output() {
+    let temp = TempDirectory::new();
+    let input = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/schemas/spatial");
+    let output = temp.0.join("bindings");
+    let result = command()
+        .arg("generate-typescript")
+        .arg(&input)
+        .arg("--recursive-dir")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+    for name in ["units", "geometry", "spatial"] {
+        let path = format!("ts/examples_{name}/package.json");
+        assert_eq!(
+            fs::read(output.join(&path)).unwrap(),
+            fs::read(
+                PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../examples/bindings")
+                    .join(path)
+            )
+            .unwrap()
+        );
+    }
+}
+
+#[test]
+fn recursive_generation_keeps_supported_simultaneous_versions_in_distinct_directories() {
+    let temp = TempDirectory::new();
+    let root = temp.0.join("root.framework");
+    let first = temp.0.join("first.framework");
+    let second = temp.0.join("second.framework");
+    fs::write(&first, "package a:leaf@1.0.0; service leaf;").unwrap();
+    fs::write(&second, "package a:leaf@2.0.0; service leaf;").unwrap();
+    fs::write(
+        &root,
+        "package a:root@1.0.0; dependency a:leaf@1.0.0; dependency a:leaf@2.0.0; service root;",
+    )
+    .unwrap();
+    let output = temp.0.join("bindings");
+    let generate = |generator: &str| {
+        command()
+            .arg(generator)
+            .args([&root, &first, &second])
+            .arg("--recursive-dir")
+            .arg(&output)
+            .output()
+            .unwrap()
+    };
+    let rejected = generate("generate-packages");
+    assert!(!rejected.status.success());
+    assert!(!output.exists());
+    for (generator, folder, manifest) in [
+        ("generate-rust-sdk", "rust", "Cargo.toml"),
+        ("generate-typescript", "ts", "package.json"),
+    ] {
+        let result = generate(generator);
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        for version in ["1.0.0", "2.0.0"] {
+            let path = output
+                .join(folder)
+                .join(format!("a_leaf@{version}"))
+                .join(manifest);
+            assert!(fs::read_to_string(path).unwrap().contains(version));
+        }
+    }
+}
+
+#[test]
+fn recursive_typescript_generation_distinguishes_colliding_flattened_names() {
+    let temp = TempDirectory::new();
+    let root = temp.0.join("root.framework");
+    let first = temp.0.join("first.framework");
+    let second = temp.0.join("second.framework");
+    fs::write(&first, "package a-b:c@1.0.0; service first;").unwrap();
+    fs::write(&second, "package a:b-c@1.0.0; service second;").unwrap();
+    fs::write(
+        &root,
+        "package a:root@1.0.0; dependency a-b:c@1.0.0; dependency a:b-c@1.0.0; service root;",
+    )
+    .unwrap();
+    let output = temp.0.join("bindings");
+    let result = command()
+        .arg("generate-typescript")
+        .args([&root, &first, &second])
+        .arg("--recursive-dir")
+        .arg(&output)
+        .output()
+        .unwrap();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    for (folder, name) in [("a-b@c", "@a-b/c"), ("a@b-c", "@a/b-c")] {
+        let manifest: serde_json::Value = serde_json::from_slice(
+            &fs::read(output.join("ts").join(folder).join("package.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(manifest["name"], name);
     }
 }
 
