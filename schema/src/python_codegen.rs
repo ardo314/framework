@@ -19,6 +19,18 @@ pub fn scaffold_python(packages: &CompiledPackages, root: &str) -> String {
     generate(packages, Some(root), None)
 }
 
+/// Generate editable handlers importing the independent root distribution.
+pub fn scaffold_python_package(
+    packages: &CompiledPackages,
+    root: &str,
+) -> Result<String, PythonPackageError> {
+    let closure = packages
+        .dependency_closure(root)
+        .ok_or_else(|| PythonPackageError::MissingRoot(root.into()))?;
+    generate_python_distribution(&closure, root)?;
+    Ok(generate(&closure, Some(root), Some(root)))
+}
+
 /// A linked schema graph cannot be represented as independent Python packages.
 #[derive(Debug, thiserror::Error)]
 pub enum PythonPackageError {
@@ -283,7 +295,7 @@ fn generate(
         }
     }
     if let Some(root) = scaffold {
-        return scaffold_handlers(root, &graph, &declarations, &paths);
+        return scaffold_handlers(root, &graph, &declarations, &paths, package_root.is_some());
     }
     let local = |d: &&crate::CanonicalDeclaration| {
         package_root.is_none_or(|root| d.id.split_once('/').is_some_and(|(owner, _)| owner == root))
@@ -745,10 +757,14 @@ fn scaffold_handlers(
     graph: &BTreeMap<String, crate::CanonicalDeclaration>,
     declarations: &BTreeMap<String, String>,
     paths: &BTreeMap<String, String>,
+    independent: bool,
 ) -> String {
-    let mut out = String::from(
-        "from __future__ import annotations\nimport framework_sdk as _fw\nimport bindings as _schema\n",
-    );
+    let mut out = String::from("from __future__ import annotations\nimport framework_sdk as _fw\n");
+    if independent {
+        writeln!(out, "from {} import linked as _schema", module_name(root)).unwrap();
+    } else {
+        out.push_str("import bindings as _schema\n");
+    }
     let paths = paths
         .iter()
         .map(|(id, path)| (id.clone(), format!("_schema.{path}")))

@@ -87,10 +87,12 @@ try {
   const packageNames = ["camera", "zivid", "units", "geometry", "spatial", "diamond"];
   const diamondSource = path.join(directory, "diamond.framework");
   await writeFile(diamondSource, "package examples:diamond@1.0.0; use examples:geometry@1.0.0{position3}; use examples:units@1.0.0{millimetres}; record measurement { position: position3, distance: millimetres }");
+  const distributions = path.join(directory, "schema-distributions");
+  for (const sources of [["examples/schemas/zivid"], ["examples/schemas/spatial"], [diamondSource, "examples/schemas/geometry"]]) {
+    execFileSync(compiler, ["generate-typescript", ...sources, "--recursive-dir", distributions], { cwd: root, stdio: "inherit" });
+  }
   for (const name of packageNames) {
-    const packageDir = path.join(directory, "schema-distributions", `examples_${name}`);
-    const sources = name === "diamond" ? [diamondSource, "examples/schemas/geometry"] : [`examples/schemas/${name}`];
-    execFileSync(compiler, ["generate-typescript", ...sources, "--distribution-dir", packageDir], { cwd: root, stdio: "inherit" });
+    const packageDir = path.join(distributions, "ts", `examples_${name}`);
     execFileSync(process.execPath, [path.join(sdkRoot, "node_modules/typescript/bin/tsc"), "-p", path.join(packageDir, "tsconfig.json")],
       { cwd: packageDir, stdio: "inherit" });
     const [packedPackage] = JSON.parse(npm(["pack", "--ignore-scripts", "--json", "--pack-destination", directory], packageDir));
@@ -100,11 +102,12 @@ try {
   await writeFile(path.join(directory, "consumer.ts"), await readFile(new URL("consumer.ts", import.meta.url)));
   await writeFile(path.join(directory, "generated-consumer.ts"), await readFile(new URL("generated-consumer.ts", import.meta.url)));
   await writeFile(path.join(directory, "native-consumer.ts"), await readFile(new URL("native-consumer.ts", import.meta.url)));
+  execFileSync(compiler, ["scaffold-typescript", "examples/schemas/zivid", "--output", path.join(directory, "native-scaffold.ts")], { cwd: root, stdio: "inherit" });
   await writeFile(path.join(directory, "tsconfig.json"), JSON.stringify({ compilerOptions: {
     target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", strict: true,
     lib: ["ES2022", "DOM"], types: [], noUnusedLocals: true, noUnusedParameters: true,
     outDir: "compiled", declaration: true, noEmitOnError: true,
-  }, files: ["consumer.ts", "generated-consumer.ts", "native-consumer.ts", "generated.ts", "clone.ts", "stale.ts", "stale-online.ts", "metadata.ts"] }));
+  }, files: ["consumer.ts", "generated-consumer.ts", "native-consumer.ts", "native-scaffold.ts", "generated.ts", "clone.ts", "stale.ts", "stale-online.ts", "metadata.ts"] }));
   execFileSync(process.execPath, [path.join(sdkRoot, "node_modules/typescript/bin/tsc"), "-p", path.join(directory, "tsconfig.json")],
     { cwd: directory, stdio: "inherit" });
   await writeFile(path.join(directory, "plugin-process.mjs"), await readFile(new URL("plugin-process.mjs", import.meta.url)));

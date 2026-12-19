@@ -33,12 +33,24 @@ async def run(generated):
     if await generate.wait():
         raise RuntimeError("could not generate Python bindings")
     linked = [ROOT / f"sdks/python/tests/fixtures/linked/{name}.framework" for name in ("types", "api", "device")]
-    for source in linked:
-        package = await asyncio.create_subprocess_exec(
-            str(compiler_path), "generate-python", str(source), *(str(p) for p in linked if p != source),
-            "--package-dir", str(Path(generated) / f"demo_{source.stem}"), cwd=ROOT)
-        if await package.wait():
-            raise RuntimeError("could not generate independent Python package")
+    distributions = Path(generated) / "distributions"
+    package = await asyncio.create_subprocess_exec(
+        str(compiler_path), "generate-python", str(linked[-1]), *(str(p) for p in linked[:-1]),
+        "--recursive-dir", str(distributions), cwd=ROOT)
+    if await package.wait():
+        raise RuntimeError("could not generate independent Python packages")
+    # The SDK is already installed in the test environment. Install all three
+    # generated distributions into the isolated fixture directory.
+    install = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "pip", "install", "--no-deps", "--target", generated,
+        *(str(distributions / "py" / f"demo_{source.stem}") for source in linked), cwd=ROOT)
+    if await install.wait():
+        raise RuntimeError("could not install independent Python packages")
+    scaffold = await asyncio.create_subprocess_exec(
+        str(compiler_path), "scaffold-python", "examples/schemas/zivid", "--output",
+        str(Path(generated) / "native_scaffold.py"), cwd=ROOT)
+    if await scaffold.wait():
+        raise RuntimeError("could not generate native Python scaffold")
     from check_typing import check
     await asyncio.to_thread(check, generated)
     stale_source = Path(generated) / "stale.framework"

@@ -26,10 +26,36 @@ pub fn generate_rust_sdk(packages: &CompiledPackages) -> String {
 
 /// Generate editable native Rust implementations for one root package.
 pub fn scaffold_rust(packages: &CompiledPackages, root: &str) -> String {
+    scaffold_with_import(
+        packages,
+        root,
+        "mod bindings { include!(\"bindings.rs\"); }\n",
+    )
+}
+
+/// Generate editable handlers importing the independent root crate.
+pub fn scaffold_rust_package(
+    packages: &CompiledPackages,
+    root: &str,
+) -> Result<String, RustPackageError> {
+    let closure = packages
+        .dependency_closure(root)
+        .ok_or_else(|| RustPackageError::MissingRoot(root.into()))?;
+    generate_rust_distribution(&closure, root)?;
+    let name = crate::native_package::NativePackageIdentity::from_compiled(root)
+        .flat_name()
+        .replace('-', "_");
+    Ok(scaffold_with_import(
+        &closure,
+        root,
+        &format!("use {name}::linked as bindings;\n"),
+    ))
+}
+
+fn scaffold_with_import(packages: &CompiledPackages, root: &str, import: &str) -> String {
     let generator = Generator::new(packages, true);
-    let mut out = String::from(
-        "mod bindings { include!(\"bindings.rs\"); }\nuse framework_sdk::{CallContext, SdkHost, Result};\n",
-    );
+    let mut out = String::from(import);
+    out.push_str("use framework_sdk::{CallContext, SdkHost, Result};\n");
     let concrete: Vec<_> = generator
         .sdk_declarations
         .values()

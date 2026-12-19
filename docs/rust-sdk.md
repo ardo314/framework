@@ -15,13 +15,15 @@ See [SDK integration](sdk-integration.md) for build and test commands.
 
 ## Generated native plugins
 
-Use `generate-rust-sdk --distribution-dir <directory>` to generate an independent
-bindings crate including its exact generated dependency requirements. Use
+Use `generate-rust-sdk <root> --recursive-dir <directory>` to generate independent
+bindings crates for the root and its exact schema dependencies. Use
+`--distribution-dir` to emit just the root crate, including its exact generated
+dependency requirements. Use
 `--package-dir src` when maintaining the manifest yourself. A Zivid consumer
 depends on `examples-zivid`, whose manifest pins `examples-camera`; the
 repository workspace includes the generated crates and resolves their dependencies
-through local Cargo patches. The linked
-single-file output and `scaffold-rust` can also generate a handler skeleton.
+through local Cargo patches. `scaffold-rust` generates an editable handler skeleton
+that imports the root bindings crate. For single-file bindings, use `scaffold-rust --linked`.
 Implement the generated traits, then pass the
 concrete registration adapters to `framework_sdk::run_plugin`. The runner reads
 `FRAMEWORK_URL`, `FRAMEWORK_CREDENTIAL` and `FRAMEWORK_WORLD`, registers
