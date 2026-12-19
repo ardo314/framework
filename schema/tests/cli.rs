@@ -486,8 +486,16 @@ fn package_output_selects_root_and_exact_dependency_closure() {
         assert!(facade.contains("device"));
         assert!(facade.contains("linked_2"));
         assert!(content.contains("a:root@1.0.0/device"));
-        assert!(content.contains("a:dep@1.0.0/camera"));
-        assert!(content.contains("a:leaf@1.0.0/bytes"));
+        if generator == "generate-python" {
+            assert!(content.contains("from a_dep._bindings import"));
+            assert!(!content.contains("from a_leaf._bindings import"));
+            assert!(!content.contains("class a_dep_v1_0_0:"));
+            assert!(!content.contains("class a_leaf_v1_0_0:"));
+            assert!(content.contains("a_leaf_v1_0_0.bytes.Bytes"));
+        } else {
+            assert!(content.contains("a:dep@1.0.0/camera"));
+            assert!(content.contains("a:leaf@1.0.0/bytes"));
+        }
         assert!(content.contains("capture"));
         assert!(!content.contains("a:unrelated@1.0.0"));
         assert!(generate().status.success());

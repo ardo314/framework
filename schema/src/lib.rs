@@ -27,7 +27,9 @@ pub use artifact::{
 pub use directory::{DirectoryCompilation, DirectoryError, compile_directory, read_directory};
 pub use linker::{PackageError, SchemaSource, compile_packages};
 pub use model::*;
-pub use python_codegen::{generate_python, generate_python_package, scaffold_python};
+pub use python_codegen::{
+    PythonPackageError, generate_python, generate_python_package, scaffold_python,
+};
 pub use rust_codegen::{
     generate_rust, generate_rust_sdk, generate_rust_sdk_package, scaffold_rust,
 };

@@ -1,9 +1,10 @@
+from dataclasses import dataclass
 import hashlib
 import json
 import unittest
 
 from framework_sdk import (
-    Entity, Named, ProtocolError, Schemas, Scope, Some, ValueCodec, ValueError,
+    Bindings, Entity, Named, ProtocolError, Schemas, Scope, Some, ValueBinding, ValueCodec, ValueError,
 )
 from framework_sdk import _cbor as cbor
 
@@ -13,6 +14,78 @@ def schemas(declarations=(), dependencies=()):
                        "declarations": declarations, "dependencies": dependencies}).encode()
     fingerprint = "sha256:" + hashlib.sha256(b"framework-schema-sha256-v0.1\0" + data).hexdigest()
     return Schemas([["t:p@1.0.0", fingerprint, data]])
+
+
+def package_row(identity, dependencies=(), declarations=()):
+    data = json.dumps({"format": "framework-schema-ir-v0.1", "package": identity,
+                       "declarations": declarations, "dependencies": [
+                           {"package": dep[0], "fingerprint": dep[1]} for dep in dependencies
+                       ]}).encode()
+    fingerprint = "sha256:" + hashlib.sha256(b"framework-schema-sha256-v0.1\0" + data).hexdigest()
+    return identity, fingerprint, data
+
+
+class PackageBindingsTests(unittest.TestCase):
+    def test_shared_dependency_classes_and_reflection_in_diamond(self):
+        leaf_id = "t:leaf@1.0.0"
+        value_id = leaf_id + "/count"
+        leaf_row = package_row(leaf_id, declarations=[{
+            "id": value_id, "name": "count", "kind": "type", "implements": [],
+            "members": [{"name": "count", "kind": "alias", "value": {"kind": "primitive", "value": "u64"}}]
+        }])
+        leaf = Bindings.for_package(leaf_row)
+
+        @dataclass(frozen=True)
+        class Count(ValueBinding):
+            value: int
+
+        leaf.register(Count, value_id, {})
+        left_row = package_row("t:left@1.0.0", [leaf_row])
+        right_row = package_row("t:right@1.0.0", [leaf_row])
+        left = Bindings.for_package(left_row, (leaf,))
+        right = Bindings.for_package(right_row, (leaf,))
+        root_row = package_row("t:root@1.0.0", [left_row, right_row])
+        root = Bindings.for_package(root_row, (left, right))
+
+        self.assertEqual(len(root.schemas.packages), 4)
+        self.assertIs(root.type_for(value_id), Count)
+        self.assertIs(Count._bindings, leaf)
+        self.assertIs(type(root._convert(Named(value_id, 7), True)), Count)
+        self.assertEqual(root._convert(Count(7), False), Named(value_id, 7))
+        self.assertEqual(Count.decode(ValueCodec(root.schemas, Scope(1)), b"\x07"), Count(7))
+
+        with self.assertRaises(ValueError):
+            Bindings.for_package(root_row, (left,))
+        with self.assertRaises(ValueError):
+            Bindings.for_package(leaf_row, (leaf,))
+
+        other = Bindings.for_package(leaf_row)
+
+        @dataclass(frozen=True)
+        class OtherCount(ValueBinding):
+            value: int
+
+        other.register(OtherCount, value_id, {})
+        with self.assertRaises(ValueError):
+            Bindings.for_package(root_row, (left, Bindings.for_package(right_row, (other,))))
+
+    def test_rejects_mismatched_dependency_fingerprints(self):
+        with self.assertRaises(ValueError):
+            Bindings.for_package(())
+        leaf = package_row("t:leaf@1.0.0")
+        alternate = package_row("t:leaf@1.0.0", declarations=[{
+            "id": "t:leaf@1.0.0/camera", "name": "camera", "kind": "interface",
+            "implements": [], "members": []
+        }])
+        left = package_row("t:left@1.0.0", [leaf])
+        right = package_row("t:right@1.0.0", [alternate])
+        with self.assertRaises(ValueError):
+            Bindings.for_package(left, (Bindings.for_package(alternate),))
+        with self.assertRaises(ValueError):
+            Bindings.for_package(package_row("t:root@1.0.0", [left, right]), (
+                Bindings.for_package(left, (Bindings.for_package(leaf),)),
+                Bindings.for_package(right, (Bindings.for_package(alternate),)),
+            ))
 
 
 class CborTests(unittest.TestCase):

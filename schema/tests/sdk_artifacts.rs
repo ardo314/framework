@@ -51,6 +51,16 @@ fn example(name: &str) -> framework_schema::CompiledPackages {
 #[test]
 fn camera_example_has_current_python_bindings_and_exact_dependency() {
     let packages = example("zivid");
+    let camera =
+        framework_schema::generate_python_package(&packages, "examples:camera@1.0.0").unwrap();
+    assert_eq!(
+        camera["_bindings.py"],
+        include_str!("../../examples/bindings/py/examples_camera/src/examples_camera/_bindings.py")
+    );
+    assert_eq!(
+        camera["__init__.py"],
+        include_str!("../../examples/bindings/py/examples_camera/src/examples_camera/__init__.py")
+    );
     let zivid = packages.package("examples:zivid@1.0.0").unwrap();
     assert_eq!(
         zivid.schema().dependencies[0].package,
@@ -60,15 +70,15 @@ fn camera_example_has_current_python_bindings_and_exact_dependency() {
         framework_schema::generate_python_package(&packages, "examples:zivid@1.0.0").unwrap();
     assert_eq!(
         generated["_bindings.py"],
-        include_str!("../../examples/zivid_bindings/src/examples_zivid/_bindings.py")
+        include_str!("../../examples/bindings/py/examples_zivid/src/examples_zivid/_bindings.py")
     );
     assert_eq!(
         generated["__init__.py"],
-        include_str!("../../examples/zivid_bindings/src/examples_zivid/__init__.py")
+        include_str!("../../examples/bindings/py/examples_zivid/src/examples_zivid/__init__.py")
     );
     assert_eq!(
         generated["py.typed"],
-        include_str!("../../examples/zivid_bindings/src/examples_zivid/py.typed")
+        include_str!("../../examples/bindings/py/examples_zivid/src/examples_zivid/py.typed")
     );
 }
 

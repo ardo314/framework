@@ -66,6 +66,12 @@ Generated client bindings carry portable contracts rather than requiring the IDL
 compiler in client applications. Compiler and code-generation tests belong to the
 schema package under `schema`, alongside its source.
 
+Each distributable generated bindings package corresponds to one exact schema
+package in its target language. Its direct generated-package dependencies follow
+the resolved schema dependencies. Native declaration identity is shared through
+those packages, and schema fingerprint validation establishes the exact linked
+contract independently of native package manager version selection.
+
 Rationale: sharing an implementation language must not create privileged in-process
 access or couple a plugin to a particular runtime implementation.
 

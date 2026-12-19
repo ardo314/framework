@@ -9,8 +9,8 @@ __pycache__/
 *.egg-info/
 /sdks/python/build/
 /sdks/python/dist/
-/examples/zivid_bindings/build/
-/examples/zivid_bindings/dist/
+/examples/bindings/py/*/build/
+/examples/bindings/py/*/dist/
 /examples/zivid_plugin/build/
 /examples/zivid_plugin/dist/
 /sdks/typescript/node_modules/

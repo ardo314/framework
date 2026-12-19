@@ -5,7 +5,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: framework-schema check <input> [candidate-directory...]\n       framework-schema compile <input> [candidate-directory...] [--output <file>]\n       framework-schema resolve <directory> [candidate-directory...]\n       framework-schema update <directory> [candidate-directory...]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-python <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-typescript <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema scaffold-python <root> [dependency...] [--output <file>]\n       framework-schema scaffold-typescript <root> [dependency...] [--output <file>]\n       framework-schema scaffold-rust <root> [dependency...] [--output <file>]\n\nDirectory inputs discover schema.toml and src files, and resolve local dependencies. Use resolve <directory> or update <directory> to create or refresh schema.lock. Legacy files remain supported. Package directories and scaffolds target the first input package. Package directories contain the root exports and exact linked dependency source. Scaffolds refuse to overwrite existing files. Output defaults to stdout.";
+const USAGE: &str = "Usage: framework-schema check <input> [candidate-directory...]\n       framework-schema compile <input> [candidate-directory...] [--output <file>]\n       framework-schema resolve <directory> [candidate-directory...]\n       framework-schema update <directory> [candidate-directory...]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-python <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-typescript <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema scaffold-python <root> [dependency...] [--output <file>]\n       framework-schema scaffold-typescript <root> [dependency...] [--output <file>]\n       framework-schema scaffold-rust <root> [dependency...] [--output <file>]\n\nDirectory inputs discover schema.toml and src files, and resolve local dependencies. Use resolve <directory> or update <directory> to create or refresh schema.lock. Legacy files remain supported. Package directories and scaffolds target the first input package. Package directories contain root exports. Python imports independent dependency packages; Rust and TypeScript bundle linked sources. Scaffolds refuse to overwrite existing files. Output defaults to stdout.";
 
 fn main() -> ExitCode {
     match run() {
@@ -109,7 +109,7 @@ fn package_command(
     }
     if let Some(directory) = package_dir {
         let sources = match command {
-            "generate-python" => framework_schema::generate_python_package(&compiled, &root),
+            "generate-python" => Some(framework_schema::generate_python_package(&compiled, &root)?),
             "generate-typescript" => {
                 framework_schema::generate_typescript_package(&compiled, &root)
             }
