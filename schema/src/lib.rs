@@ -9,6 +9,7 @@ mod directory;
 mod lexer;
 mod linker;
 mod model;
+mod native_package;
 mod parser;
 mod python_codegen;
 mod rust_codegen;
@@ -28,7 +29,8 @@ pub use directory::{DirectoryCompilation, DirectoryError, compile_directory, rea
 pub use linker::{PackageError, SchemaSource, compile_packages};
 pub use model::*;
 pub use python_codegen::{
-    PythonPackageError, generate_python, generate_python_package, scaffold_python,
+    PythonPackageError, generate_python, generate_python_distribution, generate_python_package,
+    scaffold_python,
 };
 pub use rust_codegen::{
     generate_rust, generate_rust_sdk, generate_rust_sdk_package, scaffold_rust,
@@ -39,6 +41,9 @@ pub use typescript_codegen::{
 
 /// Generated source files relative to the language package's source root.
 pub type PackageSources = std::collections::BTreeMap<&'static str, String>;
+
+/// Generated files relative to the root of an installable native distribution.
+pub type DistributionFiles = std::collections::BTreeMap<std::path::PathBuf, String>;
 
 /// A schema that passed parsing, name resolution and semantic validation.
 #[derive(Debug, Clone)]

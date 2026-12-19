@@ -516,3 +516,82 @@ fn package_output_selects_root_and_exact_dependency_closure() {
         );
     }
 }
+
+#[test]
+fn python_distribution_output_contains_only_exact_direct_dependencies_and_protects_owned_files() {
+    let temp = TempDirectory::new();
+    let root = temp.0.join("root.framework");
+    let dep = temp.0.join("dep.framework");
+    let leaf = temp.0.join("leaf.framework");
+    let unrelated = temp.0.join("other.framework");
+    fs::write(&leaf, "package a:leaf@1.2.3; type bytes = list<u8>;").unwrap();
+    fs::write(&dep, "package a:dep@2.0.0-rc.1; use a:leaf@1.2.3{bytes}; interface camera { capture: func() -> bytes; }").unwrap();
+    fs::write(
+        &root,
+        "package a:root@3.0.0; use a:dep@2.0.0-rc.1{camera}; behaviour device implements camera;",
+    )
+    .unwrap();
+    fs::write(&unrelated, "package a:unrelated@1.0.0; service unrelated;").unwrap();
+    let directory = temp.0.join("distribution");
+    let generate = || {
+        command()
+            .arg("generate-python")
+            .arg(&root)
+            .arg(&unrelated)
+            .arg(&dep)
+            .arg(&leaf)
+            .arg("--distribution-dir")
+            .arg(&directory)
+            .output()
+            .unwrap()
+    };
+    let result = generate();
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    let manifest_path = directory.join("pyproject.toml");
+    let source_path = directory.join("src/a_root/_bindings.py");
+    let manifest = fs::read_to_string(&manifest_path).unwrap();
+    let source = fs::read_to_string(&source_path).unwrap();
+    let parsed: toml::Value = toml::from_str(&manifest).unwrap();
+    let dependencies = parsed["project"]["dependencies"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        dependencies,
+        ["framework-world-sdk==0.1.0", "a-dep==2.0.0rc1"]
+    );
+    assert!(source.contains("from a_dep._bindings import"));
+    assert!(directory.join("src/a_root/__init__.py").is_file());
+    assert!(directory.join("src/a_root/py.typed").is_file());
+    assert!(generate().status.success());
+    assert_eq!(fs::read_to_string(&manifest_path).unwrap(), manifest);
+    assert_eq!(fs::read_to_string(&source_path).unwrap(), source);
+
+    fs::write(&source_path, "developer-owned code").unwrap();
+    // Change the root version so a premature manifest write would be observable.
+    fs::write(
+        &root,
+        "package a:root@3.0.1; use a:dep@2.0.0-rc.1{camera}; behaviour device implements camera;",
+    )
+    .unwrap();
+    assert!(!generate().status.success());
+    assert_eq!(
+        fs::read_to_string(&source_path).unwrap(),
+        "developer-owned code"
+    );
+    assert_eq!(fs::read_to_string(&manifest_path).unwrap(), manifest);
+
+    fs::write(&source_path, source).unwrap();
+    fs::write(&manifest_path, "[project]\nname = \"hand-written\"\n").unwrap();
+    assert!(!generate().status.success());
+    assert_eq!(
+        fs::read_to_string(&manifest_path).unwrap(),
+        "[project]\nname = \"hand-written\"\n"
+    );
+}

@@ -671,7 +671,10 @@ state. These are acceptance scenarios, not throughput or real-time guarantees.
 
 ## Generated plugin implementations
 
-The `generate-python --package-dir` command produces a package source directory with a direct root API. Generated concrete services and behaviours expose an abstract `Implementation` class
+The `generate-python --distribution-dir` command produces an installable bindings
+package with a generated `pyproject.toml` and direct root API. The manifest pins
+the SDK and exact resolved direct schema dependencies. Use `--package-dir` when
+maintaining distribution metadata yourself. Generated concrete services and behaviours expose an abstract `Implementation` class
 with all inherited handlers, a typed `Client`, and `bind(implementation)`.
 For example, the generated Zivid schema can be implemented as follows.
 

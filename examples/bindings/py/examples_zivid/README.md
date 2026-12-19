@@ -17,9 +17,9 @@ from examples_zivid import zivid_camera
 ```
 
 The concrete contract exposes `Client`, `Implementation` and `bind`.
-Regenerate its sources with:
+Regenerate both binding distributions, including their manifests, with:
 
 ```powershell
-cargo run -p framework-schema -- generate-python examples/schemas/camera --package-dir examples/bindings/py/examples_camera/src/examples_camera
-cargo run -p framework-schema -- generate-python examples/schemas/zivid --package-dir examples/bindings/py/examples_zivid/src/examples_zivid
+cargo run -p framework-schema -- generate-python examples/schemas/camera --distribution-dir examples/bindings/py/examples_camera
+cargo run -p framework-schema -- generate-python examples/schemas/zivid --distribution-dir examples/bindings/py/examples_zivid
 ```
