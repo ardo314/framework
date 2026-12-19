@@ -119,19 +119,20 @@ The [package reference](schema-packages.md) defines canonical bytes and fingerpr
 
 ## Language package sources
 
-The SDK generators accept `--package-dir <source-dir>`. Python also accepts
+The SDK generators accept `--package-dir <source-dir>`. Python and Rust also accept
 `--distribution-dir <directory>` to emit an installable distribution with
-`pyproject.toml` and the generated module under `src/`. The first schema input
+`pyproject.toml` or `Cargo.toml` and the generated sources under `src/`. The first schema input
 selects the root package. The compiler links its exact transitive dependencies
-and emits the root public API. Python package source trees import independently
-generated dependency packages. Rust and TypeScript source trees currently bundle
-the linked declarations. Unrelated supplied schemas are excluded.
+and emits the root public API. Python and Rust package source trees import independently
+generated dependency packages. TypeScript source trees currently bundle the linked
+declarations. Unrelated supplied schemas are excluded.
 
 ```powershell
 framework-schema generate-python examples/schemas/camera --distribution-dir examples/bindings/py/examples_camera
 framework-schema generate-python examples/schemas/zivid --distribution-dir examples/bindings/py/examples_zivid
 framework-schema generate-typescript examples/schemas/zivid --package-dir src
-framework-schema generate-rust-sdk examples/schemas/zivid --package-dir src
+framework-schema generate-rust-sdk examples/schemas/camera --distribution-dir examples/bindings/rust/examples_camera
+framework-schema generate-rust-sdk examples/schemas/zivid --distribution-dir examples/bindings/rust/examples_zivid
 ```
 
 | Language | Package entry point | Linked source |
@@ -171,10 +172,27 @@ unchanged by Python version normalization. Other valid schema versions produce a
 diagnostic in distribution mode. Schema identities and canonical fingerprints
 retain the original SemVer in all modes.
 
+Rust distribution generation emits a standalone crate named for its schema
+namespace and package, with an exact SDK version and exact direct dependency
+requirements in `Cargo.toml`. Rust imports the original value types and interface
+traits from the native dependency crates, including transitive namespaces via the
+direct dependencies. Each crate exports its own `SCHEMA_ROW` and the linked
+`SCHEMA_ROWS` slice; direct dependency fingerprints are verified at compilation,
+and the SDK validates the assembled rows when loading metadata. The compiler
+rejects flattened crate-name collisions, conflicting versions within a Cargo
+compatibility range, and SemVer build labels that Cargo cannot pin. Incompatible
+versions of the same crate can use distinct dependency aliases.
+
+The repository workspace includes the generated example crates and resolves their
+pinned dependencies through local Cargo patches. Outside the workspace, provide
+the corresponding exact packages through a registry or configure local `[patch.crates-io]` entries in
+the consuming project's root manifest. Generated distribution manifests contain
+portable version requirements.
+
 Distribution mode updates compiler-owned files and refuses to overwrite a manually
 maintained manifest. Use `--package-dir` for owner-managed metadata and `--output`
-for linked single-file bindings. Rust and TypeScript currently require their
-package manifests to be maintained by the package owner.
+for linked single-file bindings. TypeScript currently requires its package
+manifest to be maintained by the package owner.
 
 ## Plugin handler scaffolds
 

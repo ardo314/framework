@@ -492,6 +492,13 @@ fn package_output_selects_root_and_exact_dependency_closure() {
             assert!(!content.contains("class a_dep_v1_0_0:"));
             assert!(!content.contains("class a_leaf_v1_0_0:"));
             assert!(content.contains("a_leaf_v1_0_0.bytes.Bytes"));
+        } else if generator == "generate-rust-sdk" {
+            assert!(content.contains("pub use ::a_dep::linked::a_dep_v1_0_0"));
+            assert!(content.contains("pub use ::a_dep::linked::a_leaf_v1_0_0"));
+            assert!(!content.contains("pub use ::a_leaf::linked"));
+            assert!(!content.contains("pub mod a_dep_v1_0_0 {"));
+            assert!(!content.contains("pub mod a_leaf_v1_0_0 {"));
+            assert!(content.contains("a_leaf_v1_0_0::bytes::Bytes"));
         } else {
             assert!(content.contains("a:dep@1.0.0/camera"));
             assert!(content.contains("a:leaf@1.0.0/bytes"));
@@ -515,6 +522,64 @@ fn package_output_selects_root_and_exact_dependency_closure() {
             content
         );
     }
+}
+
+#[test]
+fn rust_distribution_cli_emits_exact_manifest_and_protects_manual_metadata() {
+    let temp = TempDirectory::new();
+    let root = temp.0.join("root.framework");
+    let dep = temp.0.join("dep.framework");
+    fs::write(
+        &dep,
+        "package demo:camera@1.0.0; interface camera { capture: func() -> list<u8>; }",
+    )
+    .unwrap();
+    fs::write(&root, "package demo:zivid@2.0.0; use demo:camera@1.0.0{camera}; behaviour device implements camera;").unwrap();
+    let distribution = temp.0.join("rust-distribution");
+    let generate = || {
+        command()
+            .arg("generate-rust-sdk")
+            .arg(&root)
+            .arg(&dep)
+            .arg("--distribution-dir")
+            .arg(&distribution)
+            .output()
+            .unwrap()
+    };
+    let output = generate();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let manifest = fs::read_to_string(distribution.join("Cargo.toml")).unwrap();
+    let parsed: toml::Value = toml::from_str(&manifest).unwrap();
+    assert_eq!(parsed["package"]["name"].as_str(), Some("demo-zivid"));
+    assert_eq!(
+        parsed["dependencies"]["demo-camera"].as_str(),
+        Some("=1.0.0")
+    );
+    assert_eq!(
+        parsed["dependencies"]["framework-sdk"].as_str(),
+        Some("=0.1.0")
+    );
+    assert!(distribution.join("src/lib.rs").is_file());
+    assert!(distribution.join("src/bindings.rs").is_file());
+    assert!(generate().status.success());
+    assert_eq!(
+        fs::read_to_string(distribution.join("Cargo.toml")).unwrap(),
+        manifest
+    );
+    fs::write(
+        distribution.join("Cargo.toml"),
+        "[package]\nname = \"hand-written\"\n",
+    )
+    .unwrap();
+    assert!(!generate().status.success());
+    assert_eq!(
+        fs::read_to_string(distribution.join("Cargo.toml")).unwrap(),
+        "[package]\nname = \"hand-written\"\n"
+    );
 }
 
 #[test]

@@ -33,7 +33,8 @@ pub use python_codegen::{
     scaffold_python,
 };
 pub use rust_codegen::{
-    generate_rust, generate_rust_sdk, generate_rust_sdk_package, scaffold_rust,
+    RustPackageError, generate_rust, generate_rust_distribution, generate_rust_sdk,
+    generate_rust_sdk_package, scaffold_rust,
 };
 pub use typescript_codegen::{
     generate_typescript, generate_typescript_package, scaffold_typescript,

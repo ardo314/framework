@@ -3,7 +3,6 @@
 #[path = "bindings.rs"]
 pub mod linked;
 pub use linked::SCHEMA_ROWS;
-pub use linked::test_sdk_v1_0_0::{PACKAGE_ID, PACKAGE_FINGERPRINT};
 pub use linked::test_sdk_v1_0_0::absent_result;
 pub use linked::test_sdk_v1_0_0::base;
 pub use linked::test_sdk_v1_0_0::callables;
@@ -19,3 +18,4 @@ pub use linked::test_sdk_v1_0_0::sensor;
 pub use linked::test_sdk_v1_0_0::status;
 pub use linked::test_sdk_v1_0_0::tuple_result;
 pub use linked::test_sdk_v1_0_0::worker;
+pub use linked::test_sdk_v1_0_0::{PACKAGE_FINGERPRINT, PACKAGE_ID, SCHEMA_ROW};

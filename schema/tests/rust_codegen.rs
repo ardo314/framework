@@ -1,10 +1,12 @@
 mod common;
 
 use common::TempDirectory;
-use framework_schema::{SchemaSource, compile_packages, generate_rust};
+use framework_schema::{
+    RustPackageError, SchemaSource, compile_packages, generate_rust, generate_rust_distribution,
+};
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Output},
 };
 
@@ -273,4 +275,92 @@ fn rust_cli_matches_library_output_and_protects_source_files() {
         .unwrap();
     assert!(!invalid.status.success());
     assert_eq!(fs::read(&output_path).unwrap(), before);
+}
+
+#[test]
+fn independent_rust_distribution_reuses_transitive_namespaces_and_deduplicates_diamond_rows() {
+    let sources = [
+        "package a:leaf@1.0.0; record reading { value: u8 } interface sensor { read: func() -> reading; }",
+        "package a:left@1.0.0; use a:leaf@1.0.0{sensor}; interface left implements sensor;",
+        "package a:right@1.0.0; use a:leaf@1.0.0{sensor}; interface right implements sensor;",
+        "package a:device@1.0.0; use a:left@1.0.0{left}; use a:right@1.0.0{right}; behaviour device implements left, right;",
+    ].map(|text| SchemaSource { name: "diamond", text });
+    let packages = compile_packages(&sources).unwrap();
+    let files = generate_rust_distribution(&packages, "a:device@1.0.0").unwrap();
+    let manifest: toml::Value = toml::from_str(&files[Path::new("Cargo.toml")]).unwrap();
+    let dependencies = manifest["dependencies"].as_table().unwrap();
+    assert_eq!(dependencies.len(), 3); // SDK, left, right
+    assert_eq!(dependencies["a-left"].as_str(), Some("=1.0.0"));
+    assert_eq!(dependencies["a-right"].as_str(), Some("=1.0.0"));
+    let bindings = &files[Path::new("src/bindings.rs")];
+    assert_eq!(bindings.matches("a_leaf_v1_0_0::SCHEMA_ROW,").count(), 1);
+    assert_eq!(
+        bindings
+            .matches("::framework_sdk::SchemaRow { package:")
+            .count(),
+        1
+    );
+    assert!(bindings.contains("pub use ::a_left::linked::a_leaf_v1_0_0"));
+    assert!(!bindings.contains("pub mod a_leaf_v1_0_0 {"));
+    assert!(bindings.contains("::a_left::PACKAGE_FINGERPRINT"));
+    assert!(bindings.contains("::a_right::PACKAGE_FINGERPRINT"));
+    for dependency in ["a:left@1.0.0", "a:right@1.0.0"] {
+        assert!(bindings.contains(packages.package(dependency).unwrap().fingerprint()));
+    }
+    let reversed = [sources[3], sources[2], sources[1], sources[0]];
+    assert_eq!(
+        files,
+        generate_rust_distribution(&compile_packages(&reversed).unwrap(), "a:device@1.0.0")
+            .unwrap()
+    );
+}
+
+#[test]
+fn independent_rust_distributions_alias_incompatible_versions_and_reject_unrepresentable_graphs() {
+    let first = "package a:camera@1.0.0; type reading = u8;";
+    let second = "package a:camera@2.0.0-rc.1; type reading = u16;";
+    let root = "package a:device@1.0.0; use a:camera@1.0.0{reading as old}; use a:camera@2.0.0-rc.1{reading as new}; record both { first: old, second: new }";
+    let sources = [first, second, root].map(|text| SchemaSource {
+        name: "versions",
+        text,
+    });
+    let packages = compile_packages(&sources).unwrap();
+    let files = generate_rust_distribution(&packages, "a:device@1.0.0").unwrap();
+    let manifest: toml::Value = toml::from_str(&files[Path::new("Cargo.toml")]).unwrap();
+    assert_eq!(
+        manifest["dependencies"]["a-camera"].as_str(),
+        Some("=1.0.0")
+    );
+    assert_eq!(
+        manifest["dependencies"]["a_camera_2"]["package"].as_str(),
+        Some("a-camera")
+    );
+    assert_eq!(
+        manifest["dependencies"]["a_camera_2"]["version"].as_str(),
+        Some("=2.0.0-rc.1")
+    );
+    assert!(
+        files[Path::new("src/bindings.rs")]
+            .contains("pub use ::a_camera_2::linked::a_camera_v2_0_0_rc_1")
+    );
+
+    let compatible = [first, "package a:camera@1.1.0; type reading = u16;", "package a:device@1.0.0; use a:camera@1.0.0{reading as old}; use a:camera@1.1.0{reading as new}; record both { first: old, second: new }"].map(|text| SchemaSource { name: "compatible", text });
+    assert!(matches!(
+        generate_rust_distribution(&compile_packages(&compatible).unwrap(), "a:device@1.0.0"),
+        Err(RustPackageError::VersionConflict { .. })
+    ));
+    let collision = ["package a-b:c@1.0.0; type reading = u8;", "package a:b-c@1.0.0; type reading = u16;", "package a:device@1.0.0; use a-b:c@1.0.0{reading as old}; use a:b-c@1.0.0{reading as new}; record both { first: old, second: new }"].map(|text| SchemaSource { name: "collision", text });
+    assert!(matches!(
+        generate_rust_distribution(&compile_packages(&collision).unwrap(), "a:device@1.0.0"),
+        Err(RustPackageError::NameConflict { .. })
+    ));
+    let build = compile_packages(&[SchemaSource {
+        name: "build",
+        text: "package a:camera@1.0.0+build; type reading = u8;",
+    }])
+    .unwrap();
+    assert!(matches!(
+        generate_rust_distribution(&build, "a:camera@1.0.0+build"),
+        Err(RustPackageError::UnsupportedVersion(_))
+    ));
 }

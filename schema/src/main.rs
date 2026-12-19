@@ -6,7 +6,7 @@ use std::{
     process::ExitCode,
 };
 
-const USAGE: &str = "Usage: framework-schema check <input> [candidate-directory...]\n       framework-schema compile <input> [candidate-directory...] [--output <file>]\n       framework-schema resolve <directory> [candidate-directory...]\n       framework-schema update <directory> [candidate-directory...]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema generate-python <input>... [--output <file> | --package-dir <source-dir> | --distribution-dir <directory>]\n       framework-schema generate-typescript <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema scaffold-python <root> [dependency...] [--output <file>]\n       framework-schema scaffold-typescript <root> [dependency...] [--output <file>]\n       framework-schema scaffold-rust <root> [dependency...] [--output <file>]\n\nDirectory inputs discover schema.toml and src files, and resolve local dependencies. Use resolve <directory> or update <directory> to create or refresh schema.lock. Legacy files remain supported. Package directories and scaffolds target the first input package. Package directories contain root exports. Python imports independent dependency packages; Rust and TypeScript bundle linked sources. Python distribution directories include pyproject.toml and src. Scaffolds refuse to overwrite existing files. Output defaults to stdout.";
+const USAGE: &str = "Usage: framework-schema check <input> [candidate-directory...]\n       framework-schema compile <input> [candidate-directory...] [--output <file>]\n       framework-schema resolve <directory> [candidate-directory...]\n       framework-schema update <directory> [candidate-directory...]\n       framework-schema link <input>... [--output <file>]\n       framework-schema generate-rust <input>... [--output <file>]\n       framework-schema generate-rust-sdk <input>... [--output <file> | --package-dir <source-dir> | --distribution-dir <directory>]\n       framework-schema generate-python <input>... [--output <file> | --package-dir <source-dir> | --distribution-dir <directory>]\n       framework-schema generate-typescript <input>... [--output <file> | --package-dir <source-dir>]\n       framework-schema scaffold-python <root> [dependency...] [--output <file>]\n       framework-schema scaffold-typescript <root> [dependency...] [--output <file>]\n       framework-schema scaffold-rust <root> [dependency...] [--output <file>]\n\nDirectory inputs discover schema.toml and src files, and resolve local dependencies. Use resolve <directory> or update <directory> to create or refresh schema.lock. Legacy files remain supported. Package directories and scaffolds target the first input package. Package directories contain root exports. Python and Rust import independent dependency packages; TypeScript bundles linked sources. Python and Rust distribution directories include their manifest and src. Scaffolds refuse to overwrite existing files. Output defaults to stdout.";
 
 fn main() -> ExitCode {
     match run() {
@@ -102,7 +102,7 @@ fn package_command(
     if inputs.is_empty() {
         return Err(USAGE.into());
     }
-    if distribution_dir.is_some() && command != "generate-python" {
+    if distribution_dir.is_some() && !matches!(command, "generate-python" | "generate-rust-sdk") {
         return Err(USAGE.into());
     }
     if matches!(command, "check" | "resolve" | "update")
@@ -115,7 +115,11 @@ fn package_command(
         return Ok(());
     }
     if let Some(directory) = distribution_dir {
-        let files = framework_schema::generate_python_distribution(&compiled, &root)?;
+        let files = match command {
+            "generate-python" => framework_schema::generate_python_distribution(&compiled, &root)?,
+            "generate-rust-sdk" => framework_schema::generate_rust_distribution(&compiled, &root)?,
+            _ => return Err(USAGE.into()),
+        };
         return write_package_sources(&directory, files, &protected_inputs);
     }
     if let Some(directory) = package_dir {
@@ -124,7 +128,9 @@ fn package_command(
             "generate-typescript" => {
                 framework_schema::generate_typescript_package(&compiled, &root)
             }
-            "generate-rust-sdk" => framework_schema::generate_rust_sdk_package(&compiled, &root),
+            "generate-rust-sdk" => Some(framework_schema::generate_rust_sdk_package(
+                &compiled, &root,
+            )?),
             _ => return Err(USAGE.into()),
         }
         .ok_or("root package not found")?;
