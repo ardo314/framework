@@ -51,7 +51,7 @@ def run() -> None:
             "--pythonpath", sys.executable, "--outputjson",
             str((root / "generated.py").resolve()), str(consumer.resolve()),
             str(repo / "examples/zivid_plugin/src/zivid_plugin"),
-            str(repo / "examples/zivid_bindings/src/examples_zivid"),
+            str(repo / "examples/bindings/py/examples_zivid/src/examples_zivid"),
             str(repo / "sdks/python/src/framework_sdk/plugin.py"),
         ],
                                 capture_output=True, text=True, check=False)

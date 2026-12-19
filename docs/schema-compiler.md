@@ -121,11 +121,13 @@ The [package reference](schema-packages.md) defines canonical bytes and fingerpr
 
 The SDK generators accept `--package-dir <source-dir>`. The first schema input
 selects the root package. The compiler links its exact transitive dependencies
-and emits the root public API together with the linked contracts; unrelated
-supplied schemas are excluded from the generated source tree.
+and emits the root public API. Python package source trees import independently
+generated dependency packages. Rust and TypeScript source trees currently bundle
+the linked declarations. Unrelated supplied schemas are excluded.
 
 ```powershell
-framework-schema generate-python examples/schemas/zivid --package-dir examples/zivid_bindings/src/examples_zivid
+framework-schema generate-python examples/schemas/camera --package-dir examples/bindings/py/examples_camera/src/examples_camera
+framework-schema generate-python examples/schemas/zivid --package-dir examples/bindings/py/examples_zivid/src/examples_zivid
 framework-schema generate-typescript examples/schemas/zivid --package-dir src
 framework-schema generate-rust-sdk examples/schemas/zivid --package-dir src
 ```
@@ -144,16 +146,23 @@ exported. Regeneration can update compiler-owned source files and refuses to
 overwrite developer-owned files.
 
 For example, the independently installable [Zivid bindings
-package](../examples/zivid_bindings) contains both its client and implementation
+package](../examples/bindings/py/examples_zivid) contains both its client and implementation
 contracts. A consuming Python plugin imports `zivid_camera` from
-`examples_zivid`. The package depends on the Python SDK and can be installed
-without the camera vendor SDK or the plugin.
+`examples_zivid`. The package depends on the Python SDK and `examples-camera`,
+whose declarations it imports. Both bindings packages can be installed independently
+of the camera vendor SDK and plugin implementation.
 
 The generator produces language source trees. Distribution metadata such as
 `pyproject.toml`, `package.json` and `Cargo.toml` is maintained by the package
-owner. Currently the exact dependency closure is bundled inside the generated
-source. Resolving separately published generated dependency packages is future
-work. The existing `--output` mode still supports linked single-file bindings.
+owner. For Python, generate each schema in the exact dependency graph into its own
+module. Module names use the namespace and package name joined with underscores
+(hyphens become underscores). Example binding distributions live under
+`examples/bindings/py/<module-name>/`, with their importable modules in `src/`.
+Declare each direct dependency with its resolved
+version in `pyproject.toml`. The SDK composes fingerprints and binding classes
+from the imported dependencies. Conflicting module names, including coexisting
+versions of the same schema package, are rejected during Python package generation.
+The existing `--output` mode supports linked single-file bindings.
 
 ## Plugin handler scaffolds
 

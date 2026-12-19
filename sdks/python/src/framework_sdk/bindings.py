@@ -72,12 +72,39 @@ class ComponentBinding(ValueBinding):
 
 
 class Bindings:
-    """One generated module's exact schema graph and Python class registry."""
+    """An exact generated schema graph and its Python class registry."""
 
     def __init__(self, schemas: Schemas):
         self.schemas = schemas
         self._classes = {}
         self._fields = {}
+
+    @classmethod
+    def for_package(cls, row: tuple[str, str, bytes],
+                    dependencies: tuple["Bindings", ...] = ()) -> "Bindings":
+        """Compose one package with the bindings exported by its dependencies."""
+        if type(row) is not tuple or len(row) != 3 or type(row[0]) is not str:
+            raise ValueError("invalid generated package row")
+        rows = {}
+        for dependency in dependencies:
+            for identity, dependency_row in dependency.schemas._rows.items():
+                if identity in rows and rows[identity] != dependency_row:
+                    raise ValueError("conflicting generated dependency fingerprint")
+                rows[identity] = dependency_row
+        if row[0] in rows:
+            raise ValueError("duplicate generated root package")
+        rows[row[0]] = row
+        result = cls(Schemas([list(schema_row) for schema_row in rows.values()]))
+        for dependency in dependencies:
+            for type_id, binding in dependency._classes.items():
+                fields = dependency._fields[type_id]
+                if type_id in result._classes and (
+                    result._classes[type_id] is not binding or result._fields[type_id] != fields
+                ):
+                    raise ValueError("conflicting generated dependency binding")
+                result._classes[type_id] = binding
+                result._fields[type_id] = dict(fields)
+        return result
 
     def register(self, cls: type[ValueBinding], type_id: str, fields: Mapping[str, str]) -> None:
         if (not issubclass(cls, ValueBinding) or type_id in self._classes

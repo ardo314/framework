@@ -20,6 +20,7 @@ def _object(pairs):
 class Schemas:
     def __init__(self, rows):
         self._packages = {}
+        self._rows = {}
         self._declarations = {}
         self._definitions = {}
         try:
@@ -38,6 +39,7 @@ class Schemas:
                 cbor.array(schema["declarations"])
                 cbor.array(schema["dependencies"])
                 self._packages[package] = (fingerprint, schema)
+                self._rows[package] = (package, fingerprint, data)
                 for declaration in schema["declarations"]:
                     type_id = cbor.text(declaration["id"])
                     cbor.text(declaration["name"])

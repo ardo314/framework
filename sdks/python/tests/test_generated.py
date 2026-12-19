@@ -38,6 +38,23 @@ class GeneratedValuesTests(unittest.TestCase):
         self.codec = ValueCodec(generated.SCHEMAS, self.scope)
         self.types = generated.test_bindings_v1_0_0
 
+    def test_independent_package_transitive_value_identity(self):
+        sys.path.insert(0, DIRECTORY)
+        try:
+            import demo_types
+            import demo_api
+            import demo_device
+            reading = demo_types.reading.Reading
+            device = demo_device.simulated_sensor
+            self.assertIs(demo_api.linked.demo_types_v1_0_0.reading.Reading, reading)
+            self.assertIs(demo_device.linked.demo_types_v1_0_0.reading.Reading, reading)
+            self.assertIs(typing.get_type_hints(device.Implementation.read)["return"], reading)
+            self.assertIs(device.Client._bindings.type_for(reading.TYPE_ID), reading)
+            self.assertEqual(len(demo_device.SCHEMAS.packages), 3)
+            self.assertIs(type(device.Client._bindings._convert(Named(reading.TYPE_ID, {"value": 7}), True)), reading)
+        finally:
+            sys.path.remove(DIRECTORY)
+
     def test_all_shared_vectors_through_generated_component_and_named_types(self):
         fixtures = json.loads((ROOT / "sdks/python/tests/fixtures/encoding/vectors.json").read_text(encoding="utf-8"))
         fields = generated.SCHEMAS.declaration("t:e@1.0.0/vectors")["members"]

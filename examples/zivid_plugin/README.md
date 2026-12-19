@@ -9,10 +9,10 @@ when needed. There are no durable blob references or vendor Python objects on th
 
 Install Zivid Software and its supported Python SDK (2.18 or newer, before 3.0).
 The implementation follows the [Zivid capture tutorial](https://support.zivid.com/en/latest/camera/academy/camera/capture-tutorial.html).
-From the repository root, install both independent packages in a virtual environment:
+From the repository root, install the SDK, generated bindings and plugin in a virtual environment:
 
 ```powershell
-python -m pip install ./sdks/python ./examples/zivid_bindings ./examples/zivid_plugin
+python -m pip install ./sdks/python ./examples/bindings/py/examples_camera ./examples/bindings/py/examples_zivid ./examples/zivid_plugin
 ```
 
 Configure the runtime world's `schemas` array with `examples/schemas/zivid` (path relative to the runtime configuration). The camera package is resolved automatically.
@@ -81,8 +81,9 @@ substantial vendor/GPU memory. Physical device behavior requires hardware valida
 Regenerate bindings and run the hardware-free tests from the repository root:
 
 ```powershell
-cargo run -p framework-schema -- generate-python examples/schemas/zivid --package-dir examples/zivid_bindings/src/examples_zivid
-python -m pip install ./sdks/python ./examples/zivid_bindings
+cargo run -p framework-schema -- generate-python examples/schemas/camera --package-dir examples/bindings/py/examples_camera/src/examples_camera
+cargo run -p framework-schema -- generate-python examples/schemas/zivid --package-dir examples/bindings/py/examples_zivid/src/examples_zivid
+python -m pip install ./sdks/python ./examples/bindings/py/examples_camera ./examples/bindings/py/examples_zivid
 $env:PYTHONPATH = "examples/zivid_plugin/src"
 python -m unittest discover -s examples/zivid_plugin/tests -v
 python sdks/python/tests/run_conformance.py

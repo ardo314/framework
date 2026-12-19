@@ -611,7 +611,7 @@ and [events](events.md) for runtime admission, payload bounds and lifecycle cont
 ## Validation
 
 ```sh
-python -m pip install './sdks/python[typecheck]' ./examples/zivid_bindings
+python -m pip install './sdks/python[typecheck]' ./examples/bindings/py/examples_camera ./examples/bindings/py/examples_zivid
 python sdks/python/tests/run_conformance.py
 ```
 

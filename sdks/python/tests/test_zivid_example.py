@@ -2,6 +2,7 @@
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+from importlib.metadata import requires
 from pathlib import Path
 import sys
 import unittest
@@ -13,6 +14,8 @@ from test_generated import generated
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "examples/zivid_plugin/src"))
 from zivid_plugin.__main__ import CameraImplementation
 from examples_zivid import zivid_camera
+import examples_camera
+import examples_zivid
 
 
 class Device:
@@ -25,6 +28,12 @@ class Device:
 
 @unittest.skipUnless(URL, "run tests/run_conformance.py for runtime acceptance")
 class ZividExampleTests(unittest.IsolatedAsyncioTestCase):
+    def test_independently_installed_camera_contract(self):
+        self.assertIn("examples-camera==1.0.0", requires("examples-zivid"))
+        self.assertIs(examples_zivid.linked.examples_camera_v1_0_0.color2d, examples_camera.color2d)
+        self.assertEqual(examples_zivid.SCHEMAS.fingerprint(examples_camera.PACKAGE_ID),
+                         examples_camera.PACKAGE_FINGERPRINT)
+
     async def test_inherited_png_custom_frame_and_entity_boundary(self):
         contract = zivid_camera
         named = generated.test_python_execution_v1_0_0.named

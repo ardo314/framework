@@ -10,7 +10,7 @@ path. Entity identity and runtime fields remain independent of these packages.
 as `list<u8>`. `examples:zivid@1.0.0/zivid-camera` is a behaviour implementing that
 interface and adding `get-zivid-frame`, which returns native `.zdf` file bytes.
 Supply both sources when linking or generating bindings. The installable Python
-[examples-zivid bindings package](../examples/zivid_bindings/README.md) exposes the
+[examples-zivid bindings package](../examples/bindings/py/examples_zivid/README.md) exposes the
 root camera contract, including its implementation handlers. The independent Python
 [zivid_plugin example](../examples/zivid_plugin/README.md) implements both methods
 using the vendor SDK and includes setup, capture and test instructions.

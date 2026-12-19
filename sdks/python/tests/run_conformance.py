@@ -32,6 +32,13 @@ async def run(generated):
         str(compiler_path), "generate-python", *inputs, "--output", str(Path(generated) / "generated.py"), cwd=ROOT)
     if await generate.wait():
         raise RuntimeError("could not generate Python bindings")
+    linked = [ROOT / f"sdks/python/tests/fixtures/linked/{name}.framework" for name in ("types", "api", "device")]
+    for source in linked:
+        package = await asyncio.create_subprocess_exec(
+            str(compiler_path), "generate-python", str(source), *(str(p) for p in linked if p != source),
+            "--package-dir", str(Path(generated) / f"demo_{source.stem}"), cwd=ROOT)
+        if await package.wait():
+            raise RuntimeError("could not generate independent Python package")
     from check_typing import check
     await asyncio.to_thread(check, generated)
     stale_source = Path(generated) / "stale.framework"

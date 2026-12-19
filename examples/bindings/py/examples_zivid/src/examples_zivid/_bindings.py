@@ -3,19 +3,15 @@ from __future__ import annotations
 import abc as _abc
 import typing as _typing
 import framework_sdk as _fw
+from examples_camera._bindings import BINDINGS as _dependency_0
+from examples_camera._bindings import examples_camera_v1_0_0 as examples_camera_v1_0_0
 
-SCHEMAS = _fw.Schemas([
-    ["examples:camera@1.0.0", "sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93", "{\"declarations\":[{\"id\":\"examples:camera@1.0.0/color2d\",\"implements\":[],\"kind\":\"interface\",\"members\":[{\"kind\":\"function\",\"name\":\"get-color2d\",\"parameters\":[],\"result\":{\"kind\":\"list\",\"value\":{\"kind\":\"primitive\",\"value\":\"u8\"}}}],\"name\":\"color2d\"}],\"dependencies\":[],\"format\":\"framework-schema-ir-v0.1\",\"package\":\"examples:camera@1.0.0\"}".encode('utf-8')],
-    ["examples:zivid@1.0.0", "sha256:2596e8741e7c455662bbf4a10420491bb908ba819a53c294edee617cc85da54a", "{\"declarations\":[{\"id\":\"examples:zivid@1.0.0/zivid-camera\",\"implements\":[\"examples:camera@1.0.0/color2d\"],\"kind\":\"behaviour\",\"members\":[{\"kind\":\"function\",\"name\":\"get-zivid-frame\",\"parameters\":[],\"result\":{\"kind\":\"list\",\"value\":{\"kind\":\"primitive\",\"value\":\"u8\"}}}],\"name\":\"zivid-camera\"}],\"dependencies\":[{\"fingerprint\":\"sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93\",\"package\":\"examples:camera@1.0.0\"}],\"format\":\"framework-schema-ir-v0.1\",\"package\":\"examples:zivid@1.0.0\"}".encode('utf-8')],
-])
-_BINDINGS = _fw.Bindings(SCHEMAS)
-
-class examples_camera_v1_0_0:
-    PACKAGE_FINGERPRINT = "sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93"
-
-    class color2d:
-        TYPE_ID = "examples:camera@1.0.0/color2d"
-        PACKAGE_FINGERPRINT = "sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93"
+_BINDINGS = _fw.Bindings.for_package(
+    ("examples:zivid@1.0.0", "sha256:2596e8741e7c455662bbf4a10420491bb908ba819a53c294edee617cc85da54a", "{\"declarations\":[{\"id\":\"examples:zivid@1.0.0/zivid-camera\",\"implements\":[\"examples:camera@1.0.0/color2d\"],\"kind\":\"behaviour\",\"members\":[{\"kind\":\"function\",\"name\":\"get-zivid-frame\",\"parameters\":[],\"result\":{\"kind\":\"list\",\"value\":{\"kind\":\"primitive\",\"value\":\"u8\"}}}],\"name\":\"zivid-camera\"}],\"dependencies\":[{\"fingerprint\":\"sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93\",\"package\":\"examples:camera@1.0.0\"}],\"format\":\"framework-schema-ir-v0.1\",\"package\":\"examples:zivid@1.0.0\"}".encode('utf-8')),
+    (_dependency_0,),
+)
+BINDINGS = _BINDINGS
+SCHEMAS = _BINDINGS.schemas
 
 class examples_zivid_v1_0_0:
     PACKAGE_FINGERPRINT = "sha256:2596e8741e7c455662bbf4a10420491bb908ba819a53c294edee617cc85da54a"
