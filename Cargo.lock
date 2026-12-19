@@ -310,6 +310,44 @@ dependencies = [
 ]
 
 [[package]]
+name = "examples-camera"
+version = "1.0.0"
+dependencies = [
+ "framework-sdk",
+]
+
+[[package]]
+name = "examples-geometry"
+version = "1.0.0"
+dependencies = [
+ "examples-units",
+ "framework-sdk",
+]
+
+[[package]]
+name = "examples-spatial"
+version = "1.0.0"
+dependencies = [
+ "examples-geometry",
+ "framework-sdk",
+]
+
+[[package]]
+name = "examples-units"
+version = "1.0.0"
+dependencies = [
+ "framework-sdk",
+]
+
+[[package]]
+name = "examples-zivid"
+version = "1.0.0"
+dependencies = [
+ "examples-camera",
+ "framework-sdk",
+]
+
+[[package]]
 name = "fiat-crypto"
 version = "0.2.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"

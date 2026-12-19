@@ -15,6 +15,10 @@
 !sdks/rust/Cargo.toml
 !sdks/rust/src/
 !sdks/rust/src/**
+!examples/
+!examples/bindings/
+!examples/bindings/rust/
+!examples/bindings/rust/**
 !sdks/typescript/
 !sdks/typescript/**
 **/node_modules
