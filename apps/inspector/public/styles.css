@@ -446,3 +446,82 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
     padding:5px 8px;
   }
 }
+
+/* The connected editor fills the viewport, with independently scrollable windows. */
+body.editor-connected { height:100dvh; display:flex; flex-direction:column; overflow:hidden; background:#e4e8ee; }
+.editor-connected header { padding:8px 16px; gap:12px; background:#263240; color:#f5f7fa; border:0; }
+.editor-connected header .brand { font-size:22px; color:#91b8ff; }
+.editor-connected header h1 { font-size:15px; }
+.editor-connected header p { display:none; }
+.editor-connected #status { background:#39485b; color:#f5f7fa; padding:4px 10px; }
+.editor-connected main { max-width:none; width:100%; margin:0; padding:0; flex:1; min-height:0; display:flex; flex-direction:column; }
+.editor-connected #message { margin:0; padding:5px 14px; background:#f7f8fa; border-bottom:1px solid var(--line); font-size:12px; order:1; }
+.editor-connected footer { display:none; }
+#workspace { flex:1; min-height:0; display:flex; flex-direction:column; border:0; border-radius:0; background:#d5dde6; }
+#workspace .toolbar { padding:6px 12px; align-items:center; background:#f7f8fa; gap:10px; }
+#workspace .toolbar label { flex-direction:row; align-items:center; min-width:0; }
+#workspace .toolbar span { margin-left:auto; }
+#workspace .toolbar button, #workspace .toolbar select { padding:5px 9px; }
+#window-menu { display:flex; gap:3px; flex-wrap:wrap; padding:4px 8px; background:#edf0f4; border-bottom:1px solid #ccd3dc; }
+#window-menu button { padding:5px 9px; border:1px solid transparent; border-radius:3px; font-size:12px; background:transparent; color:#455468; }
+#window-menu button[aria-pressed=true] { border-color:#c1cfdf; background:#e0e8f4; color:#244d88; }
+#window-menu button:hover { background:#fff; }
+#window-menu button:last-child { margin-left:auto; }
+#dock-layout { flex:1; display:flex; min-height:0; min-width:0; padding:4px; }
+#dock-layout > .dock-split, #dock-layout > .dock-group { flex:1; }
+.dock-split { display:flex; min-height:0; min-width:0; }
+.dock-split.horizontal { flex-direction:row; }
+.dock-split.vertical { flex-direction:column; }
+.dock-child { min-width:0; min-height:0; }
+.dock-divider { flex:0 0 6px; touch-action:none; background:#d5dde6; }
+.horizontal > .dock-divider { cursor:col-resize; }
+.vertical > .dock-divider { cursor:row-resize; }
+.dock-divider:hover, .dock-divider:focus { background:#91b7ef; outline:none; }
+.dock-group { position:relative; border:1px solid #b8c5d3; border-radius:4px; overflow:hidden; display:flex; flex-direction:column; background:#fff; min-width:0; min-height:0; }
+.dock-header { display:flex; align-items:center; gap:2px; padding:3px 4px; background:#e1e7ee; border-bottom:1px solid #c9d2de; flex:none; }
+.dock-tabs { display:flex; min-width:0; flex:1; overflow:auto; gap:2px; }
+.dock-header button { padding:4px 8px; border:1px solid transparent; background:transparent; border-radius:3px; color:#47566a; font-size:12px; }
+.dock-tabs button { white-space:nowrap; cursor:grab; }
+.dock-tabs button[aria-pressed=true] { background:white; border-color:#bdcbd9; color:#1e3554; }
+.dock-header > button { flex-shrink:0; font-size:16px; line-height:1; }
+.dock-group > section { flex:1; min-height:0; overflow:auto; padding:15px; }
+.dock-group h2 { font-size:17px; }
+.dock-group .heading { margin-bottom:15px; }
+.dock-group .list { margin-top:10px; max-height:none; gap:2px; }
+.dock-group .list button { overflow-wrap:anywhere; padding:6px 8px; }
+#entity-create { margin-bottom:10px; }
+.dock-group[data-dock-edge]::after { position:absolute; content:""; inset:0; border:2px solid #477fdb; background:#8ab6ff55; pointer-events:none; z-index:5; }
+.dock-group[data-dock-edge=left]::after { right:50%; }
+.dock-group[data-dock-edge=right]::after { left:50%; }
+.dock-group[data-dock-edge=top]::after { bottom:50%; }
+.dock-group[data-dock-edge=bottom]::after { top:50%; }
+@media (max-width:700px) {
+  body.editor-connected { height:auto; min-height:100dvh; overflow:auto; }
+  #dock-layout, .dock-split.horizontal { flex-direction:column; }
+  #dock-layout > .dock-split, #dock-layout > .dock-group, .dock-split > .dock-child { flex:auto!important; }
+  .dock-divider { flex:0 0 6px; cursor:row-resize!important; }
+  .dock-group > section { max-height:70vh; }
+  #window-menu button:last-child { margin-left:0; }
+  .editor-connected #status { margin-left:auto; }
+}
+.list-pagination { display:flex; align-items:center; justify-content:space-between; gap:5px; margin-top:8px; color:#637083; font-size:11px; }
+.list-pagination button { padding:2px 9px; }
+.catalog-row { position:relative; border:1px solid #e0e5eb; border-radius:4px; display:flex; align-items:center; padding:6px; gap:6px; font-size:12px; }
+.catalog-label { flex:1; min-width:0; overflow-wrap:anywhere; }
+.catalog-label small { display:block; color:#637083; font-size:11px; }
+.catalog-row[draggable=true] { cursor:grab; }
+.catalog-row .row-menu-trigger { padding:2px 6px; flex:none; }
+.row-menu { position:absolute; z-index:4; right:6px; top:calc(100% - 2px); background:white; border:1px solid #bdcbd9; border-radius:4px; padding:4px; box-shadow:0 4px 12px #253c5025; }
+.row-menu button { display:block; width:100%; white-space:nowrap; }
+#definition-kind { padding:5px; }
+#schema-identity,#schema-fingerprint { overflow-wrap:anywhere; }
+#schema-contracts button { margin:5px 5px 0 0; overflow-wrap:anywhere; }
+.attachment-section { border-bottom:1px solid var(--line); padding-bottom:12px; margin-bottom:15px; }
+.attachment-section h3 { font-size:14px; margin:8px 0; }
+.attachment-section .heading { margin:0; }
+.attachment-section .heading button { padding:4px 8px; }
+.attachment-section details { margin:8px 0; }
+.attachment-section details select { width:100%; margin:6px 0; }
+.attachment-section details summary { font-weight:600; color:var(--accent); }
+.attachment-label { flex:1; text-align:left; overflow-wrap:anywhere; min-width:0; }
+.definition-drop-target { outline:2px solid #477fdb; outline-offset:-2px; background:#e9f2ff; }

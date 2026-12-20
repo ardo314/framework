@@ -19,3 +19,6 @@ component algebra {
     worker: behaviour-ref<worker>, service: service-ref<helper>, number: f64,
 }
 service helper;
+
+component marker { label: string }
+system tick;
