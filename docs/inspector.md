@@ -40,6 +40,42 @@ credentials are not written to browser storage or URLs. Use `wss://` for remote
 connections, and serve the page over HTTPS when required by browser mixed-content
 rules. The static host itself provides HTTP, without TLS termination.
 
+## Editor workspace
+
+Connecting hides the connection form and opens the editor. Disconnect or loss of
+live observation continuity returns to the connection screen. The window toolbar
+opens or focuses Worlds, Entities, Systems, Services, Definitions, Entity Inspector,
+Schema Inspector and the existing schema, runtime, relationship, invocation and event
+workflows. Drag a window tab onto another tab group to combine them, or onto an edge
+of a group to dock beside it. Drag the divider to resize adjacent groups. The square
+button maximizes or restores a group; the close button closes its active window.
+Dividers can also be resized with arrow keys. Reset layout restores the default.
+The browser stores only window IDs, active tabs and splitter sizes in local storage.
+
+Worlds, Entities, Systems, Services and Definitions have independent search fields
+and pages of up to 100 matching rows. Systems and services show live declaration
+availability. Pages are local views of the current SDK snapshots; network query
+pagination is a separate runtime feature.
+
+Select an entity to see its attached components and behaviours. Behaviour attachments
+follow the live instance observation. Component attachment discovery uses bounded
+concurrent presence-only queries against the selected entity; it refreshes on
+selection, local edits, schema refresh and the explicit Refresh button. To edit a
+component, select its attachment row. Add Component opens a searchable picker;
+initialize the selected type by entering its schema-directed JSON and saving with
+the absent component revision. Add Behaviour attaches the selected type directly.
+Attachment row action menus offer Inspect Schema and Remove. Removal preserves the
+runtime's revision checks and implementation registration constraints.
+
+Definitions lists installed component, behaviour, service and system definitions.
+Inspect Schema opens the schema inspector from a definition or instance row. It
+shows exact identity, fingerprint, members and inherited interface contracts; select
+View package source to open the corresponding canonical source in Schema Packages.
+Drag a component or behaviour definition onto an entity row or the selected entity
+inspector to initialize or attach it. Drop service and system definitions into their
+corresponding windows to declare them. A definition can also be dropped onto the
+Schema Inspector. Write permission is required for mutations.
+
 Select a world to see its live entity IDs. Select an entity and component type to
 read its value and opaque revision. Saving replaces the complete component using
 that revision, including when attaching an absent component. If another client

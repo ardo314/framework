@@ -72,6 +72,12 @@ export class SchemaPanel {
     const source = this.#sources.find(s => s.packageId === this.#packages.value);
     this.#source.value = source?.source ?? ""; node("source-fingerprint").textContent = source?.fingerprint ?? "";
   }
+  async selectPackage(id: string): Promise<void> {
+    const epoch = this.#epoch;
+    if (!this.#sources.some(source => source.packageId === id) && !await this.load()) return;
+    if (epoch !== this.#epoch || !this.#sources.some(source => source.packageId === id)) return;
+    this.#packages.value = id; this.#showSource();
+  }
   async load(): Promise<boolean> {
     const world = this.#world, epoch = this.#epoch; if (!world) return false;
     this.#request?.abort(); const request = new AbortController(); this.#request = request; this.#loading = true; this.#controls();

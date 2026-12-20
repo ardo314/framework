@@ -29,13 +29,14 @@ export async function runEvents({ page, world, other, url, connect, waitText }) 
   const rows = page.locator("#event-log > article"), payload = text => page.waitForFunction(text => document.querySelector("#event-log").textContent.includes(text), text);
   const event = (w, target = "worker", name = "text") => w.callable(base + target, target === "device" ? w.entity(1n) : undefined).event(name);
   try {
+    await page.locator("#disconnect").click();
     // Install after the browser has loaded: discovery needs neither a bundle rebuild nor generated bindings.
     for (const w of [world, other]) {
       await w.installSchemas([source]); await w.refreshSchemas(); await w.declareService(base + "worker"); await w.declareService(base + "absent"); await w.attachBehaviour(w.entity(1n), base + "device");
       owners.push(await register(w, base + "worker", handler), await register(w, base + "device", handler));
       await w.lifecycle(LifecycleAction.Start); await ready(w);
     }
-    await page.locator("#disconnect").click(); await connect("inspector-browser-read-credential-0000001", true);
+    await connect("inspector-browser-read-credential-0000001", true);
     await page.setViewportSize({ width: 1280, height: 1100 }); await page.locator('[data-view="events"]').click();
     await select("worker"); assert.equal(await page.locator('#event-name option[value="changed"]').count(), 1); await waitText("#event-origin", base + "base");
     assert.equal(await page.locator("#event-entity").isEnabled(), false);

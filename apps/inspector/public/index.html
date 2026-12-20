@@ -19,7 +19,7 @@
 <span id="status" role="status">Disconnected</span>
 </header>
 <main>
-<section class="connection">
+<section id="connection" class="connection">
 <form id="connect-form">
 <label>Runtime session URL<input id="endpoint" type="url" placeholder="http://127.0.0.1:7760/v2/sessions" required>
 </label>
@@ -33,7 +33,7 @@
 <label class="check"><input id="allow-invoke" type="checkbox">Allow invocation</label>
 <div class="connection-buttons">
 <button id="connect">Connect</button>
-<button id="disconnect" type="button" disabled>Disconnect</button>
+
 </div>
 </div>
 </form>
@@ -46,18 +46,17 @@
 </select>
 </label>
 <button id="refresh">Refresh schemas</button>
+<button id="disconnect" type="button" disabled>Disconnect</button>
 <span id="lifecycle">Loading lifecycle…</span>
 </div>
-<nav aria-label="Inspector views">
-<button data-view="entities" aria-pressed="true">Entities</button>
-<button data-view="relationships" aria-pressed="false">Relationships</button>
-<button data-view="schemas" aria-pressed="false">Schemas</button>
-<button data-view="runtime" aria-pressed="false">Runtime</button>
-<button data-view="invocation" aria-pressed="false">Invoke</button>
-<button data-view="events" aria-pressed="false">Events</button>
-</nav>
-<section id="entities" class="split">
-<aside>
+<nav id="window-menu" aria-label="Windows"></nav>
+<div id="dock-layout"></div>
+<div id="dock-parking" hidden>
+<section id="worlds" hidden>
+<label>Search worlds<input id="world-filter" type="search" placeholder="Find a world"></label>
+<div id="world-list" class="list"></div>
+</section>
+<section id="entities" hidden>
 <button id="entity-create" disabled>Create entity</button>
 <label>Filter entity IDs<input id="filter" type="search" placeholder="Find an entity…">
 </label>
@@ -65,11 +64,40 @@
 </p>
 <div id="entity-list" class="list">
 </div>
-</aside>
-<article>
+</section>
+<section id="systems" hidden>
+<label>Search systems<input id="system-filter" type="search" placeholder="Find a system"></label>
+<div id="system-list" class="list"></div>
+</section>
+<section id="services" hidden>
+<label>Search services<input id="service-filter" type="search" placeholder="Find a service"></label>
+<div id="service-list" class="list"></div>
+</section>
+<section id="definitions" hidden>
+<label>Search definitions<input id="definition-filter" type="search" placeholder="Find a definition"></label>
+<label>Kind<select id="definition-kind"><option value="all">All</option><option value="component">Components</option><option value="behaviour">Behaviours</option><option value="service">Services</option><option value="system">Systems</option></select></label>
+<div id="definition-list" class="list"></div>
+</section>
+<section id="schema-inspector" hidden>
+<h2 id="schema-title">Select a definition</h2>
+<p id="schema-identity" class="hint"></p>
+<p id="schema-fingerprint" class="hint"></p>
+<div id="schema-contracts"></div>
+<pre id="schema-details"></pre>
+</section>
+<section id="entity-inspector" hidden>
 <div class="heading">
 <h2 id="entity-title">Select an entity</h2>
 <button id="entity-delete" class="danger" disabled>Delete entity</button>
+</div>
+<div class="attachment-section">
+<div class="heading"><h3>Components</h3><button id="attachments-refresh" type="button" disabled>Refresh</button></div>
+<div id="attached-components" class="list"></div>
+<details id="component-picker"><summary>Add Component</summary><label>Search components<input id="add-component-search" type="search"></label><select id="add-component-type" aria-label="Component to add"></select><button id="add-component" disabled>Initialize component</button></details>
+<h3>Behaviours</h3>
+<div id="attached-behaviours" class="list"></div>
+<details id="behaviour-picker"><summary>Add Behaviour</summary><label>Search behaviours<input id="add-behaviour-search" type="search"></label><select id="add-behaviour-type" aria-label="Behaviour to add"></select><button id="add-behaviour" disabled>Attach behaviour</button></details>
+<p id="attachment-status" role="status" class="hint"></p>
 </div>
 <label>Component type<select id="component" disabled>
 </select>
@@ -91,7 +119,6 @@
 <span id="edit-status" role="status">
 </span>
 </div>
-</article>
 </section>
 <section id="schemas" hidden>
 <div class="heading">
@@ -177,6 +204,7 @@
 <h3>Cooperative plugin reports</h3><div id="runtime-reports"></div>
 <details><summary>Raw instance snapshot</summary><pre id="instances">Loading…</pre></details>
 </section>
+</div>
 </section>
 </main>
 <footer>Framework / Inspector · Public browser SDK</footer>
