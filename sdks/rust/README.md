@@ -173,8 +173,9 @@ cargo test -p framework-sdk --test integration --locked
 See [SDK integration](../../docs/sdk-integration.md) for process supervision,
 restart coverage and the Python/TypeScript suites.
 
-Generated SDK bindings now expose `SCHEMA_ROWS: &[SchemaRow]`, containing canonical
-JSON and fingerprints, in place of `SCHEMA_SOURCES`. Regenerate older SDK bindings
-with `framework-schema generate-rust-sdk` and pass `generated::SCHEMA_ROWS` to
-`world_with_schemas`. SDK metadata/value/handle types are owned by `framework-sdk`;
+Generated SDK bindings expose `SCHEMA_ROWS: &[SchemaRow]`, containing canonical
+JSON and fingerprints, and `SCHEMA_SOURCES: &[SchemaSource]` for checked remote
+installation. Regenerate older SDK bindings with `framework-schema generate-rust-sdk`.
+Pass the rows to `world_with_schemas` for local reflection, or the source closure
+to `ensure_schema` for imperative startup. SDK metadata/value/handle types are owned by `framework-sdk`;
 applications must import them from the SDK, rather than core or server crates.

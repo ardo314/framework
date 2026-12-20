@@ -67,11 +67,16 @@ def bind_generated(concrete: str, bindings: Bindings, handlers: dict[str, Handle
     async def register(world: World) -> Registration:
         return await register_generated(world, concrete, bindings, captured, typed_context=True)
 
-    return PluginBinding(concrete, register)
+    return PluginBinding(concrete, register, lambda world: generated_handler(world, concrete, bindings, captured, typed_context=True))
 
 
 async def register_generated(world: World, concrete: str, bindings: Bindings,
                              handlers: dict[str, HandlerMethod], *, typed_context: bool = False) -> Registration:
+    return await world.register(concrete, generated_handler(world, concrete, bindings, handlers, typed_context=typed_context))
+
+
+def generated_handler(world: World, concrete: str, bindings: Bindings,
+                      handlers: dict[str, HandlerMethod], *, typed_context: bool = False):
     from .execution import methods
     bindings._verify(world.schemas, concrete)
     if type(handlers) is not dict:
@@ -96,7 +101,7 @@ async def register_generated(world: World, concrete: str, bindings: Bindings,
             return ()
         return bindings._convert(result, False)
 
-    return await world.register(concrete, dispatch)
+    return dispatch
 
 
 class GeneratedCall(Generic[T]):

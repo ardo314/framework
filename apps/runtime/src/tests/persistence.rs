@@ -59,6 +59,56 @@ fn fixture() -> (WorldStore, crate::WorldId) {
 }
 
 #[test]
+fn keyed_entities_are_unique_per_world_and_survive_recovery() {
+    let mut store = WorldStore::new().unwrap();
+    let one = store.create_world().unwrap();
+    let two = store.create_world().unwrap();
+    let world = store.world_mut(one).unwrap();
+    let first = world.get_or_create_entity("camera:a", None).unwrap();
+    assert_eq!(first, world.get_or_create_entity("camera:a", None).unwrap());
+    let unkeyed = world.create_entity().unwrap();
+    assert!(matches!(
+        world.get_or_create_entity("camera:a", Some(unkeyed)),
+        Err(crate::Error::EntityKeyConflict)
+    ));
+    assert_eq!(
+        unkeyed,
+        world
+            .get_or_create_entity("camera:b", Some(unkeyed))
+            .unwrap()
+    );
+    assert!(matches!(
+        world.get_or_create_entity("camera:c", Some(unkeyed)),
+        Err(crate::Error::EntityKeyConflict)
+    ));
+    assert!(matches!(
+        world.get_or_create_entity("", None),
+        Err(crate::Error::InvalidEntityKey)
+    ));
+    let other = store
+        .world_mut(two)
+        .unwrap()
+        .get_or_create_entity("camera:a", None)
+        .unwrap();
+    assert_ne!(other, first);
+    let bytes = store.snapshot(SnapshotLimits::default()).unwrap();
+    let mut restored = WorldStore::from_snapshot(&bytes, SnapshotLimits::default()).unwrap();
+    let restored_id = restored.worlds().next().unwrap();
+    let world = restored.world_mut(restored_id).unwrap();
+    let restored_first = world.get_or_create_entity("camera:a", None).unwrap();
+    assert_eq!(restored_first.id(), first.id());
+    assert_eq!(
+        world.get_or_create_entity("camera:b", None).unwrap().id(),
+        unkeyed.id()
+    );
+    world.delete_entity(restored_first).unwrap();
+    assert_ne!(
+        world.get_or_create_entity("camera:a", None).unwrap().id(),
+        first.id()
+    );
+}
+
+#[test]
 fn exact_world_state_restores_without_plugins_and_rebinds_local_references() {
     let (store, original) = fixture();
     let bytes = store.snapshot(SnapshotLimits::default()).unwrap();

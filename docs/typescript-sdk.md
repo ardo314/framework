@@ -21,6 +21,34 @@ HTTP authority. The installed-package suite covers combined SDK interoperability
 actual Node process loss/rebinding; broader prototype/workload measurements belong to
 [issue #26](https://github.com/ardo314/framework/issues/26).
 
+### Imperative native plugin startup
+
+The Node entry point exports `PluginClient`, which uses Read, Write,
+InstallSchema and Execute by default. Generated packages supply checked source
+closures and a stateful abstract `Instance` class for each executable type.
+
+```typescript
+import { PluginClient } from "@framework/world-sdk/node";
+import { SCHEMA_SOURCES, zivid_camera } from "@examples/zivid";
+
+class Camera extends zivid_camera.Instance {
+  getColor2d() { return new Uint8Array([1]); }
+  getZividFrame() { return new Uint8Array([2]); }
+}
+
+const client = await PluginClient.connect(url, credential);
+const world = await client.world(1n);
+await world.ensureSchema(SCHEMA_SOURCES);
+const entity = await world.getOrCreateEntity("example:camera:1");
+await entity.attachBehaviour(new Camera());
+await client.run();
+```
+
+The corresponding world methods are `attachService` and `attachSystem`.
+`PluginWorld.world` gives access to the ordinary world client. Execution
+attachment is available in the Node-only entry point; browser state APIs can
+ensure supported schemas and keyed entities with authorized capabilities.
+
 Build and pack the local distribution:
 
 ```sh

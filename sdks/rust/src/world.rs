@@ -5,7 +5,7 @@ use crate::data::{
 use crate::schema::{DeclarationKind, SchemaPackage};
 use crate::wire::{
     Invocation, MethodSchema, RequestHandle, StreamScope,
-    protocol::{self, Envelope, Kind, bytes, op, option_type, primitive, text, tuple, types},
+    protocol::{self, Envelope, Kind, bytes, list, op, option_type, primitive, text, tuple, types},
 };
 use crate::{Component, Error, Result, SdkValue, Value, ValueType, binding, client::Inner};
 use std::{
@@ -304,6 +304,47 @@ impl RemoteWorld {
             .map_err(|_| Error::Protocol)?;
         self.entity(id)
     }
+    pub async fn get_or_create_entity(
+        &self,
+        key: &str,
+        existing: Option<EntityHandle>,
+    ) -> Result<EntityHandle> {
+        if let Some(entity) = existing {
+            self.check_entity(entity)?;
+        }
+        let reply = self
+            .control(
+                op::GET_OR_CREATE_ENTITY,
+                &types(vec![text(), primitive("u64")]),
+                &tuple(vec![
+                    Value::String(key.into()),
+                    Value::U64(existing.map_or(0, |entity| entity.id().to_u64())),
+                ]),
+            )
+            .await?;
+        let id = protocol::u64_value(Some(self.decode(&reply, &primitive("u64"))?))
+            .map_err(|_| Error::Protocol)?;
+        self.entity(id)
+    }
+    pub async fn ensure_schema(&self, sources: &[crate::SchemaSource<'_>]) -> Result<()> {
+        let rows = sources
+            .iter()
+            .map(|source| {
+                tuple(vec![
+                    Value::String(source.package.into()),
+                    Value::String(source.fingerprint.into()),
+                    Value::String(source.source.into()),
+                ])
+            })
+            .collect();
+        self.control(
+            op::ENSURE_SCHEMAS,
+            &types(vec![list(types(vec![text(), text(), text()]))]),
+            &tuple(vec![Value::List(rows)]),
+        )
+        .await?;
+        self.refresh().await
+    }
     pub async fn delete_entity(&self, entity: EntityHandle) -> Result<()> {
         self.check_entity(entity)?;
         self.control(
@@ -504,6 +545,15 @@ impl RemoteWorld {
             op::DECLARE_SINGLETON,
             &types(vec![primitive("u8"), text()]),
             &tuple(vec![Value::U8(0), Value::String(concrete.into())]),
+        )
+        .await?;
+        Ok(())
+    }
+    pub async fn declare_system(&self, concrete: &str) -> Result<()> {
+        self.control(
+            op::DECLARE_SINGLETON,
+            &types(vec![primitive("u8"), text()]),
+            &tuple(vec![Value::U8(1), Value::String(concrete.into())]),
         )
         .await?;
         Ok(())

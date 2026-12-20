@@ -30,6 +30,13 @@ pub struct SchemaRow<'a> {
     pub fingerprint: &'a str,
     pub canonical: &'a [u8],
 }
+/// A checked source package supplied by generated SDK bindings.
+#[derive(Debug, Clone, Copy)]
+pub struct SchemaSource<'a> {
+    pub package: &'a str,
+    pub fingerprint: &'a str,
+    pub source: &'a str,
+}
 #[derive(Debug, Clone)]
 pub struct SchemaPackage {
     schema: CanonicalSchema,

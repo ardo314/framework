@@ -3,6 +3,9 @@ pub use ::framework_sdk::binding as __framework;
 pub const SCHEMA_ROWS: &[::framework_sdk::SchemaRow<'static>] = &[
 examples_camera_v1_0_0::SCHEMA_ROW,
 ];
+pub const SCHEMA_SOURCES: &[::framework_sdk::SchemaSource<'static>] = &[
+::framework_sdk::SchemaSource { package: "examples:camera@1.0.0", fingerprint: "sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93", source: "package examples : camera @ 1 . 0 . 0 ; fragment { interface color2d { get-color2d : func ( ) -> list < u8 > ; } }" },
+];
 
 /// Schema package "examples:camera@1.0.0".
 pub mod examples_camera_v1_0_0 {

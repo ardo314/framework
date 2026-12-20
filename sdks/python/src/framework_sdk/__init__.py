@@ -20,7 +20,7 @@ from .subscriptions import (Subscription, QuerySubscription, InstanceSubscriptio
                             QueryChange, InstanceChange, ApplicationEvent)
 from .events import EventBinding, EventSource
 from .call_bindings import GeneratedCall, GeneratedStreamCall, GeneratedCallable, HandlerMethod, bind_generated, register_generated
-from .plugin import PluginBinding, PluginConfig, run_plugin, serve_plugin
+from .plugin import PluginBinding, PluginConfig, credential_from_env, run_plugin, serve_plugin
 
 __all__ = [
     "Blobs", "BlobRange",
@@ -36,5 +36,5 @@ __all__ = [
     "QueryResult", "QueryRow", "Relationship", "RelationshipMatch", "RelationshipStep", "SingletonInstance", "WorldState",
     "Call", "CallContext", "Callable", "Cancellation", "Registration", "GeneratedCallable", "register_generated",
     "BehaviourContext", "ServiceContext", "StreamingBehaviourContext", "StreamingServiceContext",
-    "HandlerMethod", "bind_generated", "PluginBinding", "PluginConfig", "run_plugin", "serve_plugin",
+    "HandlerMethod", "bind_generated", "PluginBinding", "PluginConfig", "credential_from_env", "run_plugin", "serve_plugin",
 ]

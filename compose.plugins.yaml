@@ -1,0 +1,58 @@
+services:
+  configure:
+    entrypoint: ["/bin/sh", "/configure-plugin.sh"]
+    environment:
+      FRAMEWORK_PLUGIN_WORLD: "1"
+    volumes:
+      - ./tools/docker/configure-plugin.sh:/configure-plugin.sh:ro
+      - zivid-config:/home/runtime
+
+  runtime:
+    depends_on:
+      configure:
+        condition: service_completed_successfully
+        restart: true
+
+  activate-world:
+    image: framework-zivid-plugin:local
+    pull_policy: never
+    entrypoint: ["python", "/activate-world.py"]
+    network_mode: service:nats
+    environment:
+      FRAMEWORK_URL: http://runtime:7760/v2/sessions
+      FRAMEWORK_WORLD: "1"
+    volumes:
+      - runtime-data:/data:ro
+      - ./tools/docker/activate-world.py:/activate-world.py:ro
+    depends_on:
+      runtime:
+        condition: service_healthy
+
+  zivid-plugin:
+    image: framework-zivid-plugin:local
+    build:
+      context: .
+      dockerfile: examples/zivid_plugin/Dockerfile
+    command: ["--entity-key", "examples:zivid/camera/default", "--adopt-entity-file", "/home/plugin/entity"]
+    network_mode: service:nats
+    environment:
+      FRAMEWORK_URL: http://runtime:7760/v2/sessions
+      FRAMEWORK_WORLD: "1"
+      FRAMEWORK_CREDENTIAL_FILE: /home/plugin/credential
+    volumes:
+      - zivid-config:/home/plugin:ro
+    depends_on:
+      activate-world:
+        condition: service_completed_successfully
+      runtime:
+        condition: service_healthy
+        restart: true
+    healthcheck:
+      test: ["CMD", "python", "-m", "framework_sdk.deployment", "examples:zivid@1.0.0/zivid-camera"]
+      interval: 5s
+      timeout: 4s
+      start_period: 10s
+      retries: 12
+
+volumes:
+  zivid-config:

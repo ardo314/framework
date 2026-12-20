@@ -11,6 +11,12 @@ const _BINDINGS = await _fw.Bindings.forPackage(
 export const BINDINGS = _BINDINGS;
 export const SCHEMAS = _BINDINGS.schemas;
 
+export const SCHEMA_SOURCES = [
+  ["examples:geometry@1.0.0", "sha256:a0b5e63d5c9d9901cf225efe6a26841a0f02fe52acb1a1d578a8c630fece5600", "package examples : geometry @ 1 . 0 . 0 ; dependency examples : units @ 1 . 0 . 0 ; fragment { use examples : units @ 1 . 0 . 0 { millimetres , radians } ; record position3 { x : millimetres , y : millimetres , z : millimetres , } record rotation-vector3 { x : radians , y : radians , z : radians , } }"],
+  ["examples:spatial@1.0.0", "sha256:cc0f11310dc4f4fc5dbaa9f77edd1fd55d727683cb611d4182340c9e8cbab6a2", "package examples : spatial @ 1 . 0 . 0 ; dependency examples : geometry @ 1 . 0 . 0 ; fragment { use examples : geometry @ 1 . 0 . 0 { position3 , rotation-vector3 } ; component sample { frame : string , position : position3 , rotation : rotation-vector3 , } }"],
+  ["examples:units@1.0.0", "sha256:589d3e9a92aff4ccc3d28ee5932d0abe97dab2256ab86cae114ce9bf33f39b30", "package examples : units @ 1 . 0 . 0 ; fragment { type millimetres = f64 ; type radians = f64 ; }"],
+] as const;
+
 export namespace examples_spatial_v1_0_0 {
   export const PACKAGE_FINGERPRINT = "sha256:cc0f11310dc4f4fc5dbaa9f77edd1fd55d727683cb611d4182340c9e8cbab6a2";
   export namespace sample {

@@ -22,6 +22,16 @@ Execution supplies functionality. The runtime manages authoritative state and ro
 Schema installation, persistent instance existence and transient implementation
 registration are separate concerns. Plugin processes do not own world-state lifetime.
 
+Plugins may imperatively ensure persistent state during initialization using host-issued
+write and schema-installation capabilities. Entity provisioning can use an optional
+application-defined opaque key unique within its world. The key binds one persistent
+entity atomically, is retained by snapshots and clones, and is released on entity
+deletion. Runtime entity IDs and session scopes remain the addresses used for calls.
+An SDK can attach a concrete implementation object and manage transient ownership and
+dispatch internally. Multiple local implementation objects of a behavior share the
+same concrete registration and are dispatched by entity identity. World activation
+continues to require an independent explicit host decision.
+
 Application concepts belong in independently developed schemas and plugins. Runtime
 notifications and internal runtime services are distinct from application events and
 application services. No public provider layer mediates concrete implementations.

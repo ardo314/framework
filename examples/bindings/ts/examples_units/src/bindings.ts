@@ -8,6 +8,10 @@ const _BINDINGS = await _fw.Bindings.forPackage(
 export const BINDINGS = _BINDINGS;
 export const SCHEMAS = _BINDINGS.schemas;
 
+export const SCHEMA_SOURCES = [
+  ["examples:units@1.0.0", "sha256:589d3e9a92aff4ccc3d28ee5932d0abe97dab2256ab86cae114ce9bf33f39b30", "package examples : units @ 1 . 0 . 0 ; fragment { type millimetres = f64 ; type radians = f64 ; }"],
+] as const;
+
 export namespace examples_units_v1_0_0 {
   export const PACKAGE_FINGERPRINT = "sha256:589d3e9a92aff4ccc3d28ee5932d0abe97dab2256ab86cae114ce9bf33f39b30";
   export namespace millimetres {

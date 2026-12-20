@@ -138,6 +138,8 @@ impl WorldStore {
                 limits: self.limits,
                 schemas: Registry::default(),
                 entities: BTreeMap::new(),
+                entity_keys: BTreeMap::new(),
+                keys_by_entity: BTreeMap::new(),
                 executables: Executables::default(),
                 relationships: Relationships::default(),
                 component_revisions: ComponentRevisions::default(),
@@ -175,6 +177,8 @@ pub struct World {
     limits: WorldLimits,
     schemas: Registry,
     entities: BTreeMap<EntityId, BTreeMap<Arc<str>, Value>>,
+    entity_keys: BTreeMap<String, EntityId>,
+    keys_by_entity: BTreeMap<EntityId, String>,
     executables: Executables,
     relationships: Relationships,
     component_revisions: ComponentRevisions,
@@ -235,6 +239,37 @@ impl World {
         self.last_entity = next;
         Ok(EntityHandle { world: self.id, id })
     }
+    /// Atomically finds or creates a persistent entity by an exact world-local key.
+    /// An explicit existing entity may be adopted only if neither identity is bound elsewhere.
+    pub fn get_or_create_entity(
+        &mut self,
+        key: &str,
+        existing: Option<EntityHandle>,
+    ) -> Result<EntityHandle, Error> {
+        if key.is_empty() || key.len() > 256 || key.chars().any(char::is_control) {
+            return Err(Error::InvalidEntityKey);
+        }
+        if let Some(entity) = existing {
+            self.entity_values(entity)?;
+        }
+        if let Some(id) = self.entity_keys.get(key) {
+            if existing.is_some_and(|entity| entity.id != *id) {
+                return Err(Error::EntityKeyConflict);
+            }
+            return self.entity(*id);
+        }
+        let entity = if let Some(entity) = existing {
+            if self.keys_by_entity.contains_key(&entity.id) {
+                return Err(Error::EntityKeyConflict);
+            }
+            entity
+        } else {
+            self.create_entity()?
+        };
+        self.entity_keys.insert(key.to_owned(), entity.id);
+        self.keys_by_entity.insert(entity.id, key.to_owned());
+        Ok(entity)
+    }
     /// Lists world-bound entities; no generated application structs are required.
     pub fn entities(&self) -> impl Iterator<Item = EntityHandle> + '_ {
         self.entities.keys().map(|id| EntityHandle {
@@ -279,6 +314,9 @@ impl World {
         self.executables.remove_entity(entity.id);
         self.relationships.remove_entity(entity.id);
         self.entities.remove(&entity.id);
+        if let Some(key) = self.keys_by_entity.remove(&entity.id) {
+            self.entity_keys.remove(&key);
+        }
         self.component_revisions.remove_entity(entity.id);
         Ok(())
     }

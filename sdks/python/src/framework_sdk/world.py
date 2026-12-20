@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from .execution import CallContext, Callable as RemoteCallable, Registration
     from .subscriptions import QuerySubscription, InstanceSubscription
     from .blobs import Blobs
+    from .plugin import PluginBinding, PluginImplementation
 
 T = TypeVar("T")
 
@@ -117,6 +118,10 @@ def _lifecycle(scope, body):
 class World:
     blobs: Blobs
 
+    @property
+    def scope(self) -> Scope:
+        return self._scope
+
     def callable(self, concrete: str, entity: Entity | None = None) -> RemoteCallable:
         from .execution import Callable
         return Callable(self, concrete, entity)
@@ -135,6 +140,7 @@ class World:
         self._scope = scope
         self.schemas = schemas
         self.codec = ValueCodec(schemas, scope, client._limits)
+        scope.bind_world(self)
         from .blobs import Blobs
         self.blobs = Blobs(self)
 
@@ -150,6 +156,11 @@ class World:
 
     async def create_entity(self) -> Entity:
         return self.entity(cbor.uint(await self._client._request(self._scope.world, 4, [])))
+
+    async def get_or_create_entity(self, key: str, *, existing: Entity | None = None) -> Entity:
+        if type(key) is not str:
+            raise ValueError("entity key must be a string")
+        return self.entity(cbor.uint(await self._request(35, [key, 0 if existing is None else self._entity(existing)])))
 
     async def delete_entity(self, entity: Entity) -> None:
         cbor.array(await self._client._request(self._scope.world, 5, [self._entity(entity)]), 0)
@@ -200,7 +211,7 @@ class World:
         local_id = cbor.uint(value)
         if local_id == 0:
             raise ProtocolError("entity ID zero is reserved")
-        return Entity(self._scope, local_id)
+        return self.entity(local_id)
 
     def _filter(self, value):
         if type(value) is not EntityFilter:
@@ -301,7 +312,10 @@ class World:
         from .subscriptions import InstanceSubscription
         return await self._client._subscriptions.start(InstanceSubscription(self), 24, [])
 
-    async def attach_behaviour(self, entity: Entity, type_id: str) -> None:
+    async def attach_behaviour(self, entity: Entity, type_id: str | PluginImplementation | PluginBinding) -> None:
+        if not isinstance(type_id, str):
+            await self._client._plugins.attach(self, "behaviour", type_id, entity)
+            return
         body = [self._entity(entity), self._declaration(type_id, "behaviour")]
         cbor.array(await self._request(10, body), 0)
 
@@ -319,11 +333,17 @@ class World:
     async def declare_service(self, type_id: str) -> None:
         await self._singleton(0, type_id, False)
 
+    async def attach_service(self, implementation: PluginImplementation | PluginBinding) -> None:
+        await self._client._plugins.attach(self, "service", implementation)
+
     async def remove_service(self, type_id: str) -> bool:
         return await self._singleton(0, type_id, True)
 
     async def declare_system(self, type_id: str) -> None:
         await self._singleton(1, type_id, False)
+
+    async def attach_system(self, implementation: PluginImplementation | PluginBinding) -> None:
+        await self._client._plugins.attach(self, "system", implementation)
 
     async def remove_system(self, type_id: str) -> bool:
         return await self._singleton(1, type_id, True)
@@ -409,6 +429,16 @@ class World:
         if not 1 <= len(sources) <= 16 or any(type(source) is not str for source in sources):
             raise ValueError("expected 1..16 schema source strings")
         cbor.array(await self._request(3, [list(sources)]), 0)
+
+    async def ensure_schema(self, sources: Sequence[tuple[str, str, str]]) -> None:
+        """Install the exact generated source closure and refresh world reflection."""
+        sources = _sequence(sources)
+        if not sources or any(type(row) not in (tuple, list) or len(row) != 3
+                              or any(type(item) is not str for item in row) for row in sources):
+            raise ValueError("expected exact package, fingerprint and source rows")
+        rows = [list(row) for row in sources]
+        cbor.array(await self._request(36, [rows]), 0)
+        await self.refresh_schemas()
 
     async def refresh_schemas(self) -> Schemas:
         # Fetch/validate before replacing this view; failed refresh preserves its context.

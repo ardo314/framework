@@ -7,7 +7,10 @@ name = "zivid_plugin"
 version = "0.1.0"
 description = "Zivid camera implementation for the Framework camera example"
 requires-python = ">=3.11"
-dependencies = ["framework-world-sdk==0.1.0", "examples-zivid==1.0.0", "zivid>=2.18,<3"]
+dependencies = ["framework-world-sdk==0.1.0", "examples-zivid==1.0.0"]
+
+[project.optional-dependencies]
+camera = ["zivid>=2.18,<3"]
 
 [project.scripts]
 zivid_plugin = "zivid_plugin.__main__:main"

@@ -23,6 +23,8 @@ pub(crate) fn core(error: Error) -> ProtocolError {
     };
     let code = match error {
         Error::EntityNotFound { .. } => "entity_not_found",
+        Error::InvalidEntityKey => "invalid_entity_key",
+        Error::EntityKeyConflict => "entity_key_conflict",
         Error::ComponentRevisionConflict => "revision_conflict",
         Error::ImplementationAlreadyRegistered(_) => "already_registered",
         Error::DeclarationInUse(_) => "in_use",
@@ -215,7 +217,9 @@ impl Host {
         if matches!(
             request.operation,
             op::INSTALL
+                | op::ENSURE_SCHEMAS
                 | op::CREATE_ENTITY
+                | op::GET_OR_CREATE_ENTITY
                 | op::DELETE_ENTITY
                 | op::SET_COMPONENT
                 | op::REMOVE_COMPONENT
@@ -284,8 +288,9 @@ fn execute(
         op::REGISTER | op::REGISTER_CHECKED | op::UNREGISTER | op::REPORT_LIFECYCLE => {
             Some(Capability::Execute)
         }
-        op::LIFECYCLE | op::RELATIONSHIP => None,
+        op::LIFECYCLE | op::RELATIONSHIP | op::ENSURE_SCHEMAS => None,
         op::CREATE_ENTITY
+        | op::GET_OR_CREATE_ENTITY
         | op::DELETE_ENTITY
         | op::SET_COMPONENT
         | op::REMOVE_COMPONENT
@@ -360,11 +365,90 @@ fn execute(
             world.install_packages(&compiled).map_err(core)?;
             Ok(empty())
         }
+        op::ENSURE_SCHEMAS => {
+            session.require(Capability::Read)?;
+            let mut values = body(
+                protocol,
+                request,
+                vec![list(types(vec![text(), text(), text()]))],
+            )?;
+            let sources = array(next(&mut values)?)?;
+            if sources.is_empty() || sources.len() > config.max_query_results {
+                return Err(ProtocolError::new(
+                    "source_limit",
+                    "invalid schema source count",
+                ));
+            }
+            let mut expected = std::collections::BTreeMap::new();
+            let mut missing = false;
+            for value in sources {
+                let mut fields = protocol::into_tuple(value)?.into_iter();
+                let id = string(&mut fields)?;
+                let fingerprint = string(&mut fields)?;
+                let source = string(&mut fields)?;
+                if let Some(installed) = world.package(&id) {
+                    if installed.fingerprint() != fingerprint {
+                        return Err(ProtocolError::new(
+                            "schema_conflict",
+                            "installed schema fingerprint differs",
+                        ));
+                    }
+                } else {
+                    missing = true;
+                }
+                if expected.insert(id, (fingerprint, source)).is_some() {
+                    return Err(invalid());
+                }
+            }
+            if missing {
+                session.require(Capability::InstallSchema)?;
+                let inputs: Vec<_> = expected
+                    .iter()
+                    .map(|(name, (_, text))| SchemaSource { name, text })
+                    .collect();
+                let compiled = compile_packages(&inputs)
+                    .map_err(|error| ProtocolError::new("schema_error", error.to_string()))?;
+                if compiled.packages().len() != expected.len()
+                    || compiled.packages().iter().any(|package| {
+                        expected
+                            .get(&package.schema().package)
+                            .is_none_or(|(fingerprint, _)| package.fingerprint() != fingerprint)
+                    })
+                {
+                    return Err(ProtocolError::new(
+                        "schema_conflict",
+                        "source bundle does not match expected schema fingerprints",
+                    ));
+                }
+                world.install_packages(&compiled).map_err(core)?;
+            }
+            Ok(empty())
+        }
         op::CREATE_ENTITY => {
             body(protocol, request, vec![])?;
             Ok((
                 primitive("u64"),
                 Value::U64(world.create_entity().map_err(core)?.id().to_u64()),
+            ))
+        }
+        op::GET_OR_CREATE_ENTITY => {
+            let mut values = body(protocol, request, vec![text(), primitive("u64")])?;
+            let key = string(&mut values)?;
+            let existing = u64v(&mut values)?;
+            let existing = if existing == 0 {
+                None
+            } else {
+                Some(entity(world, existing)?)
+            };
+            Ok((
+                primitive("u64"),
+                Value::U64(
+                    world
+                        .get_or_create_entity(&key, existing)
+                        .map_err(core)?
+                        .id()
+                        .to_u64(),
+                ),
             ))
         }
         op::DELETE_ENTITY => {

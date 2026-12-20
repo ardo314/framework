@@ -68,8 +68,8 @@ function validateReply(operation: number, body: Wire): void {
     for (const row of array(body)) {
       const fields = array(row, 3); check(typeof fields[0] === "string" && typeof fields[1] === "string"); bytes(fields[2]);
     }
-  } else if (operation === 4) uint(body, MAX_ID, true);
-  else if (operation === 3 || operation === 5 || operation === 7 || operation === 10 || operation === 12) array(body, 0);
+  } else if (operation === 4 || operation === 35) uint(body, MAX_ID, true);
+  else if (operation === 3 || operation === 5 || operation === 7 || operation === 10 || operation === 12 || operation === 36) array(body, 0);
   else if (operation === 6) {
     const fields = array(body, 2), value = array(fields[0]); check(value.length <= 1);
     if (value.length) bytes(value[0]); check(bytes(fields[1]).length > 0);
@@ -390,6 +390,10 @@ export class World {
   async createEntity(options: RequestOptions = {}): Promise<Entity> {
     return this.entity(uint(await this.#request(4, [], options), MAX_ID, true));
   }
+  async getOrCreateEntity(key: string, existing?: Entity, options: RequestOptions = {}): Promise<Entity> {
+    if (typeof key !== "string") throw new ValueError("entity key must be a string");
+    return this.entity(uint(await this.#request(35, [key, existing === undefined ? 0n : this.#entity(existing)], options), MAX_ID, true));
+  }
   async deleteEntity(entity: Entity, options: RequestOptions = {}): Promise<void> {
     array(await this.#request(5, [this.#entity(entity)], options), 0);
   }
@@ -477,6 +481,12 @@ export class World {
   }
   async installSchemas(sources: readonly string[], options: RequestOptions = {}): Promise<void> {
     await this.#request(3, installBody(sources, this.codec.limits), options);
+  }
+  async ensureSchema(sources: readonly (readonly [string, string, string])[], options: RequestOptions = {}): Promise<void> {
+    if (!Array.isArray(sources) || !sources.length || sources.some(row => !Array.isArray(row) || row.length !== 3 || row.some(value => typeof value !== "string")))
+      throw new ValueError("expected exact package, fingerprint and source rows");
+    array(await this.#request(36, [sources.map(row => [...row])], options), 0);
+    await this.refreshSchemas(options);
   }
   async schemaSources(options: RequestOptions = {}): Promise<readonly SchemaSource[]> {
     const codec = this.codec, known = installedPackages(codec.schemas); let result: readonly SchemaSource[] | undefined;

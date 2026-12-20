@@ -4,6 +4,7 @@ export type { ClientOptions, RequestOptions, InvokeOptions, ComponentSnapshot } 
 export { Callable } from "./invocation.js";
 export type { Awaitable, BehaviourContext, CallContext, Handler, ServiceContext } from "./invocation.js";
 export { ExecutableContract, GeneratedCallable, PluginBinding } from "./executable-bindings.js";
+export type { PluginImplementation } from "./executable-bindings.js";
 export { Presence } from "./queries.js";
 export type { EntityFilter, RelationshipStep, RelationshipMatch, Query, ComponentColumn, QueryRow, QueryResult, Relationship, Projection, ProjectionValue, ProjectedValues } from "./queries.js";
 export { WorldState, LifecycleAction, Availability, PluginState } from "./world-state.js";

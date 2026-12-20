@@ -11,6 +11,12 @@ docker compose up --build -d --wait
 Open `http://127.0.0.1:8080`. See [Docker setup](docs/docker.md) for the browser
 credential, persistent storage, image builds and configuration.
 
+To start the same stack with the camera-free Zivid plugin:
+
+```sh
+docker compose -f compose.yaml -f compose.plugins.yaml up --build -d --wait
+```
+
 Architectural decisions are in [docs/ARCHITECTURE](docs/ARCHITECTURE). The complete
 handoff is tracked in [Milestone 1](https://github.com/ardo314/framework/issues/31).
 Each feature issue records its dependencies, acceptance criteria and continuation
@@ -124,7 +130,7 @@ npm start --prefix apps/inspector
 ## Local world engine
 
 `framework-runtime` provides independent in-memory worlds, per-world schema
-installation, identity-only entities, schema-validated component replacement,
+installation, entities with optional persistent keys, schema-validated component replacement,
 idempotent behaviour/service/system declarations, transient registration availability,
 typed relationships and explicit reference/deletion rules.
 It uses dynamic values rather than requiring generated Rust application types.

@@ -52,6 +52,12 @@ impl Generator {
         ) {
             self.sdk_calls(out, declaration);
         }
+        if matches!(
+            declaration.kind,
+            DeclarationKind::Behaviour | DeclarationKind::Service | DeclarationKind::System
+        ) {
+            self.sdk_instance(out, declaration);
+        }
     }
     fn sdk_codec(
         &self,
@@ -313,5 +319,63 @@ impl Generator {
         }
         out.push_str("_ => Err(::framework_sdk::Error::Method(__method)) } }).await }\n");
         out.push_str("pub fn bind<I: Implementation<::framework_sdk::SdkHost> + Send + Sync + 'static>() -> ::framework_sdk::PluginBinding { ::framework_sdk::PluginBinding::new(Type::TYPE_ID, |world| Box::pin(register::<I>(world))) }\n");
+    }
+
+    fn sdk_instance(&self, out: &mut String, declaration: &CanonicalDeclaration) {
+        let functions = crate::codegen_methods::functions(declaration, &self.sdk_declarations);
+        let methods = names::allocate(
+            functions
+                .keys()
+                .map(|name| (name.clone(), names::snake(name))),
+            &[],
+            false,
+        );
+        out.push_str("pub trait InstanceImplementation: Send + Sync + 'static {\n");
+        for (wire, (_, member)) in &functions {
+            let MemberKind::Function { parameters, result } = &member.definition else {
+                unreachable!("function")
+            };
+            write!(
+                out,
+                "fn {}(&self, __context: ::framework_sdk::CallContext",
+                methods[wire]
+            )
+            .unwrap();
+            for parameter in parameters {
+                write!(
+                    out,
+                    ", {}: {}",
+                    names::snake(&parameter.name),
+                    self.sdk_type(&parameter.value)
+                )
+                .unwrap();
+            }
+            let result = result
+                .as_ref()
+                .map_or_else(|| "()".into(), |ty| self.sdk_type(ty));
+            writeln!(out, ") -> impl ::core::future::Future<Output = ::framework_sdk::Result<{result}>> + Send;").unwrap();
+        }
+        out.push_str("}\n");
+        out.push_str("pub fn bind_instance<I: InstanceImplementation>(implementation: I) -> ::framework_sdk::InstanceBinding {\n");
+        if functions.is_empty() {
+            out.push_str("::framework_sdk::InstanceBinding::new(Type::TYPE_ID, Type::PACKAGE_FINGERPRINT, move |_context, method, _arguments| { let _ = &implementation; async move { Err(::framework_sdk::Error::Method(method)) } })\n}\n");
+            return;
+        }
+        out.push_str("let implementation = ::std::sync::Arc::new(implementation);\n::framework_sdk::InstanceBinding::new(Type::TYPE_ID, Type::PACKAGE_FINGERPRINT, move |__context, __method, __arguments| { let implementation = implementation.clone(); async move { match __method.as_str() {\n");
+        for (wire, (_, member)) in &functions {
+            let MemberKind::Function { parameters, .. } = &member.definition else {
+                unreachable!("function")
+            };
+            write!(out,"{wire:?} => {{ let mut __arguments = ::framework_sdk::values::elements(__arguments)?.into_iter();").unwrap();
+            for (index, parameter) in parameters.iter().enumerate() {
+                write!(out,"let __arg{index} = <{} as ::framework_sdk::SdkValue>::from_value(__arguments.next().ok_or(::framework_sdk::Error::Value)?)?;",self.sdk_type(&parameter.value)).unwrap();
+            }
+            write!(out,"if __arguments.next().is_some() {{ return Err(::framework_sdk::Error::Value) }} let __result = implementation.{}(__context", methods[wire]).unwrap();
+            for index in 0..parameters.len() {
+                write!(out, ", __arg{index}").unwrap();
+            }
+            out.push_str(").await?; Ok(::framework_sdk::SdkValue::to_value(&__result)) },\n");
+        }
+        out.push_str("_ => Err(::framework_sdk::Error::Method(__method)) } } })\n}\n");
     }
 }

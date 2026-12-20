@@ -50,6 +50,51 @@ checkpoint. Abrupt termination can lose changes since the last checkpoint and
 leave an ownership lock; see [runtime recovery](runtime.md) before restarting
 after a crash. Health checks probe `/health` on the runtime and `/` on the inspector.
 
+## Runtime, inspector and plugins
+
+Start the standard stack together with the camera-free Zivid plugin:
+
+```powershell
+docker compose -f compose.yaml -f compose.plugins.yaml up --build -d --wait
+```
+
+This overlay adds a Zivid implementation container and a one-shot host world
+activation service. At startup the plugin ensures the camera and Zivid schemas,
+resolves its persistent key in world 1 and attaches its implementation through
+the SDK. It reports healthy when the registration is available. The host issues
+a separate world-scoped Read/Write/InstallSchema/Execute credential; activation
+uses the host's Lifecycle permission only. An earlier Zivid setup entity can be
+adopted from the existing deployment volume.
+
+Open the inspector at `http://127.0.0.1:8080` as usual. Retrieve the browser
+credential and inspect the services with the same Compose files:
+
+```powershell
+docker compose -f compose.yaml -f compose.plugins.yaml exec runtime jq -r --arg kind browser '.credentials[] | select(.kind == $kind) | .token' /data/runtime.local.json
+docker compose -f compose.yaml -f compose.plugins.yaml ps
+docker compose -f compose.yaml -f compose.plugins.yaml logs -f zivid-plugin
+docker compose -f compose.yaml -f compose.plugins.yaml down
+```
+
+The host activation client and plugin share the NATS container's network namespace to use
+the advertised loopback broker address. HTTP uses the `runtime` service name;
+the host's existing native and browser endpoints are preserved. No Docker Desktop
+host-networking setting is required for this stack. The `zivid-config` volume
+holds the plugin's restricted credential and any legacy deployment entity ID. Runtime data
+remains in `runtime-data`. The default Compose command continues to start the
+standard stack. See the [Zivid plugin guide](../examples/zivid_plugin/README.md).
+
+After building the images, run the camera-free Compose acceptance test:
+
+```powershell
+python examples/zivid_plugin/tests/compose_acceptance.py
+python examples/zivid_plugin/tests/compose_acceptance.py --legacy
+```
+
+It uses an isolated Compose project with published ports disabled and verifies
+registration, scoped credentials, capture failures and persistence across stack
+recreation. Only the test project's resources are removed afterwards.
+
 ## Individual images and configuration
 
 Both Dockerfiles use the repository root as their build context:

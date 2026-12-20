@@ -3,6 +3,7 @@
 #[path = "bindings.rs"]
 pub mod linked;
 pub use linked::SCHEMA_ROWS;
+pub use linked::SCHEMA_SOURCES;
 pub use linked::test_sdk_v1_0_0::absent_result;
 pub use linked::test_sdk_v1_0_0::base;
 pub use linked::test_sdk_v1_0_0::callables;

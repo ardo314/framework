@@ -12,50 +12,81 @@ The implementation follows the [Zivid capture tutorial](https://support.zivid.co
 From the repository root, install the SDK, generated bindings and plugin in a virtual environment:
 
 ```powershell
-python -m pip install ./sdks/python ./examples/bindings/py/examples_camera ./examples/bindings/py/examples_zivid ./examples/zivid_plugin
+python -m pip install ./sdks/python ./examples/bindings/py/examples_camera ./examples/bindings/py/examples_zivid "./examples/zivid_plugin[camera]"
 ```
 
-Configure the runtime world's `schemas` array with `examples/schemas/zivid` (path relative to the runtime configuration). The camera package is resolved automatically.
-The runtime needs a native credential with Read/Execute; setup additionally needs
-Write/Lifecycle and the caller needs Invoke. Start NATS and the runtime as described
-in [the runtime guide](../../docs/runtime.md).
+Start NATS and the runtime as described in [the runtime guide](../../docs/runtime.md).
+Set `FRAMEWORK_CREDENTIAL` (or `FRAMEWORK_CREDENTIAL_FILE`) to a native credential
+for the selected world with Read, Write, InstallSchema and Execute. The plugin
+ensures its exact generated schemas and resolves a persistent entity by key at
+each startup, then attaches its implementation through the SDK. The host can
+activate the world using its Lifecycle credential in the inspector. Callers need
+Read/Invoke.
 
-Create the persistent entity and attach its behaviour once through an authorized
-setup client. Schema installation, entity lifetime and transient registration are
-separate. For example, with `FRAMEWORK_CREDENTIAL` set to the setup credential:
-
-```python
-import asyncio
-import os
-from framework_sdk import Capability, Client, LifecycleAction
-from examples_zivid import zivid_camera
-
-async def setup():
-    async with await Client.connect("http://127.0.0.1:7760/v2/sessions",
-            os.environ["FRAMEWORK_CREDENTIAL"],
-            [Capability.READ, Capability.WRITE, Capability.LIFECYCLE]) as client:
-        world = await client.world(1)
-        entity = await world.create_entity()
-        await world.attach_behaviour(entity, zivid_camera.TYPE_ID)
-        print(entity.id)
-        await world.lifecycle(LifecycleAction.START)
-
-asyncio.run(setup())
-```
-
-Supply YAML settings exported for your camera from Zivid Studio. Set
-`FRAMEWORK_CREDENTIAL` to the implementation credential and use the printed entity ID:
+Supply YAML settings exported for your camera from Zivid Studio:
 
 ```powershell
-python -m zivid_plugin --world 1 --entity 1 --settings2d C:/captures/2d.yml --settings3d C:/captures/3d.yml --serial-number YOUR_SERIAL
+python -m zivid_plugin --world 1 --settings2d C:/captures/2d.yml --settings3d C:/captures/3d.yml --serial-number YOUR_SERIAL
 ```
 
 For a vendor file camera, replace `--serial-number` with `--file-camera C:/captures/camera.zfc`.
-Omitting both selects the SDK's default connected camera. One process owns one camera
+Omitting both selects the SDK's default connected camera. `--entity-key` overrides
+the default key derived from the serial number (or the default-camera key). Use
+`--entity` to adopt an existing entity explicitly. One process owns one camera
 entity; it rejects calls for other entities attached to this behaviour. Only one
 implementation of this concrete behaviour can register in a world at a time.
 The host controls start/pause/stop. The process renews readiness on lifecycle changes,
 unregisters on exit, and leaves persistent entities intact.
+
+## Camera-free Docker image
+
+To start the runtime, broker, inspector and camera-free Zivid plugin together,
+run from the repository root:
+
+```powershell
+docker compose -f compose.yaml -f compose.plugins.yaml up --build -d --wait
+```
+
+The plugin installs the schemas and creates or reuses its keyed entity in world 1
+as part of its normal startup. The host activation service starts the world.
+Open `http://127.0.0.1:8080` to inspect the entity.
+See [Docker applications](../../docs/docker.md#runtime-inspector-and-plugins)
+for the browser credential and shutdown command.
+
+### Standalone container
+
+Build the image from the repository root:
+
+```powershell
+docker build -f examples/zivid_plugin/Dockerfile -t framework-zivid-plugin:local .
+```
+
+The image registers the Zivid behavior with `--no-camera`. It requires only the
+Framework SDK and generated bindings. Both capture methods report an implementation
+error because no device is configured. The same mode is available in a native
+installation with `python -m zivid_plugin --no-camera`.
+
+Start the runtime and NATS, and set `FRAMEWORK_CREDENTIAL` to the native
+Read/Write/InstallSchema/Execute credential in the launching shell. With a local runtime and broker:
+
+```powershell
+$runtimeConfig = Get-Content runtime.local.json -Raw | ConvertFrom-Json
+$env:FRAMEWORK_CREDENTIAL = ($runtimeConfig.credentials | Where-Object kind -eq 'native').token
+docker run --rm --name zivid-plugin --network host --env FRAMEWORK_CREDENTIAL framework-zivid-plugin:local --world 1
+```
+
+Host networking connects to the default local HTTP
+and NATS endpoints. On Docker Desktop, enable [host networking](https://docs.docker.com/engine/network/drivers/host/)
+in Settings > Resources > Network before running this command with Linux containers.
+For a remote runtime, pass `--url` and ensure its advertised native NATS address is
+reachable from the container; the usual bridge network can then be used.
+
+The container registers transient execution against the existing entity. Stop any
+previous Zivid implementation in that world before running the container. Stop it
+with Ctrl+C or `docker stop zivid-plugin` to unregister. Native camera capture requires the
+`camera` extra, compatible Zivid Software and appropriate device/GPU access.
+
+## Capture results
 
 Use the generated client from another Python process to save the results:
 

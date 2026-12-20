@@ -34,6 +34,67 @@ class ZividExampleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(examples_zivid.SCHEMAS.fingerprint(examples_camera.PACKAGE_ID),
                          examples_camera.PACKAGE_FINGERPRINT)
 
+    async def test_imperative_startup_dispatch_and_key_reuse(self):
+        class Camera(zivid_camera.Implementation):
+            def __init__(self, value: bytes): self.value = value
+            async def get_color2d(self, ctx): return self.value
+            async def get_zivid_frame(self, ctx): return self.value
+
+        named = generated.test_python_execution_v1_0_0.named
+        system = generated.test_python_world_v1_0_0.processing
+        class Named(named.Implementation):
+            async def class_(self, ctx, count, name): return f"{count}:{name}"
+
+        caps = [Capability.READ, Capability.WRITE, Capability.INSTALL_SCHEMA, Capability.EXECUTE]
+        async with await Client.connect(URL, TOKEN, [Capability.READ, Capability.WRITE, Capability.LIFECYCLE, Capability.INVOKE]) as host:
+            world = await host.world(2)
+            await world.lifecycle(LifecycleAction.STOP)
+            async with await Client.connect(URL, TOKEN, caps) as plugin:
+                setup = await plugin.world(2)
+                await setup.ensure_schema(examples_zivid.SCHEMA_SOURCES)
+                with self.assertRaises(RemoteError) as error:
+                    await setup.ensure_schema([("test:incorrect-install@1.0.0", "sha256:" + "0" * 64,
+                        "package test:incorrect-install@1.0.0; component payload;")])
+                self.assertEqual(error.exception.code, "schema_conflict")
+                self.assertNotIn("test:incorrect-install@1.0.0", (await setup.refresh_schemas()).packages)
+                first, same = await asyncio.gather(setup.get_or_create_entity("test:imperative/camera-a"),
+                    world.get_or_create_entity("test:imperative/camera-a"))
+                self.assertEqual(first.id, same.id)
+                second = await setup.get_or_create_entity("test:imperative/camera-b")
+                orphan = await world.create_entity()
+                await world.attach_behaviour(orphan, zivid_camera.TYPE_ID)
+                await first.attach_behaviour(Camera(b"first"))
+                await second.attach_behaviour(Camera(b"second"))
+                await setup.attach_service(Named())
+                await setup.attach_system(system.Implementation())
+                await world.lifecycle(LifecycleAction.START)
+                stop = asyncio.Event()
+                task = asyncio.create_task(plugin.run(stop))
+                try:
+                    async with asyncio.timeout(5):
+                        while True:
+                            try:
+                                self.assertEqual(await zivid_camera.Client(world, world.entity(first.id)).get_color2d(), b"first")
+                                break
+                            except RemoteError as error:
+                                if error.code != "plugin_not_ready": raise
+                                await asyncio.sleep(.02)
+                    self.assertEqual(await zivid_camera.Client(world, world.entity(second.id)).get_zivid_frame(), b"second")
+                    self.assertEqual(await named.Client(world).class_(self_=3, cls_="ok"), "3:ok")
+                    with self.assertRaises(RemoteError) as error:
+                        await zivid_camera.Client(world, orphan).get_color2d()
+                    self.assertEqual(error.exception.code, "implementation_error")
+                finally:
+                    stop.set()
+                    await task
+                    await world.lifecycle(LifecycleAction.STOP)
+                    self.assertEqual((await world.get_or_create_entity("test:imperative/camera-a")).id, first.id)
+                    await world.delete_entity(world.entity(first.id))
+                    await world.delete_entity(world.entity(second.id))
+                    await world.delete_entity(orphan)
+                    await world.remove_service(named.TYPE_ID)
+                    await world.remove_system(system.TYPE_ID)
+
     async def test_inherited_png_custom_frame_and_entity_boundary(self):
         contract = zivid_camera
         named = generated.test_python_execution_v1_0_0.named

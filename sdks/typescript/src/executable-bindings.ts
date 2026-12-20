@@ -13,6 +13,7 @@ export class PluginBinding {
   constructor(readonly typeId: string, readonly streaming: boolean, readonly handler: Handler,
               readonly verify: (codec: ValueCodec) => void) { Object.freeze(this); }
 }
+export interface PluginImplementation { frameworkBinding(): PluginBinding; }
 export class ExecutableContract<I> {
   readonly typeId: string; readonly fingerprint: string; #bindings: Bindings; #names: ReadonlyMap<string, string>;
   constructor(bindings: Bindings, typeId: string, fingerprint: string, names: Record<string, string>) {
@@ -31,16 +32,22 @@ export class ExecutableContract<I> {
     const streaming = [...methods(this.#bindings.schemas, this.typeId).values()].some(member => transientSignature(this.#bindings.schemas, member).streaming);
     return new PluginBinding(this.typeId, streaming, this.#bind(implementation, streaming), codec => this.verify(codec));
   }
+  bindInstance(implementation: I): PluginBinding {
+    const streaming = [...methods(this.#bindings.schemas, this.typeId).values()].some(member => transientSignature(this.#bindings.schemas, member).streaming);
+    return new PluginBinding(this.typeId, streaming, this.#bind(implementation, streaming, true), codec => this.verify(codec));
+  }
   bindStreaming(implementation: I): (context: CallContext & { readonly streams: StreamScope | undefined }, method: string, arguments_: readonly unknown[]) => Awaitable<unknown> {
     return this.#bind(implementation, true);
   }
-  #bind(implementation: I, streaming: boolean): Handler {
-    if (!implementation || typeof implementation !== "object" || Object.getPrototypeOf(implementation) !== Object.prototype
-      || Object.keys(implementation).sort().join("\0") !== [...this.#names.values()].sort().join("\0")) throw new ValueError("expected exact stateless implementation methods");
+  #bind(implementation: I, streaming: boolean, instance = false): Handler {
+    if (!implementation || typeof implementation !== "object" || (!instance && (Object.getPrototypeOf(implementation) !== Object.prototype
+      || Object.keys(implementation).sort().join("\0") !== [...this.#names.values()].sort().join("\0")))) throw new ValueError("expected implementation methods");
     const functions = new Map<string, (...args: unknown[]) => unknown>();
     for (const [wire, name] of this.#names) {
       const method = (implementation as Record<string, unknown>)[name];
-      if (typeof method !== "function") throw new ValueError("implementation member must be a function"); functions.set(wire, method as (...args: unknown[]) => unknown);
+      if (typeof method !== "function") throw new ValueError("implementation member must be a function");
+      const fn = method as (...args: unknown[]) => unknown;
+      functions.set(wire, instance ? fn.bind(implementation) : fn);
     }
     return async (context, method, arguments_) => {
       this.verify(context.codec); const fn = functions.get(method); if (!fn) throw new ValueError("unknown implementation method");

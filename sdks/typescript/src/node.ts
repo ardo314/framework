@@ -1,5 +1,6 @@
 /** Native implementation ownership. This entry point requires the Node runtime. */
 import process from "node:process";
+import { readFile } from "node:fs/promises";
 import { textBytes } from "./cbor.js";
 import type { Wire } from "./cbor.js";
 import { Capability, Client } from "./client.js";
@@ -14,6 +15,7 @@ import { Entity } from "./values.js";
 import { lifecycleResult, PluginState } from "./world-state.js";
 import type { LifecycleStatus } from "./world-state.js";
 import { ExecutableContract, PluginBinding } from "./executable-bindings.js";
+import type { PluginImplementation } from "./executable-bindings.js";
 import { eventBytes, eventState } from "./events.js";
 import type { EventSource } from "./events.js";
 import type { CalleeStreams, StreamScope } from "./streams.js";
@@ -212,6 +214,113 @@ export interface PluginConfig {
   readonly clientOptions?: ClientOptions;
 }
 
+async function credentialFromEnv(): Promise<string> {
+  if (process.env.FRAMEWORK_CREDENTIAL !== undefined) return process.env.FRAMEWORK_CREDENTIAL;
+  if (process.env.FRAMEWORK_CREDENTIAL_FILE !== undefined) return (await readFile(process.env.FRAMEWORK_CREDENTIAL_FILE, "utf8")).trim();
+  throw new ValueError("FRAMEWORK_CREDENTIAL or FRAMEWORK_CREDENTIAL_FILE is required");
+}
+
+/** Native startup session with implicit registration for attached implementations. */
+export class PluginClient {
+  #entries = new Map<string, { world: World; handlers: Map<bigint | undefined, { implementation: PluginImplementation | PluginBinding; binding: PluginBinding }>; registration: Registration }>();
+  #worlds = new Map<bigint, World>();
+  #pending: Promise<void> = Promise.resolve();
+  #running = false;
+  private constructor(readonly client: Client) {}
+  static async connect(url: string, credential: string, options: ClientOptions = {}): Promise<PluginClient> {
+    return new PluginClient(await Client.connect(url, credential, { ...options, capabilities: options.capabilities ?? [Capability.Read, Capability.Write, Capability.InstallSchema, Capability.Execute] }));
+  }
+  static async fromEnv(): Promise<PluginClient> {
+    const credential = await credentialFromEnv();
+    return await PluginClient.connect(process.env.FRAMEWORK_URL ?? "http://127.0.0.1:7760/v2/sessions", credential);
+  }
+  async world(id: bigint = BigInt(process.env.FRAMEWORK_WORLD ?? "1")): Promise<PluginWorld> {
+    const world = await this.client.world(id); this.#worlds.set(id, world);
+    return new PluginWorld(this, world);
+  }
+  close(): void { this.client.close(); }
+  attach(world: World, kind: "behaviour" | "service" | "system", implementation: PluginImplementation | PluginBinding, entity?: Entity): Promise<void> {
+    if (this.#running) return Promise.reject(new ValueError("attach implementations before running the plugin"));
+    if (this.#worlds.get(world.scope.world) !== world || (entity !== undefined && entity.scope !== world.scope))
+      return Promise.reject(new ValueError("implementation belongs to a different world/session"));
+    const operation = this.#pending.then(async () => {
+      const binding = implementation instanceof PluginBinding ? implementation : implementation.frameworkBinding();
+      binding.verify(world.codec);
+      if (world.schemas.declaration(binding.typeId).kind !== kind || (kind === "behaviour") !== (entity !== undefined)) throw new ValueError("implementation kind mismatch");
+      const key = `${world.scope.world}/${binding.typeId}`, identity = entity?.id;
+      const previous = this.#entries.get(key), handlers = previous?.handlers ?? new Map();
+      if (handlers.has(identity)) {
+        if (handlers.get(identity)!.implementation === implementation) return;
+        throw new ValueError("implementation already attached to this entity or singleton");
+      }
+      if (entity) await world.attachBehaviour(entity, binding.typeId);
+      else if (kind === "service") await world.declareService(binding.typeId);
+      else await world.declareSystem(binding.typeId);
+      handlers.set(identity, { implementation, binding });
+      if (!previous) {
+        const session = sessionFor(world); let driver = drivers.get(session);
+        if (!driver) { driver = new NativeExecution(session); drivers.set(session, driver); }
+        const registration = await driver.register(world, binding.typeId, (context, method, args) => {
+          const target = handlers.get(context.entity?.id);
+          if (!target) throw new ValueError("no local implementation for this entity");
+          return target.binding.handler(context, method, args);
+        }, {}, binding.streaming);
+        this.#entries.set(key, { world, handlers, registration });
+      }
+    });
+    this.#pending = operation.catch(() => {});
+    return operation;
+  }
+  async run(signal?: AbortSignal): Promise<void> {
+    if (this.#running) throw new ValueError("plugin session already running");
+    this.#running = true;
+    await this.#pending;
+    if (!this.#entries.size) { this.close(); throw new ValueError("expected attached implementations before running"); }
+    const controller = new AbortController(), stop = (): void => controller.abort();
+    process.once("SIGINT", stop); process.once("SIGTERM", stop);
+    signal?.addEventListener("abort", stop, { once: true }); if (signal?.aborted) stop();
+    const worlds = new Map([...this.#entries.values()].map(entry => [entry.world.scope.world, entry.world]));
+    try {
+      await Promise.all([...worlds.values()].map(async world => {
+        const observation = world.observeLifecycle(), abort = (): void => { void observation.close().catch(() => {}); };
+        controller.signal.addEventListener("abort", abort, { once: true });
+        try {
+          const report = async (request?: LifecycleStatus): Promise<void> => {
+            try { if (request) await reportLifecycle(world, request, PluginState.Ready); else await ready(world); }
+            catch (error) { if (!(error instanceof RemoteError && error.code === "stale_lifecycle")) throw error; }
+          };
+          if (controller.signal.aborted) return;
+          await report();
+          for await (const request of observation) { if (controller.signal.aborted) break; await report(request); }
+        } finally { controller.signal.removeEventListener("abort", abort); await observation.close(); }
+      }));
+    } finally {
+      stop(); process.removeListener("SIGINT", stop); process.removeListener("SIGTERM", stop); signal?.removeEventListener("abort", stop);
+      try { if (!this.client.closed) for (const entry of [...this.#entries.values()].reverse()) await entry.registration.unregister(); }
+      finally { this.close(); }
+    }
+  }
+}
+
+export class PluginWorld {
+  constructor(readonly plugin: PluginClient, readonly world: World) {}
+  ensureSchema(sources: readonly (readonly [string, string, string])[]): Promise<void> { return this.world.ensureSchema(sources); }
+  async getOrCreateEntity(key: string, existing?: Entity): Promise<PluginEntity> {
+    return new PluginEntity(this, await this.world.getOrCreateEntity(key, existing));
+  }
+  entity(entity: Entity): PluginEntity { return new PluginEntity(this, entity); }
+  attachService(implementation: PluginImplementation | PluginBinding): Promise<void> { return this.plugin.attach(this.world, "service", implementation); }
+  attachSystem(implementation: PluginImplementation | PluginBinding): Promise<void> { return this.plugin.attach(this.world, "system", implementation); }
+}
+
+export class PluginEntity {
+  constructor(readonly world: PluginWorld, readonly entity: Entity) {}
+  get id(): bigint { return this.entity.id; }
+  attachBehaviour(implementation: PluginImplementation | PluginBinding): Promise<void> {
+    return this.world.plugin.attach(this.world.world, "behaviour", implementation, this.entity);
+  }
+}
+
 /** Run bound handlers in one native session, with cooperative lifecycle readiness. */
 export async function servePlugin(config: PluginConfig, bindings: readonly PluginBinding[], signal?: AbortSignal): Promise<void> {
   if (!bindings.length || new Set(bindings.map(binding => binding.typeId)).size !== bindings.length
@@ -249,8 +358,7 @@ export async function servePlugin(config: PluginConfig, bindings: readonly Plugi
 
 /** Default CLI entry point. Configuration is read from the process environment. */
 export async function runPlugin(...bindings: readonly PluginBinding[]): Promise<void> {
-  const credential = process.env.FRAMEWORK_CREDENTIAL;
-  if (credential === undefined) throw new ValueError("FRAMEWORK_CREDENTIAL is required");
+  const credential = await credentialFromEnv();
   const controller = new AbortController(), stop = (): void => controller.abort();
   process.once("SIGINT", stop); process.once("SIGTERM", stop);
   try {

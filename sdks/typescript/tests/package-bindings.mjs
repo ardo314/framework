@@ -53,7 +53,7 @@ export async function runPackageBindings(sdk, packages) {
   return { checks };
 }
 
-export async function runPackagedZivid(sdk, native, zivid, url, token, browserCall) {
+export async function runPackagedZivid(sdk, native, zivid, url, token, browserCall, generated) {
   const owner = await sdk.Client.connect(url, token, { capabilities: [0, 1, 3, 4, 5] });
   try {
     const world = await owner.world(2n), original = await world.lifecycle();
@@ -73,6 +73,41 @@ export async function runPackagedZivid(sdk, native, zivid, url, token, browserCa
       if (JSON.stringify(await browserCall(entity.id)) !== JSON.stringify(expected)) throw Error("installed Zivid browser call returned the wrong bytes");
     } finally {
       await registration.unregister(); await world.deleteEntity(entity);
+      if (original.state === sdk.WorldState.Inactive) await world.lifecycle(sdk.LifecycleAction.Stop);
+      else if (original.state === sdk.WorldState.Paused) await world.lifecycle(sdk.LifecycleAction.Pause);
+    }
+    const plugin = await native.PluginClient.connect(url, token);
+    const setup = await plugin.world(2n);
+    await setup.ensureSchema(zivid.SCHEMA_SOURCES);
+    const first = await setup.getOrCreateEntity("test:typescript/camera-a"), second = await setup.getOrCreateEntity("test:typescript/camera-b");
+    if ((await world.getOrCreateEntity("test:typescript/camera-a")).id !== first.id) throw Error("entity key did not resolve across clients");
+    class Camera extends contract.Instance {
+      constructor(value) { super(); this.value = value; }
+      getColor2d() { return Uint8Array.of(this.value); }
+      getZividFrame() { return Uint8Array.of(this.value + 1); }
+    }
+    await first.attachBehaviour(new Camera(11));
+    await second.attachBehaviour(new Camera(22));
+    const worldContract = generated.test_typescript_world_v1_0_0;
+    class Singleton extends worldContract.singleton.Instance { read() { return 77n; } }
+    await setup.attachService(new Singleton());
+    await setup.attachSystem(new worldContract.processing.Instance());
+    await world.lifecycle(sdk.LifecycleAction.Start);
+    const stop = new AbortController(), running = plugin.run(stop.signal);
+    try {
+      const call = new contract.Client(world, world.entity(first.id));
+      const deadline = Date.now() + 5000;
+      while (true) {
+        try { if ((await call.getColor2d())[0] !== 11) throw Error("first instance dispatch failed"); break; }
+        catch (error) { if (error.code !== "plugin_not_ready" || Date.now() >= deadline) throw error; await new Promise(resolve => setTimeout(resolve, 20)); }
+      }
+      if ((await new contract.Client(world, world.entity(second.id)).getZividFrame())[0] !== 23) throw Error("second instance dispatch failed");
+      if (await new worldContract.singleton.Client(world).read() !== 77n) throw Error("service instance dispatch failed");
+      if (!(await world.instances()).systems.some(item => item.typeId === worldContract.processing.TYPE_ID && item.availability === sdk.Availability.Available)) throw Error("system instance attachment failed");
+    } finally {
+      stop.abort(); await running;
+      await world.deleteEntity(world.entity(first.id)); await world.deleteEntity(world.entity(second.id));
+      await world.removeService(worldContract.singleton.TYPE_ID); await world.removeSystem(worldContract.processing.TYPE_ID);
       if (original.state === sdk.WorldState.Inactive) await world.lifecycle(sdk.LifecycleAction.Stop);
       else if (original.state === sdk.WorldState.Paused) await world.lifecycle(sdk.LifecycleAction.Pause);
     }

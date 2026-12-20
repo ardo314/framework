@@ -13,6 +13,11 @@ _BINDINGS = _fw.Bindings.for_package(
 BINDINGS = _BINDINGS
 SCHEMAS = _BINDINGS.schemas
 
+SCHEMA_SOURCES = (
+    ("examples:camera@1.0.0", "sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93", "package examples : camera @ 1 . 0 . 0 ; fragment { interface color2d { get-color2d : func ( ) -> list < u8 > ; } }"),
+    ("examples:zivid@1.0.0", "sha256:2596e8741e7c455662bbf4a10420491bb908ba819a53c294edee617cc85da54a", "package examples : zivid @ 1 . 0 . 0 ; dependency examples : camera @ 1 . 0 . 0 ; fragment { use examples : camera @ 1 . 0 . 0 { color2d } ; behaviour zivid-camera implements color2d { get-zivid-frame : func ( ) -> list < u8 > ; } }"),
+)
+
 class examples_zivid_v1_0_0:
     PACKAGE_FINGERPRINT = "sha256:2596e8741e7c455662bbf4a10420491bb908ba819a53c294edee617cc85da54a"
 
@@ -21,6 +26,8 @@ class examples_zivid_v1_0_0:
         PACKAGE_FINGERPRINT = "sha256:2596e8741e7c455662bbf4a10420491bb908ba819a53c294edee617cc85da54a"
 
         class Implementation(_abc.ABC):
+            def framework_binding(self) -> _fw.PluginBinding:
+                return examples_zivid_v1_0_0.zivid_camera.bind(self)
 
             @_abc.abstractmethod
             async def get_color2d(self, _context: _fw.BehaviourContext, /) -> bytes:

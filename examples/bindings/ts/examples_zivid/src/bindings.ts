@@ -10,6 +10,11 @@ const _BINDINGS = await _fw.Bindings.forPackage(
 export const BINDINGS = _BINDINGS;
 export const SCHEMAS = _BINDINGS.schemas;
 
+export const SCHEMA_SOURCES = [
+  ["examples:camera@1.0.0", "sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93", "package examples : camera @ 1 . 0 . 0 ; fragment { interface color2d { get-color2d : func ( ) -> list < u8 > ; } }"],
+  ["examples:zivid@1.0.0", "sha256:2596e8741e7c455662bbf4a10420491bb908ba819a53c294edee617cc85da54a", "package examples : zivid @ 1 . 0 . 0 ; dependency examples : camera @ 1 . 0 . 0 ; fragment { use examples : camera @ 1 . 0 . 0 { color2d } ; behaviour zivid-camera implements color2d { get-zivid-frame : func ( ) -> list < u8 > ; } }"],
+] as const;
+
 export namespace examples_zivid_v1_0_0 {
   export const PACKAGE_FINGERPRINT = "sha256:2596e8741e7c455662bbf4a10420491bb908ba819a53c294edee617cc85da54a";
   export namespace zivid_camera {
@@ -21,6 +26,11 @@ export namespace examples_zivid_v1_0_0 {
     }
     export const CONTRACT = new _fw.ExecutableContract<Implementation>(_BINDINGS, TYPE_ID, PACKAGE_FINGERPRINT, {"get-color2d": "getColor2d", "get-zivid-frame": "getZividFrame"});
     export function bind(implementation: Implementation): _fw.PluginBinding { return CONTRACT.bindPlugin(implementation); }
+    export abstract class Instance implements _fw.PluginImplementation {
+      frameworkBinding(): _fw.PluginBinding { return CONTRACT.bindInstance(this); }
+      abstract getColor2d(context: _fw.BehaviourContext): _fw.Awaitable<_fw.Bytes>;
+      abstract getZividFrame(context: _fw.BehaviourContext): _fw.Awaitable<_fw.Bytes>;
+    }
     export class Client extends _fw.GeneratedCallable {
       constructor(world: _fw.World, entity: _fw.Entity) { super(world, CONTRACT, entity); }
       async getColor2d(options: _fw.InvokeOptions = {}): Promise<_fw.Bytes> { return await this._invoke("get-color2d", [], options) as _fw.Bytes; }
