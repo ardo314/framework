@@ -99,6 +99,8 @@ class Client:
         self._downloading = set()
         from .execution import Execution
         self._execution = Execution(self)
+        from .plugin import AttachedPlugins
+        self._plugins = AttachedPlugins(self)
         from .subscriptions import Subscriptions
         self._subscriptions = Subscriptions(self)
         from .streams import Streams
@@ -222,6 +224,10 @@ class Client:
             self._notifications.put_nowait(None)
             raise ClosedError("notification connection ended; refresh state after reconnect")
         return value
+
+    async def run(self, stop: asyncio.Event | None = None) -> None:
+        """Serve implementations attached during imperative initialization."""
+        await self._plugins.run(stop)
 
     async def _start_request(self, world, operation, body, *, control=False, on_start=None, stream=False):
         if not stream:

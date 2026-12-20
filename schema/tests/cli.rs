@@ -355,7 +355,8 @@ fn cli_generates_native_sdk_adapters_without_overwriting_sources() {
     assert!(text.contains("framework_sdk::TypedCall"));
     assert!(text.contains("pub const SCHEMA_ROWS: &[::framework_sdk::SchemaRow<'static>]"));
     assert!(text.contains("canonical:"));
-    assert!(!text.contains("SCHEMA_SOURCES"));
+    assert!(text.contains("pub const SCHEMA_SOURCES: &[::framework_sdk::SchemaSource<'static>]"));
+    assert!(text.contains("source:"));
     assert!(text.contains("+ ::core::marker::Send"));
     assert!(text.contains("framework_sdk::TupleUnit"));
     assert!(text.lines().all(|line| line == line.trim_end()));
@@ -406,25 +407,49 @@ fn scaffold_commands_generate_inherited_handlers_without_overwriting_implementat
         "package a:dep@1.0.0; interface camera { capture: func() -> list<u8>; } service unrelated;",
     )
     .unwrap();
-    fs::write(&root, "package a:root@1.0.0; use a:dep@1.0.0{camera}; behaviour device implements camera; service worker { read: func() -> u64; }").unwrap();
-    for (generator, expected, import, linked_import) in [
+    fs::write(&root, "package a:root@1.0.0; use a:dep@1.0.0{camera}; behaviour device implements camera; service worker { read: func() -> u64; } system scheduler;").unwrap();
+    for (generator, expected, import, linked_import, startup) in [
         (
             "scaffold-python",
             "async def capture",
             "from a_root import linked as _schema",
             "import bindings as _schema",
+            [
+                "ensure_schema",
+                "get_or_create_entity",
+                "attach_behaviour",
+                "attach_service",
+                "attach_system",
+                "client.run",
+            ],
         ),
         (
             "scaffold-typescript",
             "async capture",
             "import { linked as bindings } from \"@a/root\"",
             "from \"./bindings.js\"",
+            [
+                "ensureSchema",
+                "getOrCreateEntity",
+                "attachBehaviour",
+                "attachService",
+                "attachSystem",
+                "client.run",
+            ],
         ),
         (
             "scaffold-rust",
             "async fn capture",
             "use a_root::linked as bindings",
             "include!(\"bindings.rs\")",
+            [
+                "ensure_schema",
+                "get_or_create_entity",
+                "attach_behaviour",
+                "attach_service",
+                "attach_system",
+                "client.run",
+            ],
         ),
     ] {
         let path = temp.0.join(generator);
@@ -446,6 +471,9 @@ fn scaffold_commands_generate_inherited_handlers_without_overwriting_implementat
         assert!(content.contains(import), "{content}");
         assert!(!content.contains("unrelated"), "{content}");
         assert!(content.contains("worker"), "{content}");
+        for operation in startup {
+            assert!(content.contains(operation), "{content}");
+        }
         assert!(
             !command()
                 .args([generator])

@@ -78,6 +78,8 @@ struct StoredWorld {
     last_entity: u64,
     packages: Vec<Package>,
     entities: Vec<Entity>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    entity_keys: Vec<(String, u64)>,
     services: Vec<String>,
     systems: Vec<String>,
     relationships: Vec<(u64, String, u64)>,
@@ -208,6 +210,11 @@ impl WorldStore {
                 last_entity: world.last_entity,
                 packages,
                 entities,
+                entity_keys: world
+                    .entity_keys
+                    .iter()
+                    .map(|(key, id)| Ok((bounded_string(&mut budget, key)?, id.to_u64())))
+                    .collect::<Result<_, PersistenceError>>()?,
                 services: world
                     .services()
                     .map(|s| bounded_string(&mut budget, s.concrete_type()))
@@ -375,6 +382,16 @@ impl WorldStore {
                 world.entities.insert(EntityId(entity.id), BTreeMap::new());
             }
             world.last_entity = stored.last_entity;
+            if stored.entity_keys.len() > stored.entities.len() {
+                return Err(PersistenceError::Integrity);
+            }
+            let mut keys = BTreeSet::new();
+            for (key, local_id) in stored.entity_keys {
+                if !keys.insert(key.clone()) {
+                    return Err(PersistenceError::Integrity);
+                }
+                world.get_or_create_entity(&key, Some(world.entity(EntityId(local_id))?))?;
+            }
             for entity in stored.entities {
                 let handle = world.entity(EntityId(entity.id))?;
                 let mut seen_components = BTreeSet::new();

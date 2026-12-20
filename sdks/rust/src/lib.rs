@@ -13,12 +13,15 @@ pub use data::{
     WorldState,
 };
 pub(crate) use data::{World, WorldLimits};
-pub use schema::{SchemaRow, ValueType};
+pub use schema::{SchemaRow, SchemaSource, ValueType};
 mod client;
 mod events;
 mod plugin;
 pub use events::{EventSubscription, Notification, SubscriptionId};
-pub use plugin::{PluginBinding, PluginConfig, run_plugin, serve_plugin};
+pub use plugin::{
+    InstanceBinding, PluginBinding, PluginClient, PluginConfig, PluginEntity, PluginWorld,
+    run_plugin, serve_plugin,
+};
 pub mod values;
 mod world;
 pub use client::{CallContext, Client, Diagnostic, HandlerFuture, Registration};

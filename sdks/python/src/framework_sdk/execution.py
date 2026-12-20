@@ -250,7 +250,7 @@ class Callable:
 
 
 class Registration:
-    def __init__(self, world, concrete):
+    def __init__(self, world: World, concrete: str) -> None:
         self.world, self.concrete = world, concrete
         self.active = True
         self.status = None

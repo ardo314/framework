@@ -4,12 +4,18 @@ This document describes the runtime's internal implementation. Rust snippets ref
 to private app/test code, not an importable library API. Applications use the
 [SDKs](rust-sdk.md) and [standalone executable](runtime.md).
 
-`framework-runtime` implements isolated in-memory worlds, identity-only entities,
+`framework-runtime` implements isolated in-memory worlds, entities with optional persistent keys,
 per-world schema installation, validated whole-component replacement, persistent
 executable declarations, typed relationships, reference resolution and transient
 registration availability. It is an internal runtime engine with
 [versioned checkpoints and recovery](persistence.md). The standalone runtime
 application owns this implementation; SDKs communicate through the public protocol.
+
+A keyed entity is resolved or created atomically with an application-supplied
+key. Keys are exact world-scoped UTF-8 strings of at most 256 bytes with no control
+characters. An explicit existing entity can be adopted if the key and entity are
+unbound, or if both already refer to each other. Key bindings survive checkpoints
+and clones and are released when the entity is deleted.
 
 ```rust
 use std::collections::BTreeMap;

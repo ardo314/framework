@@ -108,6 +108,21 @@ confirm in-memory application, not disk durability.
 | 14 | Register, Execute | `[concrete:T]` | `[state:u8,generation:U]` |
 | 33 | SchemaSources, Read | `[]` | `L<[package:T,fingerprint:T,comment_free_source:B]>` |
 | 34 | RegisterChecked, Execute | `[concrete:T,fingerprint:T]` | `[state:u8,generation:U]` |
+| 35 | GetOrCreateEntity, Write | `[key:T,existing:U]` | `U` |
+| 36 | EnsureSchemas, Read (+ InstallSchema if missing) | `[L<[package:T,fingerprint:T,source:T]>]` | `[]` |
+
+GetOrCreateEntity atomically resolves or creates a world-local entity. A nonzero
+`existing` explicitly adopts an existing unkeyed entity. Zero requests allocation
+if the key is absent. Keys are exact UTF-8 strings of 1–256 bytes without control
+characters; duplicate key/entity bindings fail with `entity_key_conflict`. The
+same key can exist independently in other worlds. Deletion releases the key.
+Snapshots retain key bindings; old snapshots without them remain readable.
+
+EnsureSchemas compares the expected package fingerprints with installed metadata.
+If all are present it succeeds without recompilation. Missing packages require
+InstallSchema and a complete linked source closure. The server compiles the closure,
+checks every exact package fingerprint before installing, and rejects conflicting
+inputs atomically. Generated SDK packages provide these source rows.
 | 15 | Unregister, Execute | `[concrete:T]` | `[state:u8,generation:U]` |
 | 16 | Lifecycle, Read for inspection / Lifecycle for transitions | `[action:u8]` | `[state:u8,generation:U]` |
 | 17 | ReportLifecycle, Execute | `[generation:U,status:u8,message:T]` | `[]` |

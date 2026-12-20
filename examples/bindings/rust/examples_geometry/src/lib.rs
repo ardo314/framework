@@ -3,6 +3,7 @@
 #[path = "bindings.rs"]
 pub mod linked;
 pub use linked::SCHEMA_ROWS;
+pub use linked::SCHEMA_SOURCES;
 pub use linked::examples_geometry_v1_0_0::position3;
 pub use linked::examples_geometry_v1_0_0::rotation_vector3;
 pub use linked::examples_geometry_v1_0_0::{PACKAGE_FINGERPRINT, PACKAGE_ID, SCHEMA_ROW};

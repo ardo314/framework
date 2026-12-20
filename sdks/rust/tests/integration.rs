@@ -285,6 +285,7 @@ const CAPS: &[framework_sdk::Capability] = &[
     framework_sdk::Capability::Invoke,
     framework_sdk::Capability::Execute,
     framework_sdk::Capability::Lifecycle,
+    framework_sdk::Capability::InstallSchema,
 ];
 impl Fixture {
     async fn new() -> Self {
@@ -323,6 +324,121 @@ impl Fixture {
         .await
         .unwrap()
     }
+}
+
+struct StatefulDevice(u64);
+impl schema::device::InstanceImplementation for StatefulDevice {
+    async fn read(&self, _: CallContext) -> Result<u64> {
+        Ok(self.0)
+    }
+    async fn direct(&self, _: CallContext, value: u64) -> Result<u64> {
+        Ok(self.0 + value)
+    }
+    async fn echo(&self, _: CallContext, data: Vec<u8>) -> Result<Vec<u8>> {
+        Ok(data)
+    }
+    async fn domain(&self, _: CallContext) -> Result<std::result::Result<u64, String>> {
+        Ok(Ok(self.0))
+    }
+    async fn nested(&self, _: CallContext) -> Result<u64> {
+        Ok(self.0)
+    }
+    async fn wait(&self, _: CallContext) -> Result<u64> {
+        Ok(self.0)
+    }
+    async fn input(&self, _: CallContext, _: framework_sdk::StreamId<u64>) -> Result<u64> {
+        Err(framework_sdk::Error::Value)
+    }
+    async fn output(&self, _: CallContext) -> Result<framework_sdk::StreamId<u64>> {
+        Err(framework_sdk::Error::Value)
+    }
+}
+
+#[tokio::test]
+async fn imperative_plugin_startup_installs_and_dispatches_instances() {
+    use framework_sdk::{LifecycleAction, PluginClient};
+    let fixture = Fixture::with_schemas(&[]).await;
+    let plugin = PluginClient::connect(&fixture.url, TOKEN, CAPS, Default::default())
+        .await
+        .unwrap();
+    let world = plugin.world(1).await.unwrap();
+    world.ensure_schema(schema::SCHEMA_SOURCES).await.unwrap();
+    let first = world
+        .get_or_create_entity("test:rust/a", None)
+        .await
+        .unwrap();
+    let same = world
+        .get_or_create_entity("test:rust/a", None)
+        .await
+        .unwrap();
+    assert_eq!(first.handle(), same.handle());
+    let second = world
+        .get_or_create_entity("test:rust/b", None)
+        .await
+        .unwrap();
+    first
+        .attach_behaviour(schema::device::bind_instance(StatefulDevice(11)))
+        .await
+        .unwrap();
+    second
+        .attach_behaviour(schema::device::bind_instance(StatefulDevice(22)))
+        .await
+        .unwrap();
+    let (host, _events) = fixture.client().await;
+    let host_world = host.world(1).await.unwrap();
+    host_world.lifecycle(LifecycleAction::Start).await.unwrap();
+    let (stop, cancelled) = tokio::sync::oneshot::channel();
+    let task = tokio::spawn(
+        plugin.run(async { cancelled.await.map_err(|_| framework_sdk::Error::Closed) }),
+    );
+    let first_call = schema::device::Client::for_entity(
+        &host_world,
+        host_world.entity(first.handle().id().to_u64()).unwrap(),
+    )
+    .unwrap();
+    let second_call = schema::device::Client::for_entity(
+        &host_world,
+        host_world.entity(second.handle().id().to_u64()).unwrap(),
+    )
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            match first_call.read().await.unwrap().wait().await {
+                Ok(result) => {
+                    assert_eq!(result.value, 11);
+                    break;
+                }
+                Err(framework_sdk::Error::Remote { code, .. }) if code == "plugin_not_ready" => {
+                    tokio::time::sleep(std::time::Duration::from_millis(10)).await
+                }
+                Err(error) => panic!("{error}"),
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        second_call
+            .read()
+            .await
+            .unwrap()
+            .wait()
+            .await
+            .unwrap()
+            .value,
+        22
+    );
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+    assert_eq!(
+        host_world
+            .get_or_create_entity("test:rust/a", None)
+            .await
+            .unwrap()
+            .id(),
+        first.handle().id()
+    );
+    host.close().await;
 }
 
 #[tokio::test]

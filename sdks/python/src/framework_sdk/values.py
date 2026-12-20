@@ -2,7 +2,12 @@
 
 from copy import deepcopy
 from dataclasses import dataclass
-from typing import Generic, TypeVar
+from typing import Generic, TypeVar, TYPE_CHECKING
+from weakref import ReferenceType, WeakKeyDictionary, ref
+
+if TYPE_CHECKING:
+    from .world import World
+    from .plugin import PluginBinding, PluginImplementation
 
 from . import _cbor as cbor
 from .errors import ValueError
@@ -16,6 +21,12 @@ class Scope:
     """One connection's context for one authorized world (identity equality)."""
     world: int
 
+    def bind_world(self, world: 'World') -> None:
+        _live_worlds[self] = ref(world)
+
+
+_live_worlds: WeakKeyDictionary[Scope, ReferenceType['World']] = WeakKeyDictionary()
+
 
 @dataclass(frozen=True)
 class Entity:
@@ -25,6 +36,13 @@ class Entity:
     def __post_init__(self):
         if type(self.id) is not int or not 0 < self.id < 1 << 64:
             raise ValueError("entity ID must be a nonzero u64")
+
+    async def attach_behaviour(self, implementation: 'PluginImplementation | PluginBinding') -> None:
+        reference = _live_worlds.get(self.scope)
+        world = reference() if reference is not None else None
+        if world is None:
+            raise ValueError("resolve the entity using its live world before attaching an implementation")
+        await world.attach_behaviour(self, implementation)
 
 
 @dataclass(frozen=True)

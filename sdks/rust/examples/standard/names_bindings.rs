@@ -3,6 +3,9 @@ pub use ::framework_sdk::binding as __framework;
 pub const SCHEMA_ROWS: &[::framework_sdk::SchemaRow<'static>] = &[
 ::framework_sdk::SchemaRow { package: "examples:names@1.0.0", fingerprint: "sha256:5025dfff9b6ebf1dd9e0e7a2a0daae2d8c444f43061ea05abf600ec25b59be4d", canonical: "{\"declarations\":[{\"id\":\"examples:names@1.0.0/name\",\"implements\":[],\"kind\":\"component\",\"members\":[{\"kind\":\"field\",\"name\":\"value\",\"value\":{\"kind\":\"primitive\",\"value\":\"string\"}}],\"name\":\"name\"}],\"dependencies\":[],\"format\":\"framework-schema-ir-v0.1\",\"package\":\"examples:names@1.0.0\"}".as_bytes() },
 ];
+pub const SCHEMA_SOURCES: &[::framework_sdk::SchemaSource<'static>] = &[
+::framework_sdk::SchemaSource { package: "examples:names@1.0.0", fingerprint: "sha256:5025dfff9b6ebf1dd9e0e7a2a0daae2d8c444f43061ea05abf600ec25b59be4d", source: "package examples : names @ 1 . 0 . 0 ; fragment { component name { value : string , } }" },
+];
 
 /// Schema package "examples:names@1.0.0".
 pub mod examples_names_v1_0_0 {

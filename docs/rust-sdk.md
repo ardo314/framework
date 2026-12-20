@@ -15,6 +15,26 @@ See [SDK integration](sdk-integration.md) for build and test commands.
 
 ## Generated native plugins
 
+For imperative initialization, connect using `PluginClient::connect` with
+Read, Write, InstallSchema and Execute. Its world exposes the ordinary
+`RemoteWorld` API and the following attachment helpers:
+
+```rust,ignore
+let client = PluginClient::connect(url, credential, &capabilities, Default::default()).await?;
+let world = client.world(1).await?;
+world.ensure_schema(examples_zivid::SCHEMA_SOURCES).await?;
+let entity = world.get_or_create_entity("example:camera:1", None).await?;
+entity.attach_behaviour(zivid_camera::bind_instance(Camera::new())).await?;
+client.run(async { tokio::signal::ctrl_c().await.map_err(|_| framework_sdk::Error::Closed) }).await?;
+```
+
+`Camera` implements the generated `InstanceImplementation` trait with `&self`
+methods. `bind_instance` creates the typed adapter. `attach_service` and
+`attach_system` accept the corresponding adapters at world scope. Explicit
+registration and stateless generated `Implementation` traits remain supported.
+
+Host lifecycle control is separate from plugin attachment and setup.
+
 Use `generate-rust-sdk <root> --recursive-dir <directory>` to generate independent
 bindings crates for the root and its exact schema dependencies. Use
 `--distribution-dir` to emit just the root crate, including its exact generated

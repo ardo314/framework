@@ -24,6 +24,21 @@ pub fn generate_rust_sdk(packages: &CompiledPackages) -> String {
     Generator::new(packages, true).emit(packages)
 }
 
+fn emit_schema_sources(out: &mut String, packages: &CompiledPackages) {
+    out.push_str("pub const SCHEMA_SOURCES: &[::framework_sdk::SchemaSource<'static>] = &[\n");
+    for package in packages.packages() {
+        writeln!(
+            out,
+            "::framework_sdk::SchemaSource {{ package: {:?}, fingerprint: {:?}, source: {:?} }},",
+            package.schema().package,
+            package.fingerprint(),
+            package.reflection_source()
+        )
+        .expect("string write");
+    }
+    out.push_str("];\n");
+}
+
 /// Generate editable native Rust implementations for one root package.
 pub fn scaffold_rust(packages: &CompiledPackages, root: &str) -> String {
     scaffold_with_import(
@@ -55,7 +70,7 @@ pub fn scaffold_rust_package(
 fn scaffold_with_import(packages: &CompiledPackages, root: &str, import: &str) -> String {
     let generator = Generator::new(packages, true);
     let mut out = String::from(import);
-    out.push_str("use framework_sdk::{CallContext, SdkHost, Result};\n");
+    out.push_str("use framework_sdk::Result;\n");
     let concrete: Vec<_> = generator
         .sdk_declarations
         .values()
@@ -63,7 +78,7 @@ fn scaffold_with_import(packages: &CompiledPackages, root: &str, import: &str) -
             d.id.split_once('/').is_some_and(|(p, _)| p == root)
                 && matches!(
                     d.kind,
-                    DeclarationKind::Behaviour | DeclarationKind::Service
+                    DeclarationKind::Behaviour | DeclarationKind::Service | DeclarationKind::System
                 )
         })
         .collect();
@@ -80,63 +95,63 @@ fn scaffold_with_import(packages: &CompiledPackages, root: &str, import: &str) -
     for declaration in &concrete {
         let implementation = &implementations[&declaration.id];
         writeln!(out, "\nstruct {implementation};").unwrap();
-        for id in generator
-            .ancestors(declaration)
-            .into_iter()
-            .chain(std::iter::once(declaration.id.clone()))
-        {
-            let owner = &generator.sdk_declarations[&id];
-            let contract = if owner.kind == DeclarationKind::Interface {
-                "Calls<SdkHost, CallContext>"
-            } else {
-                "Implementation<SdkHost>"
-            };
-            writeln!(
-                out,
-                "impl bindings::{}::{contract} for {implementation} {{",
-                generator.declarations[&id]
-            )
-            .unwrap();
-            for member in &owner.members {
-                let MemberKind::Function { parameters, result } = &member.definition else {
-                    continue;
-                };
-                let mut arguments = String::new();
-                for (i, parameter) in parameters.iter().enumerate() {
-                    write!(
-                        arguments,
-                        ", _arg{i}: {}",
-                        generator
-                            .sdk_type(&parameter.value)
-                            .replace("super::super::", "bindings::")
-                    )
-                    .unwrap();
-                }
-                let result = result.as_ref().map_or_else(
-                    || "()".into(),
-                    |r| {
-                        generator
-                            .sdk_type(r)
-                            .replace("super::super::", "bindings::")
-                    },
-                );
-                writeln!(out, "    async fn {}(_context: CallContext{arguments}) -> Result<{result}> {{\n        // TODO: implement this handler.\n        Err(framework_sdk::Error::Value)\n    }}", names::snake(&member.name)).unwrap();
-            }
-            out.push_str("}\n");
-        }
-    }
-    out.push_str(
-        "\n#[tokio::main]\nasync fn main() -> Result<()> {\n    framework_sdk::run_plugin(&[\n",
-    );
-    for declaration in concrete {
         writeln!(
             out,
-            "        bindings::{}::bind::<{}>(),",
-            generator.declarations[&declaration.id], implementations[&declaration.id]
+            "impl bindings::{}::InstanceImplementation for {implementation} {{",
+            generator.declarations[&declaration.id]
         )
         .unwrap();
+        let functions = crate::codegen_methods::functions(declaration, &generator.sdk_declarations);
+        let methods = names::allocate(
+            functions
+                .keys()
+                .map(|name| (name.clone(), names::snake(name))),
+            &[],
+            false,
+        );
+        for (wire, (_, member)) in functions {
+            let MemberKind::Function { parameters, result } = &member.definition else {
+                unreachable!("function")
+            };
+            let mut arguments = String::new();
+            for (i, parameter) in parameters.iter().enumerate() {
+                write!(
+                    arguments,
+                    ", _arg{i}: {}",
+                    generator
+                        .sdk_type(&parameter.value)
+                        .replace("super::super::", "bindings::")
+                )
+                .unwrap();
+            }
+            let result = result.as_ref().map_or_else(
+                || "()".into(),
+                |r| {
+                    generator
+                        .sdk_type(r)
+                        .replace("super::super::", "bindings::")
+                },
+            );
+            writeln!(out, "    async fn {}(&self, _context: framework_sdk::CallContext{arguments}) -> Result<{result}> {{\n        // TODO: implement this handler.\n        Err(framework_sdk::Error::Value)\n    }}", methods[&wire]).unwrap();
+        }
+        out.push_str("}\n");
     }
-    out.push_str("    ]).await\n}\n");
+    out.push_str(
+        "\n#[tokio::main]\nasync fn main() -> Result<()> {\n    use framework_sdk::Capability;\n    let config = framework_sdk::PluginConfig::from_env()?;\n    let client = framework_sdk::PluginClient::connect(&config.url, &config.credential, &[Capability::Read, Capability::Write, Capability::InstallSchema, Capability::Execute], config.peer).await?;\n    let world = client.world(config.world).await?;\n    world.ensure_schema(bindings::SCHEMA_SOURCES).await?;\n",
+    );
+    for declaration in concrete {
+        let binding = format!(
+            "bindings::{}::bind_instance({})",
+            generator.declarations[&declaration.id], implementations[&declaration.id]
+        );
+        match declaration.kind {
+            DeclarationKind::Behaviour => writeln!(out, "    let entity = world.get_or_create_entity({:?}, None).await?;\n    entity.attach_behaviour({binding}).await?;", format!("{}/default", declaration.id)).unwrap(),
+            DeclarationKind::Service => writeln!(out, "    world.attach_service({binding}).await?;").unwrap(),
+            DeclarationKind::System => writeln!(out, "    world.attach_system({binding}).await?;").unwrap(),
+            _ => unreachable!("concrete executable"),
+        }
+    }
+    out.push_str("    client.run(async { tokio::signal::ctrl_c().await.map_err(|_| framework_sdk::Error::Closed) }).await\n}\n");
     out
 }
 
@@ -293,6 +308,7 @@ impl Generator {
                 writeln!(out, "::framework_sdk::SchemaRow {{ package: {:?}, fingerprint: {:?}, canonical: {:?}.as_bytes() }},", package.schema().package, package.fingerprint(), canonical).expect("string write");
             }
             out.push_str("];\n");
+            emit_schema_sources(&mut out, packages);
         }
         for package in packages.packages() {
             self.emit_namespace(&mut out, package, false);

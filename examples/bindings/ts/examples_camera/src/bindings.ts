@@ -8,6 +8,10 @@ const _BINDINGS = await _fw.Bindings.forPackage(
 export const BINDINGS = _BINDINGS;
 export const SCHEMAS = _BINDINGS.schemas;
 
+export const SCHEMA_SOURCES = [
+  ["examples:camera@1.0.0", "sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93", "package examples : camera @ 1 . 0 . 0 ; fragment { interface color2d { get-color2d : func ( ) -> list < u8 > ; } }"],
+] as const;
+
 export namespace examples_camera_v1_0_0 {
   export const PACKAGE_FINGERPRINT = "sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93";
   export namespace color2d {

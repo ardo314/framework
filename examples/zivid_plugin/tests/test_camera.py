@@ -4,10 +4,10 @@ from pathlib import Path
 import threading
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from zivid_plugin.camera import CaptureError, ZividCamera
-from zivid_plugin.__main__ import CameraImplementation
+from zivid_plugin.__main__ import CameraImplementation, serve
 
 PNG = b"\x89PNG\r\n\x1a\nencoded-image"
 
@@ -59,6 +59,31 @@ class CameraTests(unittest.TestCase):
 
 
 class HandlerTests(unittest.IsolatedAsyncioTestCase):
+    async def test_camera_free_registration_does_not_initialize_vendor(self):
+        args = SimpleNamespace(no_camera=True, entity=1, world=1, url="http://localhost:7760/v2/sessions",
+                               max_bytes=1024, entity_key=None, serial_number=None, adopt_entity_file=None)
+        entity = SimpleNamespace(id=1, attach_behaviour=AsyncMock())
+        world = SimpleNamespace(entity=lambda _: entity, ensure_schema=AsyncMock(), get_or_create_entity=AsyncMock(return_value=entity))
+        client = AsyncMock()
+        client.__aenter__.return_value = client
+        client.world.return_value = world
+        with patch.dict("os.environ", FRAMEWORK_CREDENTIAL="test"), \
+                patch("zivid_plugin.__main__.ZividCamera") as constructor, \
+                patch("zivid_plugin.__main__.Client.connect", new_callable=AsyncMock, return_value=client):
+            await serve(args)
+            constructor.assert_not_called()
+            world.ensure_schema.assert_awaited_once()
+            world.get_or_create_entity.assert_awaited_once()
+            entity.attach_behaviour.assert_awaited_once()
+            client.run.assert_awaited_once()
+
+        context = SimpleNamespace(entity=SimpleNamespace(id=1))
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            implementation = CameraImplementation(None, executor, 1)
+            for method in (implementation.get_color2d, implementation.get_zivid_frame):
+                with self.assertRaisesRegex(CaptureError, "no camera configured"):
+                    await method(context)
+
     async def test_cancelled_capture_finishes_before_next_device_operation(self):
         entered, release = threading.Event(), threading.Event()
         calls = []

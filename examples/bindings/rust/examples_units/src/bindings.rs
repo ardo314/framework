@@ -3,6 +3,9 @@ pub use ::framework_sdk::binding as __framework;
 pub const SCHEMA_ROWS: &[::framework_sdk::SchemaRow<'static>] = &[
 examples_units_v1_0_0::SCHEMA_ROW,
 ];
+pub const SCHEMA_SOURCES: &[::framework_sdk::SchemaSource<'static>] = &[
+::framework_sdk::SchemaSource { package: "examples:units@1.0.0", fingerprint: "sha256:589d3e9a92aff4ccc3d28ee5932d0abe97dab2256ab86cae114ce9bf33f39b30", source: "package examples : units @ 1 . 0 . 0 ; fragment { type millimetres = f64 ; type radians = f64 ; }" },
+];
 
 /// Schema package "examples:units@1.0.0".
 pub mod examples_units_v1_0_0 {

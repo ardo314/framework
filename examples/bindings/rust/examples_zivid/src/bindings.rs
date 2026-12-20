@@ -17,6 +17,10 @@ pub const SCHEMA_ROWS: &[::framework_sdk::SchemaRow<'static>] = &[
 examples_camera_v1_0_0::SCHEMA_ROW,
 examples_zivid_v1_0_0::SCHEMA_ROW,
 ];
+pub const SCHEMA_SOURCES: &[::framework_sdk::SchemaSource<'static>] = &[
+::framework_sdk::SchemaSource { package: "examples:camera@1.0.0", fingerprint: "sha256:4095e77326c8b11827595c15835a9aa4c909ee2e1bfd45f34e7244ac5aa4bd93", source: "package examples : camera @ 1 . 0 . 0 ; fragment { interface color2d { get-color2d : func ( ) -> list < u8 > ; } }" },
+::framework_sdk::SchemaSource { package: "examples:zivid@1.0.0", fingerprint: "sha256:2596e8741e7c455662bbf4a10420491bb908ba819a53c294edee617cc85da54a", source: "package examples : zivid @ 1 . 0 . 0 ; dependency examples : camera @ 1 . 0 . 0 ; fragment { use examples : camera @ 1 . 0 . 0 { color2d } ; behaviour zivid-camera implements color2d { get-zivid-frame : func ( ) -> list < u8 > ; } }" },
+];
 
 /// Schema package "examples:zivid@1.0.0".
 pub mod examples_zivid_v1_0_0 {
@@ -39,5 +43,16 @@ pub async fn get_zivid_frame(&self) -> ::framework_sdk::Result<::framework_sdk::
 }
 pub async fn register<I: Implementation<::framework_sdk::SdkHost> + Send + Sync + 'static>(world: &::framework_sdk::RemoteWorld) -> ::framework_sdk::Result<::framework_sdk::Registration> { world.check_type(Type::TYPE_ID, Type::PACKAGE_FINGERPRINT)?; world.register(Type::TYPE_ID, |__context, __method, __arguments| async move {  match __method.as_str() {"get-color2d" => { let mut __arguments = ::framework_sdk::values::elements(__arguments)?.into_iter();if __arguments.next().is_some() { return Err(::framework_sdk::Error::Value) } let __result = <I as super::super::examples_camera_v1_0_0::color2d::Calls<::framework_sdk::SdkHost, ::framework_sdk::CallContext>>::get_color2d(__context).await?; Ok(::framework_sdk::SdkValue::to_value(&__result)) },"get-zivid-frame" => { let mut __arguments = ::framework_sdk::values::elements(__arguments)?.into_iter();if __arguments.next().is_some() { return Err(::framework_sdk::Error::Value) } let __result = <I as Implementation<::framework_sdk::SdkHost>>::get_zivid_frame(__context).await?; Ok(::framework_sdk::SdkValue::to_value(&__result)) },_ => Err(::framework_sdk::Error::Method(__method)) } }).await }
 pub fn bind<I: Implementation<::framework_sdk::SdkHost> + Send + Sync + 'static>() -> ::framework_sdk::PluginBinding { ::framework_sdk::PluginBinding::new(Type::TYPE_ID, |world| Box::pin(register::<I>(world))) }
+pub trait InstanceImplementation: Send + Sync + 'static {
+fn get_color2d(&self, __context: ::framework_sdk::CallContext) -> impl ::core::future::Future<Output = ::framework_sdk::Result<::std::vec::Vec<u8>>> + Send;
+fn get_zivid_frame(&self, __context: ::framework_sdk::CallContext) -> impl ::core::future::Future<Output = ::framework_sdk::Result<::std::vec::Vec<u8>>> + Send;
+}
+pub fn bind_instance<I: InstanceImplementation>(implementation: I) -> ::framework_sdk::InstanceBinding {
+let implementation = ::std::sync::Arc::new(implementation);
+::framework_sdk::InstanceBinding::new(Type::TYPE_ID, Type::PACKAGE_FINGERPRINT, move |__context, __method, __arguments| { let implementation = implementation.clone(); async move { match __method.as_str() {
+"get-color2d" => { let mut __arguments = ::framework_sdk::values::elements(__arguments)?.into_iter();if __arguments.next().is_some() { return Err(::framework_sdk::Error::Value) } let __result = implementation.get_color2d(__context).await?; Ok(::framework_sdk::SdkValue::to_value(&__result)) },
+"get-zivid-frame" => { let mut __arguments = ::framework_sdk::values::elements(__arguments)?.into_iter();if __arguments.next().is_some() { return Err(::framework_sdk::Error::Value) } let __result = implementation.get_zivid_frame(__context).await?; Ok(::framework_sdk::SdkValue::to_value(&__result)) },
+_ => Err(::framework_sdk::Error::Method(__method)) } } })
+}
 }
 }

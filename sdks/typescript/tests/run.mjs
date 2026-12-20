@@ -469,7 +469,7 @@ try {
       const world = await client.world(2n), camera = new zivid.zivid_camera.Client(world, world.entity(BigInt(id)));
       return [[...await camera.getColor2d()], [...await camera.getZividFrame()]];
     } finally { client.close(); }
-  }, { url: runtimeUrl, token: BROWSER_TOKEN, id: String(id) }));
+  }, { url: runtimeUrl, token: BROWSER_TOKEN, id: String(id) }), generated);
   console.log("Installed Zivid native implementation and browser caller: inherited and custom calls passed");
   console.log(`Browser real-runtime generated component/projection adapters: ${browserOnline.adapters.checks} assertions`);
   await verifySources("browser", browserOnline.schemas);

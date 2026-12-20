@@ -38,6 +38,40 @@ async def main():
 asyncio.run(main())
 ```
 
+## Imperative native plugin startup
+
+Generated packages export `SCHEMA_SOURCES`, a complete exact installation closure.
+With a native credential granting Read, Write, InstallSchema and Execute, a plugin
+can ensure the schema and entity on each launch and attach its implementation:
+
+```python
+from examples_zivid import SCHEMA_SOURCES, zivid_camera
+from framework_sdk import Capability, Client
+
+class Camera(zivid_camera.Implementation):
+    async def get_color2d(self, ctx):
+        return b"example"
+
+    async def get_zivid_frame(self, ctx):
+        return b"example"
+
+async def run(url, token):
+    async with await Client.connect(url, token, [Capability.READ, Capability.WRITE,
+            Capability.INSTALL_SCHEMA, Capability.EXECUTE]) as client:
+        world = await client.world(1)
+        await world.ensure_schema(SCHEMA_SOURCES)
+        entity = await world.get_or_create_entity("example:camera:1")
+        await entity.attach_behaviour(Camera())
+        await client.run()
+```
+
+`world.attach_service(implementation)` and `world.attach_system(implementation)`
+attach world-scoped implementations. The SDK registers each concrete behavior
+once per connection and dispatches to attached entity objects. `client.run()`
+manages readiness and cooperatively unregisters on exit. Host lifecycle control
+remains separate. The existing explicit declaration and registration operations
+are still available.
+
 ## Generated values and component adapters
 
 Generate a Python module from the complete, explicitly supplied dependency set:

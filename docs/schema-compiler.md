@@ -224,10 +224,12 @@ framework-schema scaffold-python examples/schemas/zivid --output main.py
 ```
 
 The first input to a scaffold command selects the root package. The skeleton includes
-each concrete service and behaviour in that package, including inherited functions.
+each concrete service, behaviour and system in that package, including inherited functions.
 Dependencies are linked for types and inherited functions. The skeleton imports the
-installed root bindings package and leaves handler bodies for the developer. Install
-the generated root package, its resolved dependencies and the target SDK before
+installed root bindings package and leaves handler bodies for the developer. Its
+imperative startup ensures the generated schema closure, resolves behavior entities
+using editable stable keys, attaches implementation objects and runs the SDK lifecycle.
+Install the generated root package, its resolved dependencies and the target SDK before
 building or running the plugin. Rust skeletons also require Tokio with the `macros`
 and `rt-multi-thread` features.
 

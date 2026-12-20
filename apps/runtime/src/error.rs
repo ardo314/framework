@@ -43,6 +43,10 @@ pub enum Error {
     /// The local entity identity is absent in this world.
     #[error("entity {entity} not found in {world}")]
     EntityNotFound { world: WorldId, entity: EntityId },
+    #[error("entity key must contain 1..256 UTF-8 bytes and no control characters")]
+    InvalidEntityKey,
+    #[error("entity key conflicts with an existing entity binding")]
+    EntityKeyConflict,
     /// No declaration with this exact identity is installed in this world.
     #[error("schema type not installed: {0}")]
     TypeNotFound(String),
