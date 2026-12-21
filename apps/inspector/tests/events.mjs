@@ -1,3 +1,4 @@
+import { openWindow, instanceAction, selectWorld } from "./menus.mjs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { register, ready, publish } from "@framework/world-sdk/node";
@@ -29,7 +30,7 @@ export async function runEvents({ page, world, other, url, connect, waitText }) 
   const rows = page.locator("#event-log > article"), payload = text => page.waitForFunction(text => document.querySelector("#event-log").textContent.includes(text), text);
   const event = (w, target = "worker", name = "text") => w.callable(base + target, target === "device" ? w.entity(1n) : undefined).event(name);
   try {
-    await page.locator("#disconnect").click();
+    await instanceAction(page, "disconnect");
     // Install after the browser has loaded: discovery needs neither a bundle rebuild nor generated bindings.
     for (const w of [world, other]) {
       await w.installSchemas([source]); await w.refreshSchemas(); await w.declareService(base + "worker"); await w.declareService(base + "absent"); await w.attachBehaviour(w.entity(1n), base + "device");
@@ -37,7 +38,7 @@ export async function runEvents({ page, world, other, url, connect, waitText }) 
       await w.lifecycle(LifecycleAction.Start); await ready(w);
     }
     await connect("inspector-browser-read-credential-0000001", true);
-    await page.setViewportSize({ width: 1280, height: 1100 }); await page.locator('[data-view="events"]').click();
+    await page.setViewportSize({ width: 1280, height: 1100 }); await openWindow(page, "events");
     await select("worker"); assert.equal(await page.locator('#event-name option[value="changed"]').count(), 1); await waitText("#event-origin", base + "base");
     assert.equal(await page.locator("#event-entity").isEnabled(), false);
     assert.equal(await page.locator(`#event-target option[value="${base}base"]`).count(), 0);
@@ -51,7 +52,7 @@ export async function runEvents({ page, world, other, url, connect, waitText }) 
     assert.equal(await page.locator("#events img").count(), 0); await waitText("#event-status", "Watching");
     const freshType = "test:inspector-events-new@1.0.0/fresh";
     await world.installSchemas(["package test:inspector-events-new@1.0.0; service fresh { tick: event<u64>; }"]); await world.refreshSchemas();
-    await page.locator("#refresh").click(); await waitText("#message", "Schema snapshot refreshed"); assert.equal(await rows.count(), 2, "Same-target refresh preserves the feed and log");
+    await instanceAction(page, "refresh"); await waitText("#message", "Schema snapshot refreshed"); assert.equal(await rows.count(), 2, "Same-target refresh preserves the feed and log");
     assert.equal(await page.locator(`#event-target option[value="${freshType}"]`).count(), 1);
     await world.declareService(freshType); owners.push(await register(world, freshType, handler)); await ready(world);
     await publish(event(other, "worker", "changed"), new Named(base + "reading", { ...reading, owner: other.entity(1n) }));
@@ -110,9 +111,9 @@ export async function runEvents({ page, world, other, url, connect, waitText }) 
     await page.screenshot({ path: fileURLToPath(new URL("../artifacts/events-mobile.png", import.meta.url)), fullPage: true });
     // A held opening cannot repaint after changing worlds or disconnecting.
     await stop(); await page.evaluate(() => holdInspectorRequests()); await page.locator("#event-subscribe").click(); await page.waitForFunction(() => pendingInspectorRequests() > 0);
-    await page.locator("#world").selectOption("2"); await page.evaluate(() => releaseInspectorRequests()); await waitText("#message", "Connected. Choose"); assert.equal(await rows.count(), 0); assert.equal(await page.locator("#event-source").textContent(), "");
+    await selectWorld(page, "2"); await page.evaluate(() => releaseInspectorRequests()); await waitText("#message", "Connected. Choose"); assert.equal(await rows.count(), 0); assert.equal(await page.locator("#event-source").textContent(), "");
     await select("worker", "text"); await watch(); await publish(event(world), "old world"); await publish(event(other), "new world"); await payload("new world"); assert.equal(await rows.count(), 1); await waitText("#event-source", "World 2");
-    await stop(); await page.evaluate(() => holdInspectorRequests()); await page.locator("#event-subscribe").click(); await page.waitForFunction(() => pendingInspectorRequests() > 0); await page.locator("#disconnect").click(); await page.evaluate(() => releaseInspectorRequests());
+    await stop(); await page.evaluate(() => holdInspectorRequests()); await page.locator("#event-subscribe").click(); await page.waitForFunction(() => pendingInspectorRequests() > 0); await instanceAction(page, "disconnect"); await page.evaluate(() => releaseInspectorRequests());
     assert.equal(await rows.count(), 0); await connect("inspector-browser-read-credential-0000001", true); await select("worker", "text"); assert.equal(await rows.count(), 0); assert.equal(await page.locator("#event-stop").isEnabled(), false);
     await watch(); await publish(event(world), "fresh connection"); await payload("fresh connection");
     console.log("Events: dynamic/inherited reflection, read-only subscription, lossless payloads, unavailable/replaced owners, bounded display, real queue gaps, explicit recovery and stale-context isolation passed.");

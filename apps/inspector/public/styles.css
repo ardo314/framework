@@ -260,20 +260,6 @@ input[type=checkbox] {
   padding:0;
   overflow:hidden;
 }
-.toolbar {
-  display:flex;
-  align-items:end;
-  gap:15px;
-  padding:20px;
-}
-.toolbar label {
-  min-width:180px;
-}
-.toolbar span {
-  margin:auto 0 auto auto;
-  color:#637083;
-  font-size:13px;
-}
 nav {
   display:flex;
   padding:0 20px;
@@ -423,15 +409,6 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
   .list {
     max-height:150px;
   }
-  .toolbar {
-    flex-wrap:wrap;
-  }
-  .toolbar span {
-    margin:0;
-  }
-  .toolbar label {
-    min-width:120px;
-  }
   article,#schemas,#runtime {
     padding:18px;
   }
@@ -451,22 +428,24 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 body.editor-connected { height:100dvh; display:flex; flex-direction:column; overflow:hidden; background:#e4e8ee; }
 .editor-connected header { padding:8px 16px; gap:12px; background:#263240; color:#f5f7fa; border:0; }
 .editor-connected header .brand { font-size:22px; color:#91b8ff; }
-.editor-connected header h1 { font-size:15px; }
-.editor-connected header p { display:none; }
 .editor-connected #status { background:#39485b; color:#f5f7fa; padding:4px 10px; }
 .editor-connected main { max-width:none; width:100%; margin:0; padding:0; flex:1; min-height:0; display:flex; flex-direction:column; }
 .editor-connected #message { margin:0; padding:5px 14px; background:#f7f8fa; border-bottom:1px solid var(--line); font-size:12px; order:1; }
 .editor-connected footer { display:none; }
 #workspace { flex:1; min-height:0; display:flex; flex-direction:column; border:0; border-radius:0; background:#d5dde6; }
-#workspace .toolbar { padding:6px 12px; align-items:center; background:#f7f8fa; gap:10px; }
-#workspace .toolbar label { flex-direction:row; align-items:center; min-width:0; }
-#workspace .toolbar span { margin-left:auto; }
-#workspace .toolbar button, #workspace .toolbar select { padding:5px 9px; }
-#window-menu { display:flex; gap:3px; flex-wrap:wrap; padding:4px 8px; background:#edf0f4; border-bottom:1px solid #ccd3dc; }
-#window-menu button { padding:5px 9px; border:1px solid transparent; border-radius:3px; font-size:12px; background:transparent; color:#455468; }
-#window-menu button[aria-pressed=true] { border-color:#c1cfdf; background:#e0e8f4; color:#244d88; }
-#window-menu button:hover { background:#fff; }
-#window-menu button:last-child { margin-left:auto; }
+#editor-menus { display:flex; flex-wrap:nowrap; padding:0; gap:3px; border:0; }
+#editor-menus details { position:relative; margin:0; color:inherit; font-size:13px; }
+#editor-menus summary { list-style:none; padding:6px 9px; border-radius:3px; }
+#editor-menus summary::-webkit-details-marker { display:none; }
+#editor-menus summary:hover, #editor-menus details[open] > summary { background:#39485b; }
+.menu-popup { position:absolute; z-index:20; top:100%; left:0; min-width:190px; max-height:calc(100dvh - 60px); overflow:auto; padding:5px; background:white; color:#202c3b; border:1px solid #bdcbd9; border-radius:4px; box-shadow:0 4px 12px #253c5035; }
+.menu-popup label, .menu-popup #lifecycle { display:block; padding:5px 9px; font-size:12px; }
+.menu-popup select { display:block; width:100%; padding:5px; margin-top:4px; }
+#editor-menus .menu-popup button { display:block; width:100%; text-align:left; white-space:nowrap; padding:5px 9px; border:1px solid transparent; border-radius:3px; background:white; color:#455468; }
+#editor-menus .menu-popup button:hover:enabled { background:#e0e8f4; }
+#window-menu button[data-view]::before { content:""; display:inline-block; width:18px; }
+#window-menu button[data-view][aria-pressed=true]::before { content:"✓"; color:#244d88; }
+#window-menu button:last-child { margin-top:4px; border-top:1px solid var(--line); }
 #dock-layout { flex:1; display:flex; min-height:0; min-width:0; padding:4px; }
 #dock-layout > .dock-split, #dock-layout > .dock-group { flex:1; }
 .dock-split { display:flex; min-height:0; min-width:0; }
@@ -501,7 +480,8 @@ body.editor-connected { height:100dvh; display:flex; flex-direction:column; over
   #dock-layout > .dock-split, #dock-layout > .dock-group, .dock-split > .dock-child { flex:auto!important; }
   .dock-divider { flex:0 0 6px; cursor:row-resize!important; }
   .dock-group > section { max-height:70vh; }
-  #window-menu button:last-child { margin-left:0; }
+  .editor-connected header { padding:8px; gap:4px; }
+  .editor-connected #status { font-size:11px; }
   .editor-connected #status { margin-left:auto; }
 }
 .list-pagination { display:flex; align-items:center; justify-content:space-between; gap:5px; margin-top:8px; color:#637083; font-size:11px; }

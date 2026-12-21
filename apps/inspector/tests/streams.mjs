@@ -1,3 +1,4 @@
+import { openWindow, instanceAction, selectWorld } from "./menus.mjs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { registerStreaming, ready } from "@framework/world-sdk/node";
@@ -77,9 +78,9 @@ export async function runStreams({ page, world, other, connect, waitText }) {
   const eof = async (id = 1) => { await channel("output", id).getByRole("button", { name: "Read next" }).click(); await page.waitForFunction(id => document.querySelector(`[data-direction="output"][data-handle="${id}"] p`).textContent.includes("EOF consumed"), String(id)); };
   const ended = () => waitText("#stream-status", "Stream scope ended: completed");
   try {
-    await page.locator("#disconnect").click();
+    await instanceAction(page, "disconnect");
     for (const w of [world, other]) { await w.installSchemas([source]); await w.refreshSchemas(); await w.declareService(base + "worker"); await w.declareService(base + "absent"); await w.attachBehaviour(w.entity(1n), base + "device"); owners.push(await registerStreaming(w, base + "worker", handler), await registerStreaming(w, base + "device", handler)); await w.lifecycle(LifecycleAction.Start); await ready(w); }
-    await connect("inspector-browser-invoke-credential-0001", false, false, false, true); await page.setViewportSize({ width: 1280, height: 1100 }); await page.locator('[data-view="invocation"]').click();
+    await connect("inspector-browser-invoke-credential-0001", false, false, false, true); await page.setViewportSize({ width: 1280, height: 1100 }); await openWindow(page, "invocation");
     await select("input"); await waitText("#invoke-origin", base + "api");
     const count = calls.length; await page.locator("#invoke-arguments").fill('[{"input":{"some":{"stream":"0"}},"label":"bad"}]'); await page.locator("#invoke-call").click(); await waitText("#invoke-status", "Input error"); assert.equal(calls.length, count);
     await start('[{"input":{"some":{"stream":"1"}},"label":"sum"}]');
@@ -87,7 +88,7 @@ export async function runStreams({ page, world, other, connect, waitText }) {
     await send('"18446744073709551615"'); await close(); await ended(); assert.equal(await page.locator("#invoke-result").textContent(), '"18446744073709551615"');
     await select("output"); await start(); await waitText("#invoke-status", "Method returned"); await waitUntil(() => progress.get(1n) === 8); assert.equal(await page.locator("#stream-log > pre").count(), 0); assert.equal(await page.locator("#invoke-cancel").isEnabled(), true);
     await read(1); await waitUntil(() => progress.get(1n) === 9);
-    await page.locator("#refresh").click(); await waitText("#message", "Schema snapshot refreshed"); assert.equal(await page.locator("#invoke-cancel").isEnabled(), true); assert.equal(await page.locator("#stream-log > pre").count(), 1, "Same-target reflection refresh preserves active streams and output");
+    await instanceAction(page, "refresh"); await waitText("#message", "Schema snapshot refreshed"); assert.equal(await page.locator("#invoke-cancel").isEnabled(), true); assert.equal(await page.locator("#stream-log > pre").count(), 1, "Same-target reflection refresh preserves active streams and output");
     for (let i = 2; i <= 20; i++) await read(i); await eof(); await ended();
     assert.deepEqual(await page.locator("#stream-log > pre").allTextContents(), Array.from({ length: 20 }, (_, i) => `Output 1\n"${i}"`));
     await select("duplex"); await start('[{"stream":"1"}]'); for (const n of [1,2,3]) await send(`"${n}"`); await close(); for (let i = 1; i <= 3; i++) await read(i); await eof(); await ended(); assert.match(await page.locator("#stream-log").textContent(), /"6"/);
@@ -116,10 +117,10 @@ export async function runStreams({ page, world, other, connect, waitText }) {
     await world.lifecycle(LifecycleAction.Start); await ready(world);
     // Cancel a pending read and fence all stream controls/results on selection, world and reconnect.
     await select("idle"); await start(); await channel("output").getByRole("button", { name: "Read next" }).click(); await waitText("#stream-channels", "Waiting for peer"); await page.locator("#invoke-method").selectOption("progress"); assert.equal(await page.locator("#invoke-streams").isVisible(), false);
-    await select("output"); await start(); await page.locator("#world").selectOption("2"); await select("output"); await start(); await waitText("#invoke-status", "Method returned"); assert.equal(await page.locator("#stream-log > pre").count(), 0); await read(1); assert.equal(await page.locator("#stream-log > pre").count(), 1);
+    await select("output"); await start(); await selectWorld(page, "2"); await select("output"); await start(); await waitText("#invoke-status", "Method returned"); assert.equal(await page.locator("#stream-log > pre").count(), 0); await read(1); assert.equal(await page.locator("#stream-log > pre").count(), 1);
     await page.screenshot({ path: fileURLToPath(new URL("../artifacts/streams.png", import.meta.url)), fullPage: true }); await page.setViewportSize({ width: 360, height: 800 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true); await page.screenshot({ path: fileURLToPath(new URL("../artifacts/streams-mobile.png", import.meta.url)), fullPage: true });
-    await page.locator("#disconnect").click(); const beforeReconnect = calls.length; await connect("inspector-browser-invoke-credential-0001", false, false, false, true); await select("output"); assert.equal(await page.locator("#invoke-streams").isVisible(), false); assert.equal(calls.length, beforeReconnect);
-    await page.locator("#disconnect").click(); await connect("inspector-browser-invoke-credential-0001", true); await select("output"); assert.equal(await page.locator("#invoke-call").isEnabled(), false);
+    await instanceAction(page, "disconnect"); const beforeReconnect = calls.length; await connect("inspector-browser-invoke-credential-0001", false, false, false, true); await select("output"); assert.equal(await page.locator("#invoke-streams").isVisible(), false); assert.equal(calls.length, beforeReconnect);
+    await instanceAction(page, "disconnect"); await connect("inspector-browser-invoke-credential-0001", true); await select("output"); assert.equal(await page.locator("#invoke-call").isEnabled(), false);
     assert.deepEqual(failures, []); console.log("Streams: reflected input/output/duplex/nested handles, manual pulls/backpressure, lossless items, EOF/failure, permissions, deadlines/cancel and stale contexts passed.");
   } catch (error) { console.error("Stream UI:", await page.locator("#invoke-status").textContent(), await page.locator("#stream-status").textContent(), await page.locator("#stream-channels").textContent(), failures); throw error; }
   finally { for (const owner of owners) await owner.unregister(); await world.lifecycle(LifecycleAction.Stop); await other.lifecycle(LifecycleAction.Stop); await Promise.all(tasks); }

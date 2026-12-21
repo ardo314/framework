@@ -72,7 +72,27 @@ function connectionOptions(locked: boolean): void { readOnly.disabled = locked; 
 function disconnect(): void { clearWorld(); client?.close(); client = undefined; worlds.replaceChildren(); renderWorlds(); showEditor(false); connectionOptions(false); el("status").textContent = "Disconnected"; el<HTMLButtonElement>("disconnect").disabled = true; el<HTMLButtonElement>("connect").disabled = false; message("Disconnected. Connect again to obtain fresh state."); }
 function showEditor(connected: boolean): void {
   el("workspace").hidden = !connected; el("connection").hidden = connected; document.body.classList.toggle("editor-connected", connected);
+  el("inspector-title").hidden = connected; el("editor-menus").hidden = !connected;
+  if (!connected) closeMenus();
 }
+function closeMenus(focus = false): void {
+  for (const menu of document.querySelectorAll<HTMLDetailsElement>("#editor-menus details[open]")) {
+    menu.open = false;
+    if (focus) menu.querySelector("summary")?.focus();
+  }
+}
+el("editor-menus").addEventListener("click", event => {
+  if (event.target instanceof HTMLButtonElement && !event.target.disabled) closeMenus(true);
+});
+el("editor-menus").addEventListener("change", event => {
+  if (event.target === worlds) closeMenus(true);
+});
+document.addEventListener("pointerdown", event => {
+  if (event.target instanceof Node && !el("editor-menus").contains(event.target)) closeMenus();
+});
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape" && document.querySelector("#editor-menus details[open]")) closeMenus(true);
+});
 function invalidateConnection(error: unknown): void { disconnect(); el("status").textContent = "Continuity lost"; fail(error); }
 const worldList = new PagedList(el<HTMLInputElement>("world-filter"), el("world-list"), (option: HTMLOptionElement, match) => option.textContent?.toLowerCase().includes(match) ?? false, option => {
   const button = document.createElement("button"); button.textContent = option.textContent; button.setAttribute("aria-current", String(option.value === worlds.value));
