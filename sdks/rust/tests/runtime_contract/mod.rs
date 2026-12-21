@@ -13,6 +13,93 @@ const CAPS: &[Capability] = &[
     Capability::Lifecycle,
     Capability::Invoke,
 ];
+
+#[tokio::test]
+async fn metadata_pages_cross_snapshot_limit_and_observe_current_range() {
+    use framework_sdk::{BrowseKind, BrowseRequest, Diagnostic};
+    let mut runtime = runtime::Runtime::start(
+        &[SOURCE],
+        2,
+        vec![runtime::grant(TOKEN, "native", &[1, 2], CAPS)],
+        serde_json::json!({"max_query_results": 4}),
+    )
+    .await
+    .unwrap();
+    let (client, mut diagnostics) = Client::connect(&runtime.url, TOKEN, CAPS, Default::default())
+        .await
+        .unwrap();
+    let world = client.world(1).await.unwrap();
+    let other = client.world(2).await.unwrap();
+    let mut entities = Vec::new();
+    for _ in 0..12 {
+        entities.push(world.create_entity().await.unwrap());
+    }
+    let mut request = BrowseRequest::new(BrowseKind::Entity);
+    let first = world.browse(&request).await.unwrap();
+    assert_eq!(first.rows.len(), 4);
+    request.after = first.next.clone();
+    world.delete_entity(entities[0]).await.unwrap();
+    let second = world.browse(&request).await.unwrap();
+    assert_eq!(
+        second.rows.iter().map(|r| r.key.id).collect::<Vec<_>>(),
+        vec![5, 6, 7, 8]
+    );
+    request.after = second.next;
+    assert_eq!(world.browse(&request).await.unwrap().rows.len(), 4);
+    assert!(
+        other
+            .browse(&BrowseRequest::new(BrowseKind::Entity))
+            .await
+            .unwrap()
+            .rows
+            .is_empty()
+    );
+    let mut attached = BrowseRequest::new(BrowseKind::Component);
+    attached.entity = Some(entities[1]);
+    assert!(other.browse(&attached).await.is_err());
+    let mut feed = world.subscribe_browse(&attached).await.unwrap();
+    assert!(feed.current().unwrap().rows.is_empty());
+    world
+        .set_dynamic(
+            entities[1],
+            &format!("{PREFIX}counter"),
+            &Value::Record(std::collections::BTreeMap::from([(
+                "value".into(),
+                Value::U64(u64::MAX),
+            )])),
+            None,
+        )
+        .await
+        .unwrap();
+    let updated = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(Diagnostic::Notification(note)) = diagnostics.recv().await {
+                if let Some(page) = feed.decode(&note).unwrap() {
+                    break page.clone();
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(updated.rows[0].key.type_id, format!("{PREFIX}counter"));
+    world.delete_entity(entities[1]).await.unwrap();
+    let deleted = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        loop {
+            if let Some(Diagnostic::Notification(note)) = diagnostics.recv().await {
+                if let Some(page) = feed.decode(&note).unwrap() {
+                    break page.clone();
+                }
+            }
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!deleted.exists);
+    feed.unsubscribe().await.unwrap();
+    client.close().await;
+    runtime.stop().await.unwrap();
+}
 async fn raw(
     world: &RemoteWorld,
     operation: u16,

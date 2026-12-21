@@ -87,7 +87,7 @@ pub(super) struct Lifecycle {
     state: WorldState,
     sequence: u64,
     last_stop: u64,
-    plugins: BTreeMap<ExecutionConnection, PluginLifecycleStatus>,
+    pub(super) plugins: BTreeMap<ExecutionConnection, PluginLifecycleStatus>,
 }
 
 impl Lifecycle {

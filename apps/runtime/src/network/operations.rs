@@ -281,9 +281,12 @@ fn execute(
     request: &Envelope,
 ) -> Result<(ValueType, Value), ProtocolError> {
     let capability = match request.operation {
-        op::SCHEMAS | op::SCHEMA_SOURCES | op::GET_COMPONENT | op::QUERY | op::INSTANCES => {
-            Some(Capability::Read)
-        }
+        op::SCHEMAS
+        | op::SCHEMA_SOURCES
+        | op::GET_COMPONENT
+        | op::QUERY
+        | op::INSTANCES
+        | op::BROWSE => Some(Capability::Read),
         op::INSTALL => Some(Capability::InstallSchema),
         op::REGISTER | op::REGISTER_CHECKED | op::UNREGISTER | op::REPORT_LIFECYCLE => {
             Some(Capability::Execute)
@@ -545,6 +548,10 @@ fn execute(
         }
         op::QUERY => query(protocol, config, world, request),
         op::INSTANCES => instances(protocol, config, world, request),
+        op::BROWSE => {
+            let browse = super::browse::Browse::decode(protocol, &request.body)?;
+            Ok((super::browse::page_type(), browse.page(config, world)?))
+        }
         op::ATTACH_BEHAVIOUR | op::DETACH_BEHAVIOUR => {
             let mut values = body(protocol, request, vec![primitive("u64"), text()])?;
             let entity = entity(world, u64v(&mut values)?)?;

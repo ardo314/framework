@@ -172,7 +172,7 @@ impl Inner {
             self.close_now();
         }
     }
-    fn close_now(&self) {
+    pub(crate) fn close_now(&self) {
         if !self.closed.swap(true, Ordering::AcqRel) {
             let peer = self.peer.clone();
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {

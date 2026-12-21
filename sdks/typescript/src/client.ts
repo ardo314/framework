@@ -7,6 +7,8 @@ import { Entity, Scope, ValueCodec } from "./values.js";
 import { array, bytes, check, MAX_ID, uint } from "./protocol.js";
 import { queryPlan, queryResult, relationshipResult } from "./queries.js";
 import type { Projection, Query, QueryResult, Relationship } from "./queries.js";
+import { browsePlan, browseResult } from "./browse.js";
+import type { BrowseRequest, BrowsePage } from "./browse.js";
 import { componentType } from "./bindings.js";
 import type { ComponentBinding, ComponentType } from "./bindings.js";
 import { instanceResult, LifecycleAction, lifecycleFields, lifecycleResult } from "./world-state.js";
@@ -17,7 +19,7 @@ import { attachSession, sessionFor } from "./session-control.js";
 import type { ExecutionDriver, ReplyValidator, SessionControl } from "./session-control.js";
 import { Callable } from "./invocation.js";
 import { Observations } from "./subscriptions.js";
-import type { InstanceSubscription, LifecycleObservation, QuerySubscription } from "./subscriptions.js";
+import type { BrowseSubscription, InstanceSubscription, LifecycleObservation, QuerySubscription } from "./subscriptions.js";
 import { Blobs } from "./blobs.js";
 import { Streams } from "./streams.js";
 import { BULK, HTTP_PROFILE, Transfers } from "./transfers.js";
@@ -299,7 +301,7 @@ export class Client {
     if (kind === 3n) {
       check(this.#ready && id === 0n && world !== null && this.#handles.includes(world));
       if (operation === 100) { lifecycleFields(body); this.#observations.broadcast(world, body); return; }
-      if (operation >= 102 && operation <= 105) { this.#observations.notify(world, operation, body); return; }
+      if (operation >= 102 && operation <= 105 || operation === 112) { this.#observations.notify(world, operation, body); return; }
       if (operation >= 106 && operation <= 111) { this.#streams.notify(world, operation, body); return; }
       check(operation === 101 && this.#execution); this.#execution.cancel(world, body); return;
     }
@@ -374,6 +376,12 @@ export class World {
     return sessionFor(this).observations.query(this, query, options);
   }
   subscribeInstances(options?: RequestOptions): Promise<InstanceSubscription> { return sessionFor(this).observations.instances(this, options); }
+  subscribeBrowse(request: BrowseRequest, options?: RequestOptions): Promise<BrowseSubscription> { return sessionFor(this).observations.browse(this, request, options); }
+  async browse(request: BrowseRequest, options?: RequestOptions): Promise<BrowsePage> {
+    const codec = this.codec, plan = browsePlan(codec, request); let result: BrowsePage | undefined;
+    await this.#request(37, plan.body, options, body => { result = browseResult(codec, plan, body); });
+    check(result); return result;
+  }
   entity(id: bigint): Entity { return new Entity(this.scope, id); }
   #entity(entity: Entity): bigint {
     if (!(entity instanceof Entity) || entity.scope !== this.scope) throw new ValueError("entity belongs to a different world/session");

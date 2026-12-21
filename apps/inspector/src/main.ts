@@ -12,6 +12,7 @@ import type { DefinitionDrag } from "./catalog-ui.js";
 import { AttachmentsPanel } from "./attachments-ui.js";
 import { PagedList } from "./paged-list.js";
 import { FieldEditor } from "./field-editor.js";
+import { BrowsePager } from "./browse-pager.js";
 
 function el<T extends HTMLElement>(id: string): T { const node = document.getElementById(id); if (!node) throw new Error(`Missing UI element: ${id}`); return node as T; }
 const endpoint = el<HTMLInputElement>("endpoint"), credential = el<HTMLInputElement>("credential"), readOnly = el<HTMLInputElement>("readonly");
@@ -21,9 +22,9 @@ const allowInstall = el<HTMLInputElement>("allow-install");
 const allowLifecycle = el<HTMLInputElement>("allow-lifecycle");
 const allowInvoke = el<HTMLInputElement>("allow-invoke");
 const createEntity = el<HTMLButtonElement>("entity-create"), deleteEntity = el<HTMLButtonElement>("entity-delete"), removeComponent = el<HTMLButtonElement>("component-remove");
-const schemaPanel = new SchemaPanel(current => { if (current === world) { const generation = epoch; renderSchemas(current); void observeInstances(current, generation).catch(error => { if (generation === epoch && current === world) fail(error); }); } });
+const schemaPanel = new SchemaPanel(current => { if (current === world) { renderSchemas(current); void refreshMetadata(); } });
 const relationshipPanel = new RelationshipPanel(subscribe, error => { invalidateConnection(error); });
-const runtimePanel = new RuntimePanel();
+const runtimePanel = new RuntimePanel(invalidateConnection);
 const invocationPanel = new InvocationPanel();
 const eventPanel = new EventPanel(subscribe);
 const dock = new DockWorkspace(el("dock-layout"), el("dock-parking"), el("window-menu"), [
@@ -33,8 +34,9 @@ const dock = new DockWorkspace(el("dock-layout"), el("dock-parking"), el("window
   { id: "schemas", title: "Schema Packages" }, { id: "runtime", title: "Runtime" },
   { id: "invocation", title: "Invoke" }, { id: "events", title: "Events" },
 ]);
-const catalog = new CatalogPanel(() => dock.open("schema-inspector"), packageId => { dock.open("schemas"); void schemaPanel.selectPackage(packageId); }, callableActions);
-const attachments = new AttachmentsPanel({ inspect: type => catalog.inspect(type), editComponent, removeComponent: removeAttachedComponent, mutateBehaviour, callableActions });
+const catalog = new CatalogPanel(() => dock.open("schema-inspector"), packageId => { dock.open("schemas"); void schemaPanel.selectPackage(packageId); }, callableActions, invalidateConnection);
+const attachments = new AttachmentsPanel({ inspect: type => catalog.inspect(type), editComponent, removeComponent: removeAttachedComponent, mutateBehaviour, callableActions,
+  missing: id => { if (entityId === id) { clearSelection(); renderEntities(); } }, failed: invalidateConnection });
 const fieldEditor = new FieldEditor(el("field-editor"), el("field-status"), editor, () => { draftStatus(); controls(); });
 editor.maxLength = TEXT_LIMIT;
 let client: Client | undefined, world: World | undefined, epoch = 0, selection = 0, entityId: bigint | undefined;
@@ -43,7 +45,6 @@ let creating = false;
 let worldRequest: AbortController | undefined, componentRequest: AbortController | undefined;
 type Feed = { close(): Promise<boolean> };
 let feeds: Feed[] = [], selectedFeed: Feed | undefined;
-let instanceFeed: Feed | undefined, instanceGeneration = 0;
 let subscriptions: Promise<void> = Promise.resolve();
 // Abandoning a subscription handshake closes the SDK session: its server-side ID
 // must be received before it can be safely unsubscribed. Drain stale handshakes,
@@ -70,7 +71,7 @@ function controls(): void {
 }
 function closeFeed(feed: Feed | undefined): void { if (feed) void feed.close().catch(() => {}); }
 function clearSelection(): void { selection++; componentRequest?.abort(); componentRequest = undefined; closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; entityId = undefined; attachments.select(undefined); busy = false; editor.value = ""; fieldEditor.bind(); component.disabled = true; el("entity-title").textContent = "Select an entity"; el("edit-status").textContent = ""; el("fields").textContent = ""; el("presence").textContent = "Choose an entity and component to inspect its fields."; controls(); }
-function clearWorld(): void { epoch++; instanceGeneration++; closeFeed(instanceFeed); instanceFeed = undefined; worldRequest?.abort(); worldRequest = undefined; creating = false; world = undefined; clearSelection(); entityIds = []; renderEntities(); feeds.forEach(closeFeed); feeds = []; schemaPanel.bind(undefined, false); relationshipPanel.bind(undefined, false); runtimePanel.bind(undefined, false, false); invocationPanel.bind(undefined, false); eventPanel.bind(undefined); catalog.bind(undefined); attachments.bind(undefined, false); el("schema-list").replaceChildren(); }
+function clearWorld(): void { epoch++; worldRequest?.abort(); worldRequest = undefined; creating = false; world = undefined; clearSelection(); void entityPager.bind(undefined); feeds.forEach(closeFeed); feeds = []; schemaPanel.bind(undefined, false); relationshipPanel.bind(undefined, false); void runtimePanel.bind(undefined, false, false); invocationPanel.bind(undefined, false); eventPanel.bind(undefined); void catalog.bind(undefined); attachments.bind(undefined, false); el("schema-list").replaceChildren(); }
 function connectionOptions(locked: boolean): void { readOnly.disabled = locked; allowInstall.disabled = allowLifecycle.disabled = allowInvoke.disabled = locked || readOnly.checked; }
 function disconnect(): void { clearWorld(); client?.close(); client = undefined; worlds.replaceChildren(); renderWorlds(); showEditor(false); connectionOptions(false); el("status").textContent = "Disconnected"; el<HTMLButtonElement>("disconnect").disabled = true; el<HTMLButtonElement>("connect").disabled = false; message("Disconnected. Connect again to obtain fresh state."); }
 function showEditor(connected: boolean): void {
@@ -106,13 +107,21 @@ async function consume<T>(feed: AsyncIterable<T> & Feed, valid: () => boolean, u
   try { for await (const value of feed) { if (!valid()) break; update(value); } if (valid()) throw new Error("Live observation ended. Reconnect for fresh state."); }
   catch (error) { if (valid()) { invalidateConnection(error); } }
 }
-const entityList = new PagedList(filter, el("entity-list"), (id: bigint, match) => id.toString().includes(match), id => {
+function entityRow(id: bigint): HTMLElement {
   const button = document.createElement("button"); button.textContent = `Entity ${id}`; button.setAttribute("aria-current", String(id === entityId));
   button.onclick = () => selectEntity(id);
   acceptDefinitionDrop(button, dragged => canWrite && (dragged.kind === "component" || dragged.kind === "behaviour"), dragged => { selectEntity(id); attachDefinition(dragged); });
   return button;
-}, "No matching entities.");
-function renderEntities(): void { el("entity-count").textContent = `${entityIds.length} entities \u00b7 live`; entityList.set(entityIds); }
+}
+const entityPager = new BrowsePager(el("entity-list"), "entity", filter, page => {
+  entityIds = page?.rows.map(row => row.id) ?? []; renderEntities();
+  relationshipPanel.entities(entityIds); runtimePanel.entities(entityIds); invocationPanel.entities(entityIds); eventPanel.entities(entityIds);
+}, invalidateConnection);
+function renderEntities(): void {
+  el("entity-count").textContent = `${entityIds.length} entities on current page ? live`;
+  const list = el("entity-list"); list.replaceChildren(...entityIds.map(entityRow));
+  if (!entityIds.length) list.textContent = "No matching entities.";
+}
 function selectEntity(id: bigint): void {
   entityId = id; attachments.select(id); renderEntities(); dock.open("entity-inspector");
   el("entity-title").textContent = `Entity ${id}`; component.disabled = !component.options.length;
@@ -141,7 +150,7 @@ async function removeAttachedComponent(type: string): Promise<void> {
     const entity = current.entity(id), read = await current.getComponent(entity, type);
     if (generation !== epoch || id !== entityId || current !== world) return;
     await current.removeComponent(entity, type, read.revision);
-    if (generation === epoch && id === entityId) { message("Component removed."); void attachments.refresh(); }
+    if (generation === epoch && id === entityId) { message("Component removed."); }
   } catch (error) { if (generation === epoch && id === entityId) fail(error); }
 }
 async function mutateBehaviour(type: string, remove: boolean): Promise<void> {
@@ -226,29 +235,17 @@ async function chooseWorld(): Promise<void> {
   const request = new AbortController(); worldRequest = request;
   try {
     const current = await session.world(BigInt(worlds.value), { signal: request.signal }); if (generation !== epoch || session !== client) return;
-    world = current; catalog.bind(current); attachments.bind(current, canWrite); renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema)); relationshipPanel.bind(current, canWrite); runtimePanel.bind(current, canWrite, session.capabilities.includes(Capability.Lifecycle)); invocationPanel.bind(current, session.capabilities.includes(Capability.Invoke)); eventPanel.bind(current); controls();
+    world = current; const catalogReady = catalog.bind(current); attachments.bind(current, canWrite); renderSchemas(current); schemaPanel.bind(current, session.capabilities.includes(Capability.InstallSchema)); relationshipPanel.bind(current, canWrite); const runtimeReady = runtimePanel.bind(current, canWrite, session.capabilities.includes(Capability.Lifecycle)); invocationPanel.bind(current, session.capabilities.includes(Capability.Invoke)); eventPanel.bind(current); controls();
     const valid = (): boolean => generation === epoch && current === world;
-    const entities = await subscribe(valid, () => current.subscribeQuery()); if (!valid() || !entities) { closeFeed(entities); return; } feeds.push(entities);
-    const updateEntities = (): void => { entityIds = entities.current?.rows.map(r => r.entity.id) ?? []; if (entityId !== undefined && !entityIds.includes(entityId)) clearSelection(); renderEntities(); relationshipPanel.entities(entityIds); runtimePanel.entities(entityIds); invocationPanel.entities(entityIds); eventPanel.entities(entityIds); };
-    updateEntities(); void consume(entities, valid, updateEntities);
+    const entitiesReady = entityPager.bind(current);
     const lifecycle = current.observeLifecycle(); feeds.push(lifecycle);
     const showLifecycle = (status: LifecycleStatus): void => runtimePanel.status(status);
     void consume(lifecycle, valid, showLifecycle);
     const status = await current.lifecycle(LifecycleAction.Inspect, { signal: request.signal }); if (!valid()) return; showLifecycle(lifecycle.current ?? status);
-    await observeInstances(current, generation); if (valid()) message("Connected. Choose an entity, browse schemas or inspect runtime availability.");
+    await Promise.all([entitiesReady, catalogReady, runtimeReady]); if (valid()) message("Connected. Choose an entity, browse schemas or inspect runtime availability.");
   } catch (error) { if (generation === epoch) { clearWorld(); fail(error); } }
 }
-async function observeInstances(current: World, generation: number): Promise<void> {
-  const serial = ++instanceGeneration, previous = instanceFeed; instanceFeed = undefined;
-  const valid = (): boolean => generation === epoch && current === world && serial === instanceGeneration;
-  try {
-    // A feed's reflection snapshot is immutable. Fence it before observing new types.
-    if (previous) await previous.close(); if (!valid()) return;
-    const instances = await subscribe(valid, () => current.subscribeInstances()); if (!valid() || !instances) { closeFeed(instances); return; } instanceFeed = instances;
-    const show = (): void => { runtimePanel.instances(instances.current); catalog.instances(instances.current); attachments.instances(instances.current); el("instances").textContent = JSON.stringify(instances.current, (key, value: unknown) => key === "scope" ? undefined : key === "availability" ? (value === 2 ? "Available" : "Unavailable") : key === "status" ? ["Pending", "Ready", "Failed"][Number(value)] : typeof value === "bigint" ? value.toString() : value, 2); };
-    show(); void consume(instances, valid, show);
-  } catch (error) { if (valid()) { invalidateConnection(error); } throw error; }
-}
+async function refreshMetadata(): Promise<void> { await Promise.all([catalog.refresh(), runtimePanel.refresh(), attachments.refresh()]); }
 el<HTMLFormElement>("connect-form").onsubmit = async event => {
   event.preventDefault(); disconnect(); const token = credential.value; credential.value = ""; const generation = epoch;
   el<HTMLButtonElement>("connect").disabled = true; connectionOptions(true); message("Connecting…");
@@ -273,8 +270,7 @@ createEntity.onclick = async () => {
   creating = true; controls();
   try {
     const entity = await current.createEntity(); if (generation !== epoch || world !== current) return;
-    if (!entityIds.includes(entity.id)) { entityIds.push(entity.id); entityIds.sort((a, b) => a < b ? -1 : a > b ? 1 : 0); }
-    if (selection === selected) { filter.value = ""; selectEntity(entity.id); }
+    if (selection === selected) { if (filter.value) { filter.value = ""; filter.dispatchEvent(new Event("input")); } selectEntity(entity.id); }
     else renderEntities();
     message(`Created entity ${entity.id} in world ${current.scope.world}.`);
   } catch (error) { if (generation === epoch) fail(error); }
@@ -302,7 +298,7 @@ removeComponent.onclick = async () => {
   busy = true; controls();
   try {
     const removed = await current.removeComponent(current.entity(id), typeId, read.revision);
-    if (generation === epoch && selected === selection) { message(removed ? "Component removed." : "Component already absent."); void attachments.refresh(); await loadComponent(); }
+    if (generation === epoch && selected === selection) { message(removed ? "Component removed." : "Component already absent."); await loadComponent(); }
   } catch (error) { if (generation === epoch && selected === selection) { fail(error); el("edit-status").textContent = "Removal failed or is unconfirmed. Draft preserved; reload before retrying."; } }
   finally { if (generation === epoch && selected === selection) { busy = false; controls(); } }
 };
@@ -313,12 +309,12 @@ save.onclick = async () => {
   if (!current || id === undefined || !read || !canWrite || busy || fieldEditor.invalid) return;
   busy = true; controls();
   try { await current.setComponent(current.entity(id), typeId, parseComponent(current, typeId, editor.value), read.revision);
-    if (epoch === generation && selection === selected) { message("Component saved."); void attachments.refresh(); await loadComponent(); }
+    if (epoch === generation && selection === selected) { message("Component saved."); await loadComponent(); }
   } catch (error) { if (epoch === generation && selection === selected) { fail(error); el("edit-status").textContent = "Save failed. Draft preserved; reload to read the current revision."; } }
   finally { if (epoch === generation && selection === selected) { busy = false; controls(); } }
 };
 el("refresh").onclick = async () => { const current = world, generation = epoch; if (!current) return;
-  try { await current.refreshSchemas(); if (generation !== epoch) return; renderSchemas(current); await observeInstances(current, generation); if (generation === epoch) message("Schema snapshot refreshed. Component drafts are preserved."); }
+  try { await current.refreshSchemas(); if (generation !== epoch) return; renderSchemas(current); await refreshMetadata(); if (generation === epoch) message("Schema snapshot refreshed. Component drafts are preserved."); }
   catch (error) { if (generation === epoch) fail(error); }
 };
 window.addEventListener("pagehide", disconnect);

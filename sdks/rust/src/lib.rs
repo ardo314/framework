@@ -14,7 +14,9 @@ pub use data::{
 };
 pub(crate) use data::{World, WorldLimits};
 pub use schema::{SchemaRow, SchemaSource, ValueType};
+mod browse;
 mod client;
+pub use browse::{BrowseKey, BrowseKind, BrowsePage, BrowseRequest, BrowseRow, BrowseSubscription};
 mod events;
 mod plugin;
 pub use events::{EventSubscription, Notification, SubscriptionId};

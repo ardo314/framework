@@ -13,6 +13,23 @@ of the core. Rust SDK applications do not need the runtime or schema compiler.
 Integration tests in `sdks/rust/tests` launch the standalone runtime executable.
 See [SDK integration](sdk-integration.md) for build and test commands.
 
+## Metadata pages
+
+`RemoteWorld::browse` takes a `BrowseRequest::new(BrowseKind::Entity)` (default
+limit 100). Specify `search`, `limit` and the previous page's `next` key as `after`
+to traverse metadata in increasing key order. Components require a world-bound
+entity, behaviours may restrict to one, and service, system and report browsing
+use world-wide metadata ranges. Each read is consistent. Restart a traversal to
+see insertions behind the cursor. A short or empty page may have a continuation.
+
+`RemoteWorld::subscribe_browse` returns a `BrowseSubscription` with its initial
+`current()` page. Pass `Diagnostic::Notification` values from the client's
+diagnostic receiver to `decode`. A matching update replaces the current page and
+sequence. Explicitly `unsubscribe().await` before discarding the subscription.
+The SDK invalidates its current page on disconnect, sequence gap or matching
+subscription termination. Abandoning an uncertain subscription acknowledgement
+ends the client session. See [the wire contract](protocol.md#bounded-metadata-browsing).
+
 ## Generated native plugins
 
 For imperative initialization, connect using `PluginClient::connect` with
