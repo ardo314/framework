@@ -50,6 +50,15 @@ export class EventPanel {
   bind(world: World | undefined): void {
     this.#reset(); this.#world = world; this.#draft.reset(); this.#target.replaceChildren(); node("event-entities").replaceChildren(); this.schemas();
   }
+  selectTarget(world: World, type: string, entity?: bigint): boolean {
+    if (world !== this.#world || ![...this.#target.options].some(option => option.value === type)) return false;
+    const changed = this.#target.value !== type;
+    const entityChanged = entity !== undefined && this.#entity.value !== entity.toString();
+    if (entity !== undefined) this.#draft.select(entity);
+    if (changed) { this.#target.value = type; this.#discover(); }
+    else if (entityChanged) { this.#reset(); this.#controls(); }
+    return true;
+  }
   entities(ids: readonly bigint[]): void {
     const list = node("event-entities"); list.replaceChildren();
     for (const id of ids) { const option = document.createElement("option"); option.value = id.toString(); list.append(option); }

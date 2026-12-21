@@ -62,11 +62,20 @@ Select an entity to see its attached components and behaviours. Behaviour attach
 follow the live instance observation. Component attachment discovery uses bounded
 concurrent presence-only queries against the selected entity; it refreshes on
 selection, local edits, schema refresh and the explicit Refresh button. To edit a
-component, select its attachment row. Add Component opens a searchable picker;
-initialize the selected type by entering its schema-directed JSON and saving with
+component, expand its attachment row. The selected component's fields are editable
+using controls for strings, integers, booleans, enum cases and lossless JSON for complex
+values. Field edits update the same JSON draft used by Save component; invalid field
+input blocks saving until corrected. The JSON editor supports all existing value notation.
+Only one component section is expanded at a time; collapse preserves its draft, and
+selecting another component loads its revision and value. Add Component opens a searchable picker;
+initialize the selected type by entering field values or lossless JSON and saving with
 the absent component revision. Add Behaviour attaches the selected type directly.
-Attachment row action menus offer Inspect Schema and Remove. Removal preserves the
-runtime's revision checks and implementation registration constraints.
+Attachment row action menus offer Inspect Schema and Remove. Behaviour and service
+instance menus also open Invoke and Events with the instance's exact target selected
+(including the entity for behaviours). Invocation requires the Invoke capability;
+the existing explicit call and subscribe buttons start the operations. In Schema Inspector,
+named value and typed reference IDs link directly to their reflected definitions.
+Removal preserves the runtime's revision checks and implementation registration constraints.
 
 Definitions lists installed component, behaviour, service and system definitions.
 Inspect Schema opens the schema inspector from a definition or instance row. It

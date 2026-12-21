@@ -38,11 +38,13 @@ export class CatalogPanel {
   #systems: PagedList<SingletonInstance>;
   #definitions: PagedList<Declaration>;
   #kind = element<HTMLSelectElement>("definition-kind");
-  constructor(private openSchemaWindow: () => void, private openPackageSource: (id: string) => void) {
+  constructor(private openSchemaWindow: () => void, private openPackageSource: (id: string) => void,
+    private callableActions: (world: World, type: string) => readonly { label: string; run: () => void; disabled?: boolean }[]) {
     const match = (instance: SingletonInstance, filter: string): boolean => instance.typeId.toLowerCase().includes(filter);
     const instanceRow = (instance: SingletonInstance): HTMLElement => {
       const row = labelRow(instance.typeId, instance.availability === Availability.Available ? "Available" : "Unavailable");
-      contextActions(row, [{ label: "Inspect Schema", run: () => this.inspect(instance.typeId) }]); return row;
+      const world = this.#world;
+      contextActions(row, [{ label: "Inspect Schema", run: () => this.inspect(instance.typeId) }, ...(world && world.schemas.declaration(instance.typeId).kind === "service" ? this.callableActions(world, instance.typeId) : [])]); return row;
     };
     this.#systems = new PagedList(element("system-filter"), element("system-list"), match, instanceRow, "No matching systems.");
     this.#services = new PagedList(element("service-filter"), element("service-list"), match, instanceRow, "No matching services.");
@@ -98,6 +100,26 @@ export class CatalogPanel {
       }
     };
     inherited(declaration.implements);
-    details.textContent = JSON.stringify({ members: declaration.members, inherited: [...seen].map(contract => ({ id: contract, members: world.schemas.declaration(contract).members })) }, null, 2);
+    const reflected = { members: declaration.members, inherited: [...seen].map(contract => ({ id: contract, members: world.schemas.declaration(contract).members })) };
+    // Reflection contains exact declaration IDs for named values and typed references.
+    const references = new Set<string>();
+    const todo: unknown[] = [reflected];
+    while (todo.length) {
+      const value = todo.pop();
+      if (!value || typeof value !== "object") continue;
+      const item = value as Record<string, unknown>;
+      if ((item.kind === "named" || item.kind === "behaviour-ref" || item.kind === "service-ref") && typeof item.value === "string") references.add(item.value);
+      else todo.push(...Object.values(item));
+    }
+    const sourceText = JSON.stringify(reflected, null, 2);
+    let offset = 0;
+    for (const match of sourceText.matchAll(/"(?:[^"\\]|\\.)*"/g)) {
+      const target = match[0].slice(1, -1);
+      if (!references.has(target)) continue;
+      const link = document.createElement("button"); link.type = "button"; link.className = "schema-reference"; link.textContent = match[0]; link.onclick = () => { if (this.#world === world) this.inspect(target); };
+      details.append(document.createTextNode(sourceText.slice(offset, match.index)), link);
+      offset = match.index + match[0].length;
+    }
+    details.append(document.createTextNode(sourceText.slice(offset)));
   }
 }

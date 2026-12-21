@@ -108,7 +108,11 @@
 <label>Component type<select id="component" disabled>
 </select>
 </label>
+<div id="component-editor-home">
+<div id="component-editor">
 <p id="presence" class="hint">Choose an entity and component to inspect its fields.</p>
+<div id="field-editor"></div>
+<p id="field-status" role="status" class="hint"></p>
 <details>
 <summary>Field schema & editor notation</summary>
 <p>64-bit integers and entity IDs: quoted decimal strings. Bytes and blob keys: lowercase hex. Options: null or {"some": value}. Results: {"ok": value} or {"error": value}. Variants: {"case": name, "value": payload}. Named values use their underlying shape.</p>
@@ -124,6 +128,8 @@
 <button id="component-remove" class="danger" disabled>Remove component</button>
 <span id="edit-status" role="status">
 </span>
+</div>
+</div>
 </div>
 </section>
 <section id="schemas" hidden>

@@ -73,6 +73,17 @@ export async function runInvocation({ page, world, other, url, connect, waitText
     }, { url, token, type: base + "worker" }); assert.equal(denial, "forbidden");
     await instanceAction(page, "disconnect"); await connect(token, false, false, false, true); await invokeView(); await select("worker", "echo");
     assert.equal(await page.locator("#allow-invoke").isEnabled(), false);
+    await select("absent", "identity");
+    await openWindow(page, "services");
+    const serviceRow = page.locator("#service-list .catalog-row").filter({ hasText: base + "worker" });
+    await serviceRow.click({ button: "right" }); await serviceRow.getByRole("button", { name: "Invoke Method", exact: true }).click();
+    assert.equal(await page.locator("#invoke-target").inputValue(), base + "worker"); assert.equal(calls.length, 0);
+    await select("device", "identity"); await page.locator("#invoke-entity").fill("99");
+    await openWindow(page, "entities"); await page.getByRole("button", { name: "Entity 1", exact: true }).click();
+    const behaviourRow = page.locator(`#attached-behaviours [data-type="${base}device"]`);
+    await behaviourRow.click({ button: "right" }); await behaviourRow.getByRole("button", { name: "Invoke Method", exact: true }).click();
+    assert.equal(await page.locator("#invoke-target").inputValue(), base + "device"); assert.equal(await page.locator("#invoke-entity").inputValue(), "1"); assert.equal(calls.length, 0);
+    await select("worker", "echo");
     const payload = { count: "18446744073709551615", owner: "1", optional: { some: null }, bytes: "00ff", number: "-0" };
     await input.fill(JSON.stringify([payload])); await instanceAction(page, "refresh"); await waitText("#message", "Schema snapshot refreshed"); assert.equal(await input.inputValue(), JSON.stringify([payload]));
     await outcome("Completed · finite result", JSON.stringify([payload])); assert.deepEqual(JSON.parse(await page.locator("#invoke-result").textContent()), payload);

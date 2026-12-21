@@ -71,6 +71,15 @@ export class InvocationPanel {
     node("invoke-permission").textContent = invoke ? "Invoke granted for this session. Calls execute on native implementation owners." : "Invocation unavailable. Reconnect with Allow invocation and a credential granting Invoke. Reflection remains browsable.";
     this.schemas();
   }
+  selectTarget(world: World, type: string, entity?: bigint): boolean {
+    if (world !== this.#world || ![...this.#target.options].some(option => option.value === type)) return false;
+    const changed = this.#target.value !== type;
+    const entityChanged = entity !== undefined && this.#entity.value !== entity.toString();
+    if (entity !== undefined) this.#entityDraft.select(entity);
+    if (changed) { this.#target.value = type; this.#discover(); }
+    else if (entityChanged) { this.#abandon(); this.#controls(); }
+    return true;
+  }
   entities(ids: readonly bigint[]): void {
     const list = node("invoke-entities"); list.replaceChildren(); for (const id of ids) { const option = document.createElement("option"); option.value = id.toString(); list.append(option); }
     this.#entityDraft.suggest(ids[0]); this.#controls();
