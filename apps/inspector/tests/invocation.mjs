@@ -1,3 +1,4 @@
+import { openWindow, instanceAction, selectWorld } from "./menus.mjs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { register, ready } from "@framework/world-sdk/node";
@@ -31,7 +32,7 @@ service streaming-worker implements streaming;
 system ignored;`;
 export async function runInvocation({ page, world, other, url, connect, waitText }) {
   const token = "inspector-browser-invoke-credential-0001", base = "test:inspector-call@1.0.0/", owners = [], calls = [], canceled = [];
-  const invokeView = () => page.locator('[data-view="invocation"]').click();
+  const invokeView = () => openWindow(page, "invocation");
   const select = async (target, method) => { await page.locator("#invoke-target").selectOption(base + target); await page.locator("#invoke-method").selectOption(method); };
   const input = page.locator("#invoke-arguments");
   const outcome = async (text, args = "[]") => { await input.fill(args); await page.locator("#invoke-call").click(); await waitText("#invoke-status", text); };
@@ -54,7 +55,7 @@ export async function runInvocation({ page, world, other, url, connect, waitText
   };
   try {
     for (const w of [world, other]) { await w.installSchemas([source]); await w.refreshSchemas(); }
-    await page.locator("#refresh").click(); await waitText("#message", "Schema snapshot refreshed");
+    await instanceAction(page, "refresh"); await waitText("#message", "Schema snapshot refreshed");
     for (const w of [world, other]) {
       await w.declareService(base + "worker"); await w.declareService(base + "absent"); await w.attachBehaviour(w.entity(1n), base + "device");
       owners.push(await register(w, base + "worker", handler), await register(w, base + "device", handler));
@@ -64,16 +65,16 @@ export async function runInvocation({ page, world, other, url, connect, waitText
     await page.setViewportSize({ width: 1280, height: 1100 }); await invokeView(); await select("worker", "echo");
     assert.equal(await page.locator("#invoke-call").isEnabled(), false); await waitText("#invoke-origin", base + "api");
     assert.equal(await page.locator(`#invoke-target option[value="${base}ignored"]`).count(), 0);
-    await page.locator("#disconnect").click(); await connect(token); await invokeView(); await select("worker", "echo");
+    await instanceAction(page, "disconnect"); await connect(token); await invokeView(); await select("worker", "echo");
     assert.equal(await page.locator("#invoke-call").isEnabled(), false);
     const denial = await page.evaluate(async ({ url, token, type }) => {
       const sdk = await import("/sdk/index.js"), client = await sdk.Client.connect(url, token, { capabilities: [0, 1] });
       try { await (await client.world(1n)).callable(type).call("direct"); return "unexpected success"; } catch (error) { return error.code; } finally { client.close(); }
     }, { url, token, type: base + "worker" }); assert.equal(denial, "forbidden");
-    await page.locator("#disconnect").click(); await connect(token, false, false, false, true); await invokeView(); await select("worker", "echo");
+    await instanceAction(page, "disconnect"); await connect(token, false, false, false, true); await invokeView(); await select("worker", "echo");
     assert.equal(await page.locator("#allow-invoke").isEnabled(), false);
     const payload = { count: "18446744073709551615", owner: "1", optional: { some: null }, bytes: "00ff", number: "-0" };
-    await input.fill(JSON.stringify([payload])); await page.locator("#refresh").click(); await waitText("#message", "Schema snapshot refreshed"); assert.equal(await input.inputValue(), JSON.stringify([payload]));
+    await input.fill(JSON.stringify([payload])); await instanceAction(page, "refresh"); await waitText("#message", "Schema snapshot refreshed"); assert.equal(await input.inputValue(), JSON.stringify([payload]));
     await outcome("Completed · finite result", JSON.stringify([payload])); assert.deepEqual(JSON.parse(await page.locator("#invoke-result").textContent()), payload);
     const count = calls.length; await outcome("Input error", JSON.stringify([{ ...payload, count: 1 }])); assert.equal(calls.length, count); assert.match(await input.inputValue(), /"count":1/);
     await select("worker", "outcome"); await outcome("Application result: error arm", "[false]"); assert.equal(await page.locator("#invoke-status").getAttribute("data-kind"), "domain");
@@ -94,14 +95,14 @@ export async function runInvocation({ page, world, other, url, connect, waitText
     waiting = calls.filter(c => c.method === "wait").length; await page.locator("#invoke-call").click(); await waitUntil(() => calls.filter(c => c.method === "wait").length > waiting);
     await select("worker", "direct"); await outcome("Completed · finite result"); assert.equal(await page.locator("#invoke-result").textContent(), '"1"');
     await select("worker", "wait"); waiting = calls.filter(c => c.method === "wait").length; await page.locator("#invoke-call").click(); await waitUntil(() => calls.filter(c => c.method === "wait").length > waiting);
-    await page.locator("#world").selectOption("2"); await select("worker", "direct"); await outcome("Completed · finite result"); assert.equal(await page.locator("#invoke-result").textContent(), '"2"');
+    await selectWorld(page, "2"); await select("worker", "direct"); await outcome("Completed · finite result"); assert.equal(await page.locator("#invoke-result").textContent(), '"2"');
     await select("worker", "wait"); waiting = calls.filter(c => c.method === "wait").length; await page.locator("#invoke-call").click(); await waitUntil(() => calls.filter(c => c.method === "wait").length > waiting);
-    await page.locator("#disconnect").click(); const afterDisconnect = calls.length;
+    await instanceAction(page, "disconnect"); const afterDisconnect = calls.length;
     await connect(token, false, false, false, true); await invokeView(); await select("worker", "direct"); await outcome("Completed · finite result");
     assert.equal(calls.slice(afterDisconnect).filter(c => c.method === "wait").length, 0);
     await page.screenshot({ path: fileURLToPath(new URL("../artifacts/invocation.png", import.meta.url)), fullPage: true });
     await page.setViewportSize({ width: 360, height: 800 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-    await page.locator("#disconnect").click(); await connect(token, true); await invokeView(); await select("worker", "direct"); assert.equal(await page.locator("#invoke-call").isEnabled(), false);
+    await instanceAction(page, "disconnect"); await connect(token, true); await invokeView(); await select("worker", "direct"); assert.equal(await page.locator("#invoke-call").isEnabled(), false);
     console.log("Invocation: dynamic/inherited reflection, finite values, domain/framework failures, permissions, behavior targeting, stream detection, deadline/cancel and context fencing passed.");
   } finally { for (const owner of owners) await owner.unregister(); await world.lifecycle(LifecycleAction.Stop); await other.lifecycle(LifecycleAction.Stop); }
 }

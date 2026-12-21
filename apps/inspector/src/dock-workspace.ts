@@ -70,7 +70,11 @@ export class DockWorkspace {
       const element = document.getElementById(id);
       if (!element) throw new Error(`Missing window ${id}`);
       this.#panels.set(id, { title, element });
-      const item = button(title, () => this.open(id)); item.dataset.view = id; this.#menu.set(id, item); menu.append(item);
+      const item = button(title, () => {
+        if (groups(this.#layout).some(group => group.windows.includes(id))) this.#close(id);
+        else this.open(id);
+      });
+      item.dataset.view = id; this.#menu.set(id, item); menu.append(item);
     }
     menu.append(button("Reset layout", () => { this.#layout = defaultLayout(); this.#maximized = undefined; this.#commit(); }));
     try {

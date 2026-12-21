@@ -1,3 +1,4 @@
+import { openWindow, instanceAction, selectWorld } from "./menus.mjs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { register, ready, reportLifecycle } from "@framework/world-sdk/node";
@@ -5,7 +6,7 @@ import { LifecycleAction, PluginState, WorldState } from "@framework/world-sdk";
 
 export async function runRuntimeControls({ page, world, other, url, connect, waitText }) {
   const token = "inspector-browser-lifecycle-credential-01", base = "test:inspector-runtime@1.0.0/";
-  const runtime = () => page.locator('[data-view="runtime"]').click();
+  const runtime = () => openWindow(page, "runtime");
   const row = (kind, type, entity) => page.locator(`#runtime-instances [data-kind="${kind}"][data-type="${type}"]${entity === undefined ? "" : `[data-entity="${entity}"]`}`);
   const waitRow = (kind, type, entity, present = true) => page.waitForFunction(({ kind, type, entity, present }) => !![...document.querySelectorAll("#runtime-instances [data-kind]")].find(e => e.dataset.kind === kind && e.dataset.type === type && (entity === undefined || e.dataset.entity === entity)) === present, { kind, type, entity: entity === undefined ? undefined : String(entity), present });
   const confirm = async (button, accept, expected) => { const dialog = page.waitForEvent("dialog"), click = button.click(); const prompt = await dialog; assert.ok(prompt.message().includes(expected), prompt.message()); if (accept) await prompt.accept(); else await prompt.dismiss(); await click; };
@@ -17,7 +18,7 @@ export async function runRuntimeControls({ page, world, other, url, connect, wai
   };
   await page.setViewportSize({ width: 1280, height: 1100 }); await runtime();
   for (const id of ["runtime-declare", "runtime-start", "runtime-pause", "runtime-stop"]) assert.equal(await page.locator("#" + id).isEnabled(), false);
-  await page.locator("#disconnect").click(); await connect(token); await runtime();
+  await instanceAction(page, "disconnect"); await connect(token); await runtime();
   assert.equal(await page.locator("#runtime-start").isEnabled(), false);
   const denial = await page.evaluate(async ({ url, token }) => {
     const sdk = await import("/sdk/index.js"), client = await sdk.Client.connect(url, token, { capabilities: [0, 1] });
@@ -25,14 +26,14 @@ export async function runRuntimeControls({ page, world, other, url, connect, wai
   }, { url, token }); assert.equal(denial, "forbidden");
   // A reflection refresh must replace the old instance subscription before new types appear.
   await world.installSchemas(["package test:inspector-runtime@1.0.0; behaviour worker {} service helper; system tick;"]);
-  await world.refreshSchemas(); await page.locator("#refresh").click(); await waitText("#message", "Schema snapshot refreshed");
+  await world.refreshSchemas(); await instanceAction(page, "refresh"); await waitText("#message", "Schema snapshot refreshed");
   await declare("behaviour", base + "worker"); await declare("behaviour", base + "worker");
   assert.equal((await world.instances()).behaviours.filter(i => i.address.typeId === base + "worker").length, 1);
   await declare("service", base + "helper"); await declare("system", base + "tick");
   await waitText("#runtime-instances", "Unavailable"); assert.equal((await other.instances()).services.some(i => i.typeId === base + "helper"), false);
   // The installation callback also fences the feed before decoding new instance types.
-  await page.locator("#disconnect").click(); await connect("inspector-browser-schema-credential-00001", false, true);
-  await page.locator('[data-view="schemas"]').click();
+  await instanceAction(page, "disconnect"); await connect("inspector-browser-schema-credential-00001", false, true);
+  await openWindow(page, "schemas");
   await page.locator(".schema-draft").fill("package test:inspector-runtime-ui@1.0.0; service helper;");
   await page.locator("#schema-install").click(); await waitText("#schema-status", "Installed 1 package source(s)"); await world.refreshSchemas();
   await runtime(); await declare("service", "test:inspector-runtime-ui@1.0.0/helper");
@@ -50,7 +51,7 @@ export async function runRuntimeControls({ page, world, other, url, connect, wai
       await confirm(row(kind, base + name, entity).getByRole("button"), true, "world 1"); await waitText("#runtime-status", "in_use");
       assert.equal(await row(kind, base + name, entity).count(), 1);
     }
-    await page.locator("#disconnect").click(); await connect(token, false, false, true); await runtime(); await waitText("#runtime-state", "Inactive");
+    await instanceAction(page, "disconnect"); await connect(token, false, false, true); await runtime(); await waitText("#runtime-state", "Inactive");
     assert.equal(await page.locator("#allow-lifecycle").isEnabled(), false); assert.equal(await page.locator("#runtime-pause").isEnabled(), false);
     await page.locator("#runtime-start").click(); await waitText("#runtime-state", "Running"); assert.equal((await world.lifecycle()).state, WorldState.Running);
     await waitText("#runtime-reports", "Pending"); await ready(world); await waitText("#runtime-reports", "Ready");
@@ -77,16 +78,16 @@ export async function runRuntimeControls({ page, world, other, url, connect, wai
   // Hold a declaration while switching worlds: only the captured world changes.
   await page.locator("#runtime-kind").selectOption("service"); await page.locator("#runtime-type").selectOption(base + "helper");
   await page.evaluate(() => holdInspectorRequests()); await page.locator("#runtime-declare").click(); await page.waitForFunction(() => pendingInspectorRequests() > 0);
-  await page.locator("#world").selectOption("2"); await page.evaluate(() => releaseInspectorRequests()); await waitText("#message", "Connected. Choose");
+  await selectWorld(page, "2"); await page.evaluate(() => releaseInspectorRequests()); await waitText("#message", "Connected. Choose");
   assert.equal((await world.instances()).services.some(i => i.typeId === base + "helper"), true); assert.equal((await other.instances()).services.some(i => i.typeId === base + "helper"), false);
   assert.equal(await row("service", base + "helper").count(), 0);
   // Hold a lifecycle request while changing worlds; it cannot repaint the new state.
   await page.locator("#runtime-start").click(); await waitText("#runtime-state", "Running");
   await page.evaluate(() => holdInspectorRequests()); await page.locator("#runtime-pause").click(); await page.waitForFunction(() => pendingInspectorRequests() > 0);
-  await page.locator("#world").selectOption("1"); await page.evaluate(() => releaseInspectorRequests()); await waitText("#runtime-state", "Inactive");
+  await selectWorld(page, "1"); await page.evaluate(() => releaseInspectorRequests()); await waitText("#runtime-state", "Inactive");
   assert.equal((await other.lifecycle()).state, WorldState.Paused); assert.equal((await world.lifecycle()).state, WorldState.Inactive);
   await page.evaluate(() => holdInspectorRequests()); await page.locator("#runtime-start").click(); await page.waitForFunction(() => pendingInspectorRequests() > 0);
-  await page.locator("#disconnect").click(); await page.evaluate(() => releaseInspectorRequests());
+  await instanceAction(page, "disconnect"); await page.evaluate(() => releaseInspectorRequests());
   await connect(token, false, false, true); await runtime(); await waitText("#runtime-state", "Inactive"); assert.equal((await world.lifecycle()).state, WorldState.Inactive);
   await page.screenshot({ path: fileURLToPath(new URL("../artifacts/runtime-controls.png", import.meta.url)), fullPage: true });
   await page.setViewportSize({ width: 360, height: 800 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

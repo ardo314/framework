@@ -1,10 +1,11 @@
+import { openWindow, instanceAction, selectWorld } from "./menus.mjs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 
 export async function runSchemaWorkflows({ page, world, other, url, connect, waitText }) {
   await page.setViewportSize({ width: 1280, height: 1000 });
   const schemaToken = "inspector-browser-schema-credential-00001";
-  const chooseSchemas = () => page.locator('[data-view="schemas"]').click();
+  const chooseSchemas = () => openWindow(page, "schemas");
   const sourceContains = async text => { try { await page.waitForFunction(text => document.querySelector("#source-text").value.replace(/\s+/g, "").includes(text), text); } catch (error) { console.error("Schema UI:", await page.locator("#schema-status").textContent(), "Source:", await page.locator("#source-text").inputValue()); throw error; } };
   const selectSource = async id => { await page.waitForFunction(id => [...document.querySelector("#source-package").options].some(o => o.value === id), id); await page.locator("#source-package").selectOption(id); await sourceContains(id); };
   const draft = () => page.locator(".schema-draft");
@@ -22,7 +23,7 @@ export async function runSchemaWorkflows({ page, world, other, url, connect, wai
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async () => { throw new Error("denied"); } } }));
   await page.locator("#source-copy").click(); await waitText("#schema-status", "manual copy");
   assert.equal(await page.locator("#source-text").evaluate(e => e.selectionEnd - e.selectionStart), canonical.source.length);
-  await page.locator("#disconnect").click();
+  await instanceAction(page, "disconnect");
   // A credential alone does not opt this session into installation.
   await connect(schemaToken); await chooseSchemas(); await selectSource("test:inspector@1.0.0");
   assert.equal(await page.locator("#source-draft").isEnabled(), false);
@@ -32,7 +33,7 @@ export async function runSchemaWorkflows({ page, world, other, url, connect, wai
     catch (error) { return error.code; } finally { client.close(); }
   }, { url, token: schemaToken });
   assert.equal(denial, "forbidden");
-  await page.locator("#disconnect").click(); await connect(schemaToken, false, true); await chooseSchemas();
+  await instanceAction(page, "disconnect"); await connect(schemaToken, false, true); await chooseSchemas();
   await selectSource("test:inspector@1.0.0"); await waitText("#schema-permission", "InstallSchema granted");
   assert.equal(await page.locator("#allow-install").isEnabled(), false);
   await page.locator("#source-draft").click(); assert.equal(await draft().inputValue(), canonical.source);
@@ -58,7 +59,7 @@ export async function runSchemaWorkflows({ page, world, other, url, connect, wai
   await page.locator("#source-package").selectOption("test:inspector-ui@1.0.0"); await sourceContains("test:inspector-ui@1.0.0");
   await page.screenshot({ path: fileURLToPath(new URL("../artifacts/schemas.png", import.meta.url)), fullPage: true });
   await world.refreshSchemas(); assert.equal((await other.schemaSources()).some(s => s.packageId === "test:inspector-ui@1.0.0"), false);
-  await page.locator('[data-view="entities"]').click(); await page.getByRole("button", { name: "Entity 1", exact: true }).click();
+  await openWindow(page, "entities"); await page.getByRole("button", { name: "Entity 1", exact: true }).click();
   await page.locator("#component").selectOption("test:inspector-ui@1.0.0/counter"); await waitText("#presence", "Component absent");
   await page.locator("#editor").fill('{"value":"18446744073709551615"}'); await page.locator("#save").click(); await waitText("#message", "Component saved.");
   assert.equal((await world.getComponent(world.entity(1n), "test:inspector-ui@1.0.0/counter")).value.value.value, 18446744073709551615n);
@@ -67,7 +68,7 @@ export async function runSchemaWorkflows({ page, world, other, url, connect, wai
   const delayed = "package test:inspector-delayed@1.0.0; component marker {}";
   await draft().fill(delayed); await page.evaluate(() => holdInspectorRequests()); await page.locator("#schema-install").click();
   await page.waitForFunction(() => pendingInspectorRequests() > 0);
-  await page.locator("#world").selectOption("2"); await page.evaluate(() => releaseInspectorRequests());
+  await selectWorld(page, "2"); await page.evaluate(() => releaseInspectorRequests());
   await waitText("#message", "Connected. Choose"); await selectSource("test:inspector-new@1.0.0");
   assert.equal(await draft().inputValue(), ""); assert.equal(await page.locator("#schema-status").textContent(), "");
   assert.equal((await world.schemaSources()).some(s => s.packageId === "test:inspector-delayed@1.0.0"), true);
@@ -75,13 +76,13 @@ export async function runSchemaWorkflows({ page, world, other, url, connect, wai
   assert.equal(await page.locator('#source-package option[value="test:inspector-delayed@1.0.0"]').count(), 0);
   // A pending source read from the previous world cannot repopulate the new view.
   await page.evaluate(() => holdInspectorRequests()); await page.locator("#source-refresh").click();
-  await page.waitForFunction(() => pendingInspectorRequests() > 0); await page.locator("#world").selectOption("1");
+  await page.waitForFunction(() => pendingInspectorRequests() > 0); await selectWorld(page, "1");
   await page.evaluate(() => releaseInspectorRequests()); await selectSource("test:inspector@1.0.0");
   await page.waitForFunction(() => !!document.querySelector('#source-package option[value="test:inspector-ui@1.0.0"]'));
   // Connection changes discard pending UI work; the install is never replayed.
   const disconnected = "package test:inspector-disconnected@1.0.0; component marker {}";
   await draft().fill(disconnected); await page.evaluate(() => holdInspectorRequests()); await page.locator("#schema-install").click();
-  await page.waitForFunction(() => pendingInspectorRequests() > 0); await page.locator("#disconnect").click(); await page.evaluate(() => releaseInspectorRequests());
+  await page.waitForFunction(() => pendingInspectorRequests() > 0); await instanceAction(page, "disconnect"); await page.evaluate(() => releaseInspectorRequests());
   await connect(schemaToken, false, true); await chooseSchemas(); await selectSource("test:inspector@1.0.0");
   assert.equal(await draft().inputValue(), ""); assert.equal((await world.schemaSources()).some(s => s.packageId === "test:inspector-disconnected@1.0.0"), false);
   for (let i = 1; i < 16; i++) await page.locator("#schema-add").click();

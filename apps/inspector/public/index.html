@@ -12,10 +12,25 @@
 <body>
 <header>
 <span class="brand">F /</span>
-<div>
+<div id="inspector-title">
 <h1>Framework Inspector</h1>
 <p>Worlds, schemas and live state</p>
 </div>
+<nav id="editor-menus" aria-label="Inspector menus" hidden>
+<details name="editor-menu" id="instance-menu">
+<summary>Instance</summary>
+<div class="menu-popup">
+<label>World<select id="world"></select></label>
+<span id="lifecycle">Loading lifecycle…</span>
+<button id="refresh" type="button">Refresh schemas</button>
+<button id="disconnect" type="button" disabled>Disconnect</button>
+</div>
+</details>
+<details name="editor-menu" id="window-dropdown">
+<summary>Window</summary>
+<div id="window-menu" class="menu-popup"></div>
+</details>
+</nav>
 <span id="status" role="status">Disconnected</span>
 </header>
 <main>
@@ -41,15 +56,6 @@
 </section>
 <p id="message" role="status" aria-live="polite">Connect to inspect an authorized world.</p>
 <section id="workspace" hidden>
-<div class="toolbar">
-<label>World<select id="world">
-</select>
-</label>
-<button id="refresh">Refresh schemas</button>
-<button id="disconnect" type="button" disabled>Disconnect</button>
-<span id="lifecycle">Loading lifecycle…</span>
-</div>
-<nav id="window-menu" aria-label="Windows"></nav>
 <div id="dock-layout"></div>
 <div id="dock-parking" hidden>
 <section id="worlds" hidden>

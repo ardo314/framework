@@ -43,13 +43,14 @@ rules. The static host itself provides HTTP, without TLS termination.
 ## Editor workspace
 
 Connecting hides the connection form and opens the editor. Disconnect or loss of
-live observation continuity returns to the connection screen. The window toolbar
-opens or focuses Worlds, Entities, Systems, Services, Definitions, Entity Inspector,
+live observation continuity returns to the connection screen. The Instance menu
+selects the world, shows lifecycle state, refreshes schemas and disconnects.
+The Window menu toggles Worlds, Entities, Systems, Services, Definitions, Entity Inspector,
 Schema Inspector and the existing schema, runtime, relationship, invocation and event
 workflows. Drag a window tab onto another tab group to combine them, or onto an edge
 of a group to dock beside it. Drag the divider to resize adjacent groups. The square
 button maximizes or restores a group; the close button closes its active window.
-Dividers can also be resized with arrow keys. Reset layout restores the default.
+Dividers can also be resized with arrow keys. Reset layout in the Window menu restores the default.
 The browser stores only window IDs, active tabs and splitter sizes in local storage.
 
 Worlds, Entities, Systems, Services and Definitions have independent search fields

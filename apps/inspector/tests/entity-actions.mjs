@@ -1,10 +1,11 @@
+import { openWindow, instanceAction, selectWorld } from "./menus.mjs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import { register } from "@framework/world-sdk/node";
 
 export async function runEntityActions({ page, world, other, connect, waitText }) {
   await page.setViewportSize({ width: 1280, height: 1000 });
-  await page.locator('[data-view="entities"]').click();
+  await openWindow(page, "entities");
   const counter = "test:inspector@1.0.0/counter", worker = "test:inspector@1.0.0/worker";
   const editor = page.locator("#editor");
   const select = async id => { await page.getByRole("button", { name: `Entity ${id}`, exact: true }).click(); await page.locator("#component").selectOption(counter); await page.waitForFunction(() => !document.querySelector("#reload").disabled); };
@@ -55,13 +56,13 @@ export async function runEntityActions({ page, world, other, connect, waitText }
   // Remove from world 1 while switching to world 2: only the captured target changes.
   await select(1n); const otherValue = (await other.getComponent(other.entity(1n), counter)).value;
   await page.evaluate(() => holdInspectorRequests()); await confirm("#component-remove", true, "world 1");
-  await page.waitForFunction(() => pendingInspectorRequests() > 0); await page.locator("#world").selectOption("2"); await page.evaluate(() => releaseInspectorRequests());
+  await page.waitForFunction(() => pendingInspectorRequests() > 0); await selectWorld(page, "2"); await page.evaluate(() => releaseInspectorRequests());
   await select(1n); assert.equal((await world.getComponent(world.entity(1n), counter)).value, null);
   assert.deepEqual((await other.getComponent(other.entity(1n), counter)).value, otherValue); assert.match(await editor.inputValue(), /world two/);
   // A deletion reply from the previous world cannot clear the new selection.
-  await page.locator("#world").selectOption("1"); await select(delayedId);
+  await selectWorld(page, "1"); await select(delayedId);
   await page.evaluate(() => holdInspectorRequests()); await confirm("#entity-delete", true, `Delete entity ${delayedId} in world 1`);
-  await page.waitForFunction(() => pendingInspectorRequests() > 0); await page.locator("#world").selectOption("2");
+  await page.waitForFunction(() => pendingInspectorRequests() > 0); await selectWorld(page, "2");
   await page.evaluate(() => releaseInspectorRequests()); await select(1n);
   assert.equal((await ids(world)).includes(delayedId), false); assert.ok((await ids(other)).includes(1n));
   assert.equal(await page.locator("#entity-title").textContent(), "Entity 1");
@@ -70,7 +71,7 @@ export async function runEntityActions({ page, world, other, connect, waitText }
   await waitText("#entity-title", "Select an entity"); assert.equal(await page.locator("#entity-delete").isEnabled(), false);
   // A held request abandoned by disconnect is never replayed on reconnect.
   const beforeDisconnect = await ids(other); await page.evaluate(() => holdInspectorRequests()); await page.locator("#entity-create").click();
-  await page.waitForFunction(() => pendingInspectorRequests() > 0); await page.locator("#disconnect").click(); await page.evaluate(() => releaseInspectorRequests());
+  await page.waitForFunction(() => pendingInspectorRequests() > 0); await instanceAction(page, "disconnect"); await page.evaluate(() => releaseInspectorRequests());
   await connect("inspector-browser-write-credential-000001"); assert.deepEqual(await ids(other), beforeDisconnect);
   await select(survivor.id); await page.screenshot({ path: fileURLToPath(new URL("../artifacts/entity-actions.png", import.meta.url)), fullPage: true });
   await page.setViewportSize({ width: 360, height: 800 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);

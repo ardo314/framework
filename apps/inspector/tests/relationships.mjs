@@ -1,3 +1,4 @@
+import { openWindow, instanceAction, selectWorld } from "./menus.mjs";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 
@@ -8,7 +9,7 @@ export async function runRelationships({ page, world, other, connect, waitText }
   const a = world.entity(1n), b = await world.createEntity(), c = await world.createEntity();
   const oa = other.entity(1n), ob = await other.createEntity();
   await page.setViewportSize({ width: 1280, height: 1000 });
-  await page.locator("#refresh").click(); await waitText("#message", "Schema snapshot refreshed"); await page.locator('[data-view="relationships"]').click();
+  await instanceAction(page, "refresh"); await waitText("#message", "Schema snapshot refreshed"); await openWindow(page, "relationships");
   assert.equal(await page.locator("#relationship-anchor").inputValue(), a.id.toString(), "Untouched editors still receive an initial entity suggestion");
   await page.evaluate(() => {
     globalThis.relationshipHistory = [];
@@ -76,7 +77,7 @@ export async function runRelationships({ page, world, other, connect, waitText }
   await world.deleteEntity(b); await waitRow(a.id, b.id, false); assert.equal(await page.locator("#relationship-anchor").inputValue(), a.id.toString());
   // A mutation held during a world switch keeps its original world and cannot repaint the new view.
   await page.locator("#relationship-neighbour").fill(c.id.toString()); await page.evaluate(() => holdInspectorRequests()); await page.locator("#relationship-add").click();
-  await page.waitForFunction(() => pendingInspectorRequests() > 0); await page.locator("#world").selectOption("2"); await page.evaluate(() => releaseInspectorRequests());
+  await page.waitForFunction(() => pendingInspectorRequests() > 0); await selectWorld(page, "2"); await page.evaluate(() => releaseInspectorRequests());
   await browse(firstType, oa.id); await waitText("#relationship-count", "0 direct");
   assert.ok((await world.relationships()).some(r => r.source.id === a.id && r.target.id === c.id && r.typeId === firstType));
   assert.equal((await other.relationships()).some(r => r.typeId === firstType), false);
@@ -95,10 +96,10 @@ export async function runRelationships({ page, world, other, connect, waitText }
     };
   });
   await page.evaluate(() => holdInspectorRequests()); await page.locator("#relationship-browse").click(); await page.waitForFunction(() => pendingInspectorRequests() > 0);
-  await page.locator("#world").selectOption("1"); await page.evaluate(() => releaseInspectorRequests()); await page.waitForFunction(() => entitySnapshotHeld());
-  await page.locator('[data-view="runtime"]').click(); await page.locator("#runtime-entity").focus();
-  await page.locator('[data-view="invocation"]').click(); await page.locator("#invoke-target").selectOption("test:inspector@1.0.0/worker"); await page.locator("#invoke-entity").focus();
-  await page.locator('[data-view="relationships"]').click();
+  await selectWorld(page, "1"); await page.evaluate(() => releaseInspectorRequests()); await page.waitForFunction(() => entitySnapshotHeld());
+  await openWindow(page, "runtime"); await page.locator("#runtime-entity").focus();
+  await openWindow(page, "invocation"); await page.locator("#invoke-target").selectOption("test:inspector@1.0.0/worker"); await page.locator("#invoke-entity").focus();
+  await openWindow(page, "relationships");
   await page.locator("#relationship-type").selectOption(firstType);
   await page.locator("#relationship-anchor").focus(); await page.keyboard.press("ControlOrMeta+A");
   const beforeSnapshot = await page.locator("#relationship-anchor").inputValue(); assert.equal(beforeSnapshot, "");
@@ -117,11 +118,11 @@ export async function runRelationships({ page, world, other, connect, waitText }
   await world.deleteEntity(discovered); await browse(firstType, a.id); await waitRow(a.id, c.id);
   // A held removal reply cannot remove rows from the next world's view.
   await page.evaluate(() => holdInspectorRequests()); await remove(a.id, c.id, true); await page.waitForFunction(() => pendingInspectorRequests() > 0);
-  await page.locator("#world").selectOption("2"); await page.evaluate(() => releaseInspectorRequests()); await browse(firstType, oa.id); await waitRow(oa.id, ob.id);
+  await selectWorld(page, "2"); await page.evaluate(() => releaseInspectorRequests()); await browse(firstType, oa.id); await waitRow(oa.id, ob.id);
   assert.equal((await world.relationships()).some(r => r.typeId === firstType), false);
   await page.screenshot({ path: fileURLToPath(new URL("../artifacts/relationships.png", import.meta.url)), fullPage: true });
   await page.setViewportSize({ width: 360, height: 800 }); assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await page.locator("#disconnect").click(); await connect("inspector-browser-read-credential-0000001", true); await page.locator('[data-view="relationships"]').click();
+  await instanceAction(page, "disconnect"); await connect("inspector-browser-read-credential-0000001", true); await openWindow(page, "relationships");
   await browse(secondType, a.id); await waitRow(a.id, c.id);
   assert.equal(await page.locator("#relationship-add").isEnabled(), false); assert.equal(await row(a.id, c.id).getByRole("button").isEnabled(), false);
   await world.removeRelationship(a, secondType, c); await waitRow(a.id, c.id, false);
