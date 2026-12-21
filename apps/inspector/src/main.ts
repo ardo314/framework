@@ -11,6 +11,7 @@ import { CatalogPanel, DEFINITION_DRAG } from "./catalog-ui.js";
 import type { DefinitionDrag } from "./catalog-ui.js";
 import { AttachmentsPanel } from "./attachments-ui.js";
 import { PagedList } from "./paged-list.js";
+import { FieldEditor } from "./field-editor.js";
 
 function el<T extends HTMLElement>(id: string): T { const node = document.getElementById(id); if (!node) throw new Error(`Missing UI element: ${id}`); return node as T; }
 const endpoint = el<HTMLInputElement>("endpoint"), credential = el<HTMLInputElement>("credential"), readOnly = el<HTMLInputElement>("readonly");
@@ -32,8 +33,9 @@ const dock = new DockWorkspace(el("dock-layout"), el("dock-parking"), el("window
   { id: "schemas", title: "Schema Packages" }, { id: "runtime", title: "Runtime" },
   { id: "invocation", title: "Invoke" }, { id: "events", title: "Events" },
 ]);
-const catalog = new CatalogPanel(() => dock.open("schema-inspector"), packageId => { dock.open("schemas"); void schemaPanel.selectPackage(packageId); });
-const attachments = new AttachmentsPanel({ inspect: type => catalog.inspect(type), editComponent, removeComponent: removeAttachedComponent, mutateBehaviour });
+const catalog = new CatalogPanel(() => dock.open("schema-inspector"), packageId => { dock.open("schemas"); void schemaPanel.selectPackage(packageId); }, callableActions);
+const attachments = new AttachmentsPanel({ inspect: type => catalog.inspect(type), editComponent, removeComponent: removeAttachedComponent, mutateBehaviour, callableActions });
+const fieldEditor = new FieldEditor(el("field-editor"), el("field-status"), editor, () => { draftStatus(); controls(); });
 editor.maxLength = TEXT_LIMIT;
 let client: Client | undefined, world: World | undefined, epoch = 0, selection = 0, entityId: bigint | undefined;
 let snapshot: ComponentSnapshot | undefined, canWrite = false, busy = false, baseText = "", entityIds: bigint[] = [];
@@ -60,13 +62,14 @@ function message(text: string, error = false): void { el("message").textContent 
 function fail(error: unknown): void { message(error instanceof RemoteError ? `Framework error (${error.code}): ${error.message}` : error instanceof Error ? error.message : String(error), true); }
 function controls(): void {
   const connected = !!world && !!client && !client.closed, ready = !!snapshot && connected && !busy;
-  save.disabled = !ready || !canWrite; reload.disabled = !ready; editor.disabled = !ready || !canWrite;
+  save.disabled = !ready || !canWrite || fieldEditor.invalid; reload.disabled = !ready; editor.disabled = !ready || !canWrite;
+  fieldEditor.enable(ready && canWrite);
   createEntity.disabled = !connected || !canWrite || creating;
   deleteEntity.disabled = !connected || !canWrite || entityId === undefined || busy;
   removeComponent.disabled = !ready || !canWrite || snapshot?.value === null;
 }
 function closeFeed(feed: Feed | undefined): void { if (feed) void feed.close().catch(() => {}); }
-function clearSelection(): void { selection++; componentRequest?.abort(); componentRequest = undefined; closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; entityId = undefined; attachments.select(undefined); busy = false; editor.value = ""; component.disabled = true; el("entity-title").textContent = "Select an entity"; el("edit-status").textContent = ""; el("fields").textContent = ""; el("presence").textContent = "Choose an entity and component to inspect its fields."; controls(); }
+function clearSelection(): void { selection++; componentRequest?.abort(); componentRequest = undefined; closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; entityId = undefined; attachments.select(undefined); busy = false; editor.value = ""; fieldEditor.bind(); component.disabled = true; el("entity-title").textContent = "Select an entity"; el("edit-status").textContent = ""; el("fields").textContent = ""; el("presence").textContent = "Choose an entity and component to inspect its fields."; controls(); }
 function clearWorld(): void { epoch++; instanceGeneration++; closeFeed(instanceFeed); instanceFeed = undefined; worldRequest?.abort(); worldRequest = undefined; creating = false; world = undefined; clearSelection(); entityIds = []; renderEntities(); feeds.forEach(closeFeed); feeds = []; schemaPanel.bind(undefined, false); relationshipPanel.bind(undefined, false); runtimePanel.bind(undefined, false, false); invocationPanel.bind(undefined, false); eventPanel.bind(undefined); catalog.bind(undefined); attachments.bind(undefined, false); el("schema-list").replaceChildren(); }
 function connectionOptions(locked: boolean): void { readOnly.disabled = locked; allowInstall.disabled = allowLifecycle.disabled = allowInvoke.disabled = locked || readOnly.checked; }
 function disconnect(): void { clearWorld(); client?.close(); client = undefined; worlds.replaceChildren(); renderWorlds(); showEditor(false); connectionOptions(false); el("status").textContent = "Disconnected"; el<HTMLButtonElement>("disconnect").disabled = true; el<HTMLButtonElement>("connect").disabled = false; message("Disconnected. Connect again to obtain fresh state."); }
@@ -119,7 +122,15 @@ function editComponent(type: string): void {
   if (!world || entityId === undefined || busy) return;
   dock.open("entity-inspector");
   if (component.value !== type || !snapshot) { component.value = type; void loadComponent(); }
-  component.scrollIntoView({ block: "nearest" });
+  attachments.showComponent(type);
+  el("component-editor").scrollIntoView({ block: "nearest" });
+}
+function callableActions(current: World, type: string, entity?: bigint): readonly { label: string; run: () => void; disabled?: boolean }[] {
+  const valid = (): boolean => current === world && (entity === undefined || entity === entityId);
+  return [
+    { label: "Invoke Method", disabled: !client?.capabilities.includes(Capability.Invoke), run: () => { if (valid() && invocationPanel.selectTarget(current, type, entity)) dock.open("invocation"); } },
+    { label: "Subscribe to Event", run: () => { if (valid() && eventPanel.selectTarget(current, type, entity)) dock.open("events"); } },
+  ];
 }
 async function removeAttachedComponent(type: string): Promise<void> {
   const current = world, id = entityId, generation = epoch;
@@ -186,9 +197,10 @@ function renderSchemas(current: World): void {
 async function loadComponent(): Promise<void> {
   const current = world, id = entityId, typeId = component.value, generation = epoch, selected = ++selection;
   componentRequest?.abort(); const request = new AbortController(); componentRequest = request;
-  closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; busy = false; controls();
+  closeFeed(selectedFeed); selectedFeed = undefined; snapshot = undefined; busy = false; fieldEditor.bind(); controls();
   const valid = (): boolean => epoch === generation && selection === selected && world === current;
   if (!current || id === undefined || !typeId) return;
+  attachments.showComponent(typeId);
   el("entity-title").textContent = `Entity ${id}`; component.disabled = false; el("edit-status").textContent = "Loading…";
   try {
     el("fields").textContent = JSON.stringify(current.schemas.component(typeId), null, 2);
@@ -198,6 +210,7 @@ async function loadComponent(): Promise<void> {
     const read = await current.getComponent(current.entity(id), typeId, { signal: request.signal });
     if (!valid()) return;
     snapshot = read; baseText = read.value === null ? "{}" : formatComponent(current, typeId, read.value); editor.value = baseText;
+    fieldEditor.bind(current, typeId);
     el("presence").textContent = read.value === null ? "Component absent. Enter all schema fields to attach it." : "Component present. Saving checks the revision from this read.";
     const compare = (): void => {
       const value = feed.current?.rows[0]?.components[0] ?? null;
@@ -293,10 +306,11 @@ removeComponent.onclick = async () => {
   } catch (error) { if (generation === epoch && selected === selection) { fail(error); el("edit-status").textContent = "Removal failed or is unconfirmed. Draft preserved; reload before retrying."; } }
   finally { if (generation === epoch && selected === selection) { busy = false; controls(); } }
 };
-editor.oninput = () => { el("edit-status").textContent = editor.value === baseText ? "Revision protected" : "Unsaved draft · revision protected"; };
+function draftStatus(): void { if (!el("edit-status").textContent?.startsWith("Remote value changed")) el("edit-status").textContent = editor.value === baseText && !fieldEditor.invalid ? "Revision protected" : "Unsaved draft · revision protected"; }
+editor.oninput = () => { fieldEditor.sync(); draftStatus(); controls(); };
 save.onclick = async () => {
   const current = world, id = entityId, typeId = component.value, read = snapshot, selected = selection, generation = epoch;
-  if (!current || id === undefined || !read || !canWrite || busy) return;
+  if (!current || id === undefined || !read || !canWrite || busy || fieldEditor.invalid) return;
   busy = true; controls();
   try { await current.setComponent(current.entity(id), typeId, parseComponent(current, typeId, editor.value), read.revision);
     if (epoch === generation && selection === selected) { message("Component saved."); void attachments.refresh(); await loadComponent(); }

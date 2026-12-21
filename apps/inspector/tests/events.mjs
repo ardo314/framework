@@ -39,6 +39,17 @@ export async function runEvents({ page, world, other, url, connect, waitText }) 
     }
     await connect("inspector-browser-read-credential-0000001", true);
     await page.setViewportSize({ width: 1280, height: 1100 }); await openWindow(page, "events");
+    await select("device"); await page.locator("#event-entity").fill("99");
+    await openWindow(page, "entities"); await page.getByRole("button", { name: "Entity 1", exact: true }).click();
+    const behaviourRow = page.locator(`#attached-behaviours [data-type="${base}device"]`);
+    await behaviourRow.click({ button: "right" });
+    assert.equal(await behaviourRow.getByRole("button", { name: "Invoke Method", exact: true }).isEnabled(), false);
+    await behaviourRow.getByRole("button", { name: "Subscribe to Event", exact: true }).click();
+    assert.equal(await page.locator("#event-target").inputValue(), base + "device"); assert.equal(await page.locator("#event-entity").inputValue(), "1"); assert.equal(await page.locator("#event-stop").isEnabled(), false);
+    await openWindow(page, "services");
+    const serviceRow = page.locator("#service-list .catalog-row").filter({ hasText: base + "worker" });
+    await serviceRow.click({ button: "right" }); await serviceRow.getByRole("button", { name: "Subscribe to Event", exact: true }).click();
+    assert.equal(await page.locator("#event-target").inputValue(), base + "worker"); assert.equal(await page.locator("#event-entity").isEnabled(), false); assert.equal(await page.locator("#event-stop").isEnabled(), false);
     await select("worker"); assert.equal(await page.locator('#event-name option[value="changed"]').count(), 1); await waitText("#event-origin", base + "base");
     assert.equal(await page.locator("#event-entity").isEnabled(), false);
     assert.equal(await page.locator(`#event-target option[value="${base}base"]`).count(), 0);

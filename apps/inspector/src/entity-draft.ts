@@ -11,6 +11,7 @@ export class EntityDraft {
     this.#input.value = "";
     this.#owned = document.activeElement === this.#input;
   }
+  select(id: bigint | undefined): void { this.#input.value = id === undefined ? "" : id.toString(); this.#owned = true; }
   suggest(id: bigint | undefined): boolean {
     if (this.#owned || this.#input.value || id === undefined) return false;
     this.#input.value = id.toString(); return true;
