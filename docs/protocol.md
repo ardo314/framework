@@ -110,6 +110,8 @@ confirm in-memory application, not disk durability.
 | 34 | RegisterChecked, Execute | `[concrete:T,fingerprint:T]` | `[state:u8,generation:U]` |
 | 35 | GetOrCreateEntity, Write | `[key:T,existing:U]` | `U` |
 | 36 | EnsureSchemas, Read (+ InstallSchema if missing) | `[L<[package:T,fingerprint:T,source:T]>]` | `[]` |
+| 37 | Browse, Read | `BrowseRequest` | `BrowsePage` |
+| 38 | SubscribeBrowse, Read | `BrowseRequest` | `[subscription:U,sequence:U,snapshot:BrowsePage]` |
 
 GetOrCreateEntity atomically resolves or creates a world-local entity. A nonzero
 `existing` explicitly adopts an existing unkeyed entity. Zero requests allocation
@@ -206,6 +208,49 @@ Relationship action 0 adds and 1 removes the directed tuple; action 2 enumerates
 edges and ignores other fields (use `0,"",0`). Deleting an entity removes its incident
 edges atomically, retaining references elsewhere. Instance removal still requires
 unregistering any referencing concrete implementation first.
+
+### Bounded metadata browsing
+
+`BrowseRequest = [kind:u8,entity:O<U>,search:T,after:O<BrowseKey>,limit:u16]`,
+`BrowseKey = [id:U,type:T]`, and
+`BrowsePage = [exists:bool,rows:L<[id:U,type:T,status:u8,message:T]>,next:O<BrowseKey>]`.
+Each page is a consistent read under the world lock. No retained world snapshot,
+application component payload, authority token or server-side cursor is created.
+
+| Kind | Entity restriction | Ordered key | Row status and message |
+| --- | --- | --- | --- |
+| 0 Entity | None | entity ID, empty type | 0, empty |
+| 1 Behaviour | Optional exact entity | entity ID, exact concrete type | 1 unavailable or 2 available, empty |
+| 2 Service | None | 0, exact concrete type | 1 unavailable or 2 available, empty |
+| 3 System | None | 0, exact concrete type | 1 unavailable or 2 available, empty |
+| 4 Component | Required exact entity | entity ID, exact attached component type | 0, empty |
+| 5 Report | None | execution-local report identity, empty type | 0 pending, 1 ready or 2 failed, failure message |
+
+Search is a UTF-8 string of at most 256 bytes. It matches a substring of the
+decimal entity ID (kind 0), exact type ID (kinds 1–4), or report message (kind 5),
+with ASCII case folding. An empty search matches everything. The selected entity
+must be nonzero. Its absence is represented by `exists=false`, no rows and no
+continuation; otherwise `exists=true`. Report identifiers order current diagnostics
+within a world and confer no execution ownership or session authority.
+
+Request limits are 1–128 rows; the configured result and response byte limits
+can produce smaller pages. Each request examines at most 4,096 candidates plus a
+lookahead. An empty or short page with `next` can occur under sparse filters;
+continue using that exact exclusive ordered key. `None` means the range is exhausted.
+Keys are positions, including deleted keys, and carry no authority. All operations
+recheck the authenticated world and Read capability. Request a fresh first page
+when changing filters or scope. A forward traversal advances strictly in key order;
+concurrent insertions or reattachments behind its boundary are visible on a new
+browse, and removals or availability updates affect later current reads. No fixed
+membership or count across multiple pages is promised. A row that cannot fit fails
+explicitly rather than disappearing from the scan.
+
+SubscribeBrowse retains one bounded page for the original request and emits
+notification 112, `[subscription:U,sequence:U,snapshot:BrowsePage]`, whenever its
+rows, existence or continuation change. Apply each snapshot atomically. Use
+Unsubscribe (25) before replacing the page subscription; the existing subscription
+capacity, sequence, terminal (104), cancellation and disconnect rules apply.
+General structural queries and their value projections retain their existing bounds.
 
 ## Notifications, teardown and resource bounds
 

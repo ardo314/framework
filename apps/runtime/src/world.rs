@@ -1,3 +1,4 @@
+pub(crate) mod browse;
 mod encoding;
 mod executables;
 mod lifecycle;

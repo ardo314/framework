@@ -103,6 +103,26 @@ export async function runQueries(sdk, url, token, handle) {
     for (const target of overflow) await world.addRelationship(a, PARENT, target);
     await rejects(() => world.relationships(), sdk.RemoteError, "result_limit");
     check((await world.query({ filter: { entities: [a] }, project: [COUNTER] })).rows[0].components[0].value === 9n, "failed large reads leave the session usable");
+    const first = await world.browse({ kind: "entity" });
+    check(first.rows.length === 100 && first.next !== null);
+    const second = await world.browse({ kind: "entity", after: first.next });
+    check(second.rows.length > 0 && second.rows[0].id > first.rows.at(-1).id);
+    const newest = overflow.at(-1);
+    check((await world.browse({ kind: "entity", search: newest.id.toString() })).rows.some(row => row.id === newest.id));
+    const request = { kind: "component", entity: newest };
+    const feed = await world.subscribeBrowse(request);
+    try {
+      check(feed.current.exists && feed.current.rows.length === 0);
+      await world.setComponent(newest, COUNTER, { value: 18446744073709551615n });
+      const { value: change } = await feed.next();
+      check(change.snapshot.rows[0].typeId === COUNTER && change.snapshot.scope === world.scope);
+      await world.deleteEntity(newest);
+      check((await feed.next()).value.snapshot.exists === false);
+      await rejects(() => other.browse(request), sdk.ValueError);
+    } finally { check(await feed.close()); }
+    check((await readWorld.browse({ kind: "entity", limit: 1 })).rows.length === 1);
+    await rejects(() => world.browse({ kind: "entity", limit: 0 }), sdk.ValueError);
+    await rejects(() => world.browse({ kind: "entity" }, { signal: abort.signal }), sdk.CancelledError);
     return { checks };
   } finally {
     try {

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Generic, Self, TypeVar
 
 from .world import Instances
+from .browse import BrowsePage, result as browse_result
 from .values import Entity
 
 from . import _cbor as cbor
@@ -26,6 +27,12 @@ class QueryChange(Generic[T]):
 class InstanceChange:
     sequence: int
     snapshot: Instances
+
+
+@dataclass(frozen=True)
+class BrowseChange:
+    sequence: int
+    snapshot: BrowsePage
 
 
 @dataclass(frozen=True)
@@ -170,6 +177,22 @@ class EventSubscription(Subscription[ApplicationEvent[T]]):
         return ApplicationEvent(sequence, self.source._decode(cbor.binary(payload)))
 
 
+class BrowseSubscription(Subscription[BrowseChange]):
+    operation = 112
+
+    def __init__(self, world, request, codec):
+        super().__init__(world)
+        self._request, self._codec = request, codec
+
+    def _initial(self, body):
+        return browse_result(self._codec, self._request, body)
+
+    def _decode(self, body):
+        _, sequence, snapshot = cbor.array(body, 3)
+        self.snapshot = self._initial(snapshot)
+        return BrowseChange(sequence, self.snapshot)
+
+
 class Subscriptions:
     def __init__(self, client):
         self.client = client
@@ -211,7 +234,7 @@ class Subscriptions:
                 if feed is not None:
                     feed._end(SubscriptionEnded("cancelled", "unsubscribe"))
             return
-        if operation not in (23, 24, 26):
+        if operation not in (23, 24, 26, 38):
             return
         feed = self.entries.get((world, request_id))
         if feed is None:

@@ -84,7 +84,10 @@ try {
     WebSocket.prototype.send = function(data) { if (hold) pending.push([this, data]); else send.call(this, data); };
   });
   await page.goto(origin);
-  const waitText = (selector, text) => page.waitForFunction(([selector, text]) => document.querySelector(selector)?.textContent.includes(text), [selector, text]);
+  const waitText = async (selector, text) => {
+    try { await page.waitForFunction(([selector, text]) => document.querySelector(selector)?.textContent.includes(text), [selector, text]); }
+    catch (error) { console.error("Inspector text timeout:", selector, text, await page.locator(selector).textContent(), "status:", await page.locator("#status").textContent(), "message:", await page.locator("#message").textContent(), errors); throw error; }
+  };
   const waitValue = async text => {
     try { await page.waitForFunction(text => document.querySelector("#editor").value.includes(text), text); }
     catch (error) { console.error("Editor UI:", await page.locator("#message").textContent(), await page.locator("#edit-status").textContent(), await page.locator("#status").textContent(), "Page errors:", errors); throw error; }
@@ -285,6 +288,33 @@ try {
   await runInvocation({ page, world, other, url, connect, waitText });
   await runEvents({ page, world, other, url, connect, waitText });
   await runStreams({ page, world, other, connect, waitText });
+  // The runtime's full query/instance cap is 128. Browse a larger world without
+  // requiring any whole-world snapshots or component-value projection.
+  await instanceAction(page, "disconnect");
+  const scalePrefix = "test:inspector-scale@1.0.0/";
+  const scaleNames = Array.from({ length: 140 }, (_, i) => "n" + String(i).padStart(3, "0"));
+  await other.installSchemas([`package test:inspector-scale@1.0.0; ${scaleNames.map(i => `component part-${i} { value: u64 } service service-${i};`).join(" ")}`]);
+  await other.refreshSchemas();
+  const scaleEntities = [];
+  for (const i of scaleNames) { scaleEntities.push(await other.createEntity()); await other.declareService(scalePrefix + "service-" + i); }
+  const last = scaleEntities.at(-1);
+  for (const i of scaleNames) await other.setComponent(last, scalePrefix + "part-" + i, { value: 18446744073709551615n });
+  await connect("inspector-browser-read-credential-0000001", true); await selectWorld(page, "2"); await waitText("#message", "Connected. Choose");
+  await openWindow(page, "entities"); await openWindow(page, "services");
+  assert.equal(await page.locator("#entity-list button").count(), 100);
+  assert.equal(await page.locator("#service-list .catalog-row").count(), 100);
+  await page.locator("#entity-list + .list-pagination").getByRole("button", { name: "Next page" }).click();
+  await page.getByRole("button", { name: `Entity ${last.id}`, exact: true }).click();
+  await page.waitForFunction(() => document.querySelectorAll("#attached-components .component-section").length === 100);
+  await page.locator("#attached-components + .list-pagination").getByRole("button", { name: "Next page" }).click();
+  await page.locator(`#attached-components [data-type="${scalePrefix}part-n139"]`).waitFor();
+  assert.equal(await page.locator("#attached-components .component-section").count(), 40);
+  await page.locator("#filter").fill(String(scaleEntities[0].id));
+  await page.getByRole("button", { name: `Entity ${scaleEntities[0].id}`, exact: true }).waitFor();
+  assert.equal(await page.locator("#entity-title").textContent(), `Entity ${last.id}`, "Changing browse pages preserves selection");
+  await page.locator("#service-filter").fill("service-n139");
+  await waitText("#service-list", "service-n139"); assert.equal(await page.locator("#service-list .catalog-row").count(), 1);
+  await other.deleteEntity(last); await waitText("#entity-title", "Select an entity");
   // An abrupt runtime loss must invalidate retained state and disable all editing.
   children[1].kill(); await waitText("#status", "Continuity lost"); assert.equal(await page.locator("#workspace").isVisible(), false); assert.equal(await page.locator("#save").isEnabled(), false);
   assert.deepEqual(errors, []); console.log("Inspector against framework-runtime app: lossless values, browser editing/conflicts, live discovery, world isolation, reflection refresh, read-only access, disconnect and responsive layout passed.");

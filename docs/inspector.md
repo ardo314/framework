@@ -54,14 +54,19 @@ Dividers can also be resized with arrow keys. Reset layout in the Window menu re
 The browser stores only window IDs, active tabs and splitter sizes in local storage.
 
 Worlds, Entities, Systems, Services and Definitions have independent search fields
-and pages of up to 100 matching rows. Systems and services show live declaration
-availability. Pages are local views of the current SDK snapshots; network query
-pagination is a separate runtime feature.
+and pages of up to 100 matching rows. Entity, system and service pages use runtime
+metadata browsing and live page observations; Worlds and Definitions page their
+session and reflection data locally. Systems and services show live declaration
+availability. First, previous and next controls navigate current keyset pages.
+An empty filtered page may have a continuation. A new search starts at the beginning;
+there is no fixed total across concurrent changes. Entity ID suggestions use the
+current entity page and accept manually entered IDs outside it.
 
-Select an entity to see its attached components and behaviours. Behaviour attachments
-follow the live instance observation. Component attachment discovery uses bounded
-concurrent presence-only queries against the selected entity; it refreshes on
-selection, local edits, schema refresh and the explicit Refresh button. To edit a
+Select an entity to see live pages of its attached components and behaviours.
+Component attachment metadata contains exact type identities only. It never projects
+component values or issues presence queries for every installed type. Browsing other
+entity pages preserves the selection; deletion clears it. Schema refresh and the
+explicit Refresh button renew attachment page observations. To edit a
 component, expand its attachment row. The selected component's fields are editable
 using controls for strings, integers, booleans, enum cases and lossless JSON for complex
 values. Field edits update the same JSON draft used by Save component; invalid field
@@ -69,13 +74,17 @@ input blocks saving until corrected. The JSON editor supports all existing value
 Only one component section is expanded at a time; collapse preserves its draft, and
 selecting another component loads its revision and value. Add Component opens a searchable picker;
 initialize the selected type by entering field values or lossless JSON and saving with
-the absent component revision. Add Behaviour attaches the selected type directly.
+the absent component revision. Types already visible on the current attachment page
+are omitted from the picker. Selecting an existing component on another page loads
+its actual value and revision. Add Behaviour attaches the selected type idempotently.
 Attachment row action menus offer Inspect Schema and Remove. Behaviour and service
 instance menus also open Invoke and Events with the instance's exact target selected
 (including the entity for behaviours). Invocation requires the Invoke capability;
 the existing explicit call and subscribe buttons start the operations. In Schema Inspector,
 named value and typed reference IDs link directly to their reflected definitions.
 Removal preserves the runtime's revision checks and implementation registration constraints.
+The Runtime window has separate bounded live pages for behaviours, services,
+systems and cooperative reports. Its raw metadata display contains only the current pages.
 
 Definitions lists installed component, behaviour, service and system definitions.
 Inspect Schema opens the schema inspector from a definition or instance row. It
@@ -215,7 +224,7 @@ or drains the old feed and clears its log. Reconnect does not restore subscripti
 Same-target schema refresh preserves the active feed. Clear displayed events does not
 stop the feed or reset its sequence.
 
-Live instance observations use a verified reflection snapshot. Refresh after schema
+Live metadata page observations use a verified reflection snapshot. Refresh after schema
 installation before creating instances of new types. If another client introduces
 unreflected instance types first and continuity is lost, reconnect for fresh reflection
 and explicitly subscribe again; the inspector does not silently recover or replay feeds.
@@ -247,7 +256,7 @@ system does not schedule or execute it. Removing a
 row requires confirmation of its type, entity (if applicable) and world. A current
 implementation registration can reject removal; input and instance data are retained.
 Declarations remain editable in every lifecycle state. Reflection refresh restarts
-the instance observation with the updated schema snapshot, so new executable types
+metadata page observations with the updated schema snapshot, so new executable types
 can be declared without reconnecting or rebuilding. Component drafts are preserved.
 
 Start/resume, Pause and Stop require the explicit Lifecycle connection option and

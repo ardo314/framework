@@ -4,7 +4,8 @@ import asyncio
 import unittest
 
 from framework_sdk import (Availability, Capability, Client, EntityFilter, LifecycleAction,
-                           Named, PluginState, Presence, RemoteError, SubscriptionEnded, ValueError)
+                           Named, PluginState, Presence, RemoteError, SubscriptionEnded, ValueError,
+                           BrowseKind, BrowseRequest)
 from test_generated import generated
 from test_runtime import TOKEN, READ_TOKEN, URL
 
@@ -81,6 +82,27 @@ class SubscriptionTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await feed.next()).added[0].entity, entity)
             await self.world.remove_relationship(entity, ROOT + 'parent', target)
             self.assertEqual((await feed.next()).removed, (entity,))
+
+    async def test_browse_metadata_pages_and_selected_entity_observation(self):
+        entities = [await self.world.create_entity() for _ in range(140)]
+        for entity in entities:
+            self.addAsyncCleanup(self.world.delete_entity, entity)
+        first = await self.world.browse(BrowseRequest(BrowseKind.ENTITY))
+        self.assertEqual(len(first.rows), 100)
+        second = await self.world.browse(BrowseRequest(BrowseKind.ENTITY, after=first.next))
+        self.assertGreater(second.rows[0].key, first.rows[-1].key)
+        selected = entities[-1]
+        matches = await self.world.browse(BrowseRequest(BrowseKind.ENTITY, search=str(selected.id)))
+        self.assertIn(selected.id, [row.key.id for row in matches.rows])
+        request = BrowseRequest(BrowseKind.COMPONENT, entity=selected)
+        async with await self.world.subscribe_browse(request) as feed:
+            self.assertEqual(feed.snapshot.rows, ())
+            await self.types.label.Value(text='metadata only').set(self.world, selected)
+            update = await asyncio.wait_for(feed.next(), 5)
+            self.assertEqual(update.snapshot.rows[0].key.type_id, self.types.label.Value.TYPE_ID)
+            self.assertEqual(feed.snapshot, update.snapshot)
+        with self.assertRaises(ValueError):
+            await (await self.client.world(2)).browse(request)
 
     async def test_instance_availability_is_separate_from_persistent_query_membership(self):
         entity = await self.world.create_entity()

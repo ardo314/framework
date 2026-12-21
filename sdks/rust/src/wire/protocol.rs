@@ -449,6 +449,9 @@ pub mod op {
     pub const REGISTER_CHECKED: u16 = 34;
     pub const GET_OR_CREATE_ENTITY: u16 = 35;
     pub const ENSURE_SCHEMAS: u16 = 36;
+    pub const BROWSE: u16 = 37;
+    pub const SUBSCRIBE_BROWSE: u16 = 38;
+    pub const BROWSE_CHANGED: u16 = 112;
     pub const STREAM_SCOPE: u16 = 106;
     pub const STREAM_OPEN: u16 = 107;
     pub const STREAM_CREDITED: u16 = 108;

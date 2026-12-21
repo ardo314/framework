@@ -84,14 +84,14 @@ export async function runRelationships({ page, world, other, connect, waitText }
   await add(ob.id); await waitRow(oa.id, ob.id);
   // Switch while opening a query: drain the stale handshake without closing the session.
   await page.evaluate(async () => {
-    const { World } = await import("/sdk/index.js"), original = World.prototype.subscribeQuery;
+    const { World } = await import("/sdk/index.js"), original = World.prototype.subscribeBrowse;
     let release, held = false; const gate = new Promise(resolve => { release = resolve; });
     globalThis.entitySnapshotHeld = () => held;
     globalThis.releaseEntitySnapshot = release;
-    globalThis.restoreEntitySnapshot = () => { release(); World.prototype.subscribeQuery = original; };
-    World.prototype.subscribeQuery = async function(query = {}, options) {
+    globalThis.restoreEntitySnapshot = () => { release(); World.prototype.subscribeBrowse = original; };
+    World.prototype.subscribeBrowse = async function(query, options) {
       const feed = await original.call(this, query, options);
-      if (this.scope.world === 1n && !query.related && !query.project && !query.filter) { held = true; await gate; }
+      if (this.scope.world === 1n && query.kind === "entity") { held = true; await gate; }
       return feed;
     };
   });

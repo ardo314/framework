@@ -1,6 +1,7 @@
 import { Availability } from "@framework/world-sdk";
-import type { Declaration, Instances, SingletonInstance, World } from "@framework/world-sdk";
+import type { BrowseRow, Declaration, World } from "@framework/world-sdk";
 import { PagedList } from "./paged-list.js";
+import { BrowsePager } from "./browse-pager.js";
 
 export const DEFINITION_DRAG = "application/x-framework-definition";
 export type DefinitionKind = "component" | "behaviour" | "service" | "system";
@@ -34,37 +35,39 @@ export class CatalogPanel {
   #world: World | undefined;
   #selectedSchema: string | undefined;
   #drag: DefinitionDrag | undefined;
-  #services: PagedList<SingletonInstance>;
-  #systems: PagedList<SingletonInstance>;
+  #services: BrowsePager;
+  #systems: BrowsePager;
   #definitions: PagedList<Declaration>;
   #kind = element<HTMLSelectElement>("definition-kind");
   constructor(private openSchemaWindow: () => void, private openPackageSource: (id: string) => void,
-    private callableActions: (world: World, type: string) => readonly { label: string; run: () => void; disabled?: boolean }[]) {
-    const match = (instance: SingletonInstance, filter: string): boolean => instance.typeId.toLowerCase().includes(filter);
-    const instanceRow = (instance: SingletonInstance): HTMLElement => {
-      const row = labelRow(instance.typeId, instance.availability === Availability.Available ? "Available" : "Unavailable");
+    private callableActions: (world: World, type: string) => readonly { label: string; run: () => void; disabled?: boolean }[], failed: (error: unknown) => void) {
+    const instanceRow = (instance: BrowseRow, service: boolean): HTMLElement => {
+      const row = labelRow(instance.typeId, instance.status === Availability.Available ? "Available" : "Unavailable");
       const world = this.#world;
-      contextActions(row, [{ label: "Inspect Schema", run: () => this.inspect(instance.typeId) }, ...(world && world.schemas.declaration(instance.typeId).kind === "service" ? this.callableActions(world, instance.typeId) : [])]); return row;
+      contextActions(row, [{ label: "Inspect Schema", run: () => this.inspect(instance.typeId) }, ...(world && service ? this.callableActions(world, instance.typeId) : [])]); return row;
     };
-    this.#systems = new PagedList(element("system-filter"), element("system-list"), match, instanceRow, "No matching systems.");
-    this.#services = new PagedList(element("service-filter"), element("service-list"), match, instanceRow, "No matching services.");
+    const systems = element("system-list"), services = element("service-list");
+    this.#systems = new BrowsePager(systems, "system", element("system-filter"), page => {
+      systems.replaceChildren(...(page?.rows.map(row => instanceRow(row, false)) ?? [])); if (!systems.childElementCount) systems.textContent = "No matching systems.";
+    }, failed);
+    this.#services = new BrowsePager(services, "service", element("service-filter"), page => {
+      services.replaceChildren(...(page?.rows.map(row => instanceRow(row, true)) ?? [])); if (!services.childElementCount) services.textContent = "No matching services.";
+    }, failed);
     this.#definitions = new PagedList(element("definition-filter"), element("definition-list"), (definition, filter) =>
       (this.#kind.value === "all" || this.#kind.value === definition.kind) && definition.id.toLowerCase().includes(filter), definition => this.#definitionRow(definition), "No matching definitions.");
     this.#kind.onchange = () => this.#definitions.render();
   }
-  bind(world: World | undefined): void {
+  async bind(world: World | undefined): Promise<void> {
     this.#world = world; this.#selectedSchema = undefined; this.#drag = undefined;
-    this.#systems.reset(); this.#services.reset(); this.#definitions.reset(); this.#kind.value = "all";
+    this.#definitions.reset(); this.#kind.value = "all";
     this.schemas(); this.#showSchema();
+    await Promise.all([this.#systems.bind(world), this.#services.bind(world)]);
   }
   schemas(): void {
     this.#definitions.set(this.#world?.schemas.packages.flatMap(p => p.declarations).filter(d => isDefinition(d.kind)) ?? []);
     this.#showSchema();
   }
-  instances(snapshot: Instances | null): void {
-    if (!snapshot || snapshot.scope !== this.#world?.scope) return;
-    this.#services.set(snapshot.services); this.#systems.set(snapshot.systems);
-  }
+  async refresh(): Promise<void> { await Promise.all([this.#systems.refresh(), this.#services.refresh()]); }
   inspect(id: string): void { if (!this.#world) return; this.#selectedSchema = id; this.#showSchema(); this.openSchemaWindow(); }
   dragged(event: DragEvent): DefinitionDrag | undefined {
     const dragged = this.#drag;

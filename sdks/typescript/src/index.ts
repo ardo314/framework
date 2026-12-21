@@ -7,11 +7,12 @@ export { ExecutableContract, GeneratedCallable, PluginBinding } from "./executab
 export type { PluginImplementation } from "./executable-bindings.js";
 export { Presence } from "./queries.js";
 export type { EntityFilter, RelationshipStep, RelationshipMatch, Query, ComponentColumn, QueryRow, QueryResult, Relationship, Projection, ProjectionValue, ProjectedValues } from "./queries.js";
+export type { BrowseKind, BrowseKey, BrowseRequest, BrowseRow, BrowsePage } from "./browse.js";
 export { WorldState, LifecycleAction, Availability, PluginState } from "./world-state.js";
 export type { LifecycleStatus, LifecycleReport, BehaviourInstance, SingletonInstance, Instances } from "./world-state.js";
 export type { SchemaSource } from "./schema-control.js";
 export { Observation, ObservationEnded } from "./subscriptions.js";
-export type { QueryChange, InstanceChange, QuerySubscription, InstanceSubscription, LifecycleObservation, ApplicationEvent, EventSubscription } from "./subscriptions.js";
+export type { QueryChange, InstanceChange, QuerySubscription, InstanceSubscription, BrowseChange, BrowseSubscription, LifecycleObservation, ApplicationEvent, EventSubscription } from "./subscriptions.js";
 export { EventSource, EventBinding } from "./events.js";
 export { DEFAULT_LIMITS } from "./cbor.js";
 export type { Limits } from "./cbor.js";

@@ -51,6 +51,13 @@ The lifecycle target itself remains the separate operation-100 notification.
 Subscriptions are independent: there is no shared sequence or cross-feed transaction.
 Code needing a current consistent read can issue Query or Instances again.
 
+SubscribeBrowse (38) retains just one bounded metadata page using the request and
+keyset contract in [protocol.md](protocol.md#bounded-metadata-browsing). BrowseChanged
+(112) sends `[subscription:u64, sequence:u64, snapshot:BrowsePage]` whenever the
+current page changes. The next key may move as the page changes; use the current
+key to navigate and unsubscribe the old page. No full result or replay history is
+retained. A selected entity's deletion yields an explicit `exists=false` page.
+
 ## Bounds, cancellation and recovery
 
 Defaults admit at most 256 subscriptions globally and 16 per session across query,

@@ -12,6 +12,7 @@ from .schema import Schemas
 from .values import Behaviour, Entity, Scope, ValueCodec
 from .queries import (ComponentColumn, EntityFilter, Presence, PresenceKind, QueryResult,
                       QueryRow, RelationshipMatch, RelationshipStep, _sequence)
+from .browse import BrowseRequest, BrowsePage, plan as browse_plan, result as browse_result
 
 if TYPE_CHECKING:
     from .bindings import ComponentBinding
@@ -311,6 +312,15 @@ class World:
     async def subscribe_instances(self) -> InstanceSubscription:
         from .subscriptions import InstanceSubscription
         return await self._client._subscriptions.start(InstanceSubscription(self), 24, [])
+
+    async def browse(self, request: BrowseRequest) -> BrowsePage:
+        codec, body = self.codec, browse_plan(self, request)
+        return browse_result(codec, request, await self._request(37, body))
+
+    async def subscribe_browse(self, request: BrowseRequest):
+        from .subscriptions import BrowseSubscription
+        body = browse_plan(self, request)
+        return await self._client._subscriptions.start(BrowseSubscription(self, request, self.codec), 38, body)
 
     async def attach_behaviour(self, entity: Entity, type_id: str | PluginImplementation | PluginBinding) -> None:
         if not isinstance(type_id, str):

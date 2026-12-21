@@ -23,9 +23,9 @@ pub enum InstanceStatus {
 
 #[derive(Debug, Default)]
 pub(super) struct Executables {
-    behaviours: BTreeMap<EntityId, BTreeSet<Arc<str>>>,
-    services: BTreeSet<Arc<str>>,
-    systems: BTreeSet<Arc<str>>,
+    pub(super) behaviours: BTreeMap<EntityId, BTreeSet<Arc<str>>>,
+    pub(super) services: BTreeSet<Arc<str>>,
+    pub(super) systems: BTreeSet<Arc<str>>,
     execution: ExecutionRegistry,
 }
 
@@ -47,6 +47,13 @@ impl ExecutionRegistry {
 }
 
 impl Executables {
+    pub(super) fn availability(&self, concrete: &str) -> InstanceStatus {
+        if self.execution.implementations.contains_key(concrete) {
+            InstanceStatus::Available
+        } else {
+            InstanceStatus::Unavailable
+        }
+    }
     #[cfg(test)]
     pub(super) fn has_connections(&self) -> bool {
         !self.execution.connections.is_empty()
@@ -467,11 +474,14 @@ impl World {
         self.executables
             .execution
             .require_unregistered(address.concrete_type())?;
-        Ok(self
-            .executables
-            .behaviours
-            .get_mut(&address.entity.id)
-            .is_some_and(|types| types.remove(&address.concrete)))
+        let Some(types) = self.executables.behaviours.get_mut(&address.entity.id) else {
+            return Ok(false);
+        };
+        let removed = types.remove(&address.concrete);
+        if types.is_empty() {
+            self.executables.behaviours.remove(&address.entity.id);
+        }
+        Ok(removed)
     }
 
     /// Lists persistent concrete attachments, regardless of execution availability.

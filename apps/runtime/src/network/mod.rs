@@ -3,6 +3,7 @@
 #![doc = include_str!("../../../../docs/protocol.md")]
 
 mod blobs;
+mod browse;
 mod bulk;
 mod config;
 mod contracts;

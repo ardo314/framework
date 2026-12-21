@@ -679,6 +679,35 @@ releasing admission, including late replies to cancelled/timed-out requests. Wro
 echoed columns, duplicate/unordered roots, malformed component cells and duplicate
 or invalid relationship tuples close the session with `ProtocolError`.
 
+## Metadata pages
+
+Use `world.browse({ kind: "entity", search: "12", limit: 100 })` to read a
+bounded current page. Pass its `next` key as `after` on the next request, including
+when a filtered page happens to be empty. A null continuation means the range is
+exhausted. Kinds `behaviour`, `service`, `system`, `component` and `report` browse
+the corresponding metadata. Components require an entity; behaviours can
+optionally restrict to one entity.
+
+```typescript
+const request = { kind: "component", entity } as const;
+const feed = await world.subscribeBrowse(request);
+try {
+  console.log(feed.current?.rows.map(row => row.typeId));
+  for await (const change of feed) {
+    console.log(change.snapshot.exists, change.snapshot.rows);
+    break;
+  }
+} finally {
+  await feed.close();
+}
+```
+
+Pages carry identities and availability/report status without component values.
+Each page is current at its read or notification. Start over to include insertions
+behind the cursor. An absent selected entity has `exists: false`. Browse requests
+accept the ordinary timeout and abort options. Active observations use standard
+sequence and cancellation fences. See [the wire contract](protocol.md#bounded-metadata-browsing).
+
 ## Persistent declarations, lifecycle and diagnostics
 
 `attachBehaviour(entity, concreteId)` creates a persistent behaviour attachment;

@@ -10,6 +10,8 @@ import type { SessionControl } from "./session-control.js";
 import { Entity } from "./values.js";
 import { instanceResult, lifecycleResult } from "./world-state.js";
 import type { Instances, LifecycleStatus } from "./world-state.js";
+import { browsePlan, browseResult } from "./browse.js";
+import type { BrowseRequest, BrowsePage } from "./browse.js";
 
 const KEY = Symbol("observation"), CAPACITY = 8, MAX_FEEDS = 16;
 export class ObservationEnded extends FrameworkError {
@@ -26,6 +28,8 @@ export interface ApplicationEvent<T = unknown> { readonly sequence: bigint; read
 export type EventSubscription<T = unknown> = Observation<ApplicationEvent<T>, null>;
 export type QuerySubscription<P extends readonly Projection[] = readonly string[]> = Observation<QueryChange<P>, QueryResult<P>>;
 export type InstanceSubscription = Observation<InstanceChange, Instances>;
+export interface BrowseChange { readonly sequence: bigint; readonly snapshot: BrowsePage; }
+export type BrowseSubscription = Observation<BrowseChange, BrowsePage>;
 export type LifecycleObservation = Observation<LifecycleStatus>;
 
 /** Async iteration yields changes, not the initial snapshot. Explicitly close unused feeds. */
@@ -68,7 +72,7 @@ export class Observation<T, S = T> implements AsyncIterableIterator<T> {
 }
 
 interface Entry {
-  world: World; operation: 102 | 103 | 105; code: "resync_required" | "event_gap"; id: bigint; sequence: bigint; terminal: boolean;
+  world: World; operation: 102 | 103 | 105 | 112; code: "resync_required" | "event_gap"; id: bigint; sequence: bigint; terminal: boolean;
   cancellation?: Promise<boolean>;
   initialize(body: Wire): void; change(body: Wire): boolean; end(error?: Error): void;
   release(): void;
@@ -168,6 +172,18 @@ export class Observations {
       release: () => {},
     };
     await this.#start(entry, 24, [], options); return feed;
+  }
+  async browse(world: World, request: BrowseRequest, options?: RequestOptions): Promise<BrowseSubscription> {
+    const codec = world.codec, plan = browsePlan(codec, request);
+    const feed = new Observation<BrowseChange, BrowsePage>(KEY, options => this.#cancel(entry, options));
+    const entry: Entry = { world, operation: 112, code: "resync_required", id: 0n, sequence: 0n, terminal: false,
+      initialize: body => feed.initialize(KEY, browseResult(codec, plan, body)),
+      change: body => {
+        const snapshot = browseResult(codec, plan, array(body, 3)[2]!);
+        return feed.deliver(KEY, entry.sequence, Object.freeze({ sequence: entry.sequence, snapshot }), snapshot);
+      }, end: error => feed.end(KEY, error), release: () => {},
+    };
+    await this.#start(entry, 38, plan.body, options); return feed;
   }
   async event<T>(world: World, body: Wire, decode: (data: Uint8Array) => T, options?: RequestOptions): Promise<EventSubscription<T>> {
     const feed = new Observation<ApplicationEvent<T>, null>(KEY, options => this.#cancel(entry, options));

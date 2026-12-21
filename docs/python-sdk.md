@@ -465,6 +465,30 @@ mutations do not update a previously returned result. Read again for current dat
 Query cells do not contain conditional revisions: use `get_component`/typed `get`
 when an expected revision is needed.
 
+## Metadata pages
+
+Use `BrowseRequest(BrowseKind.ENTITY, search="12", limit=100)` with
+`await world.browse(request)`. The page's `next` key is the next exclusive `after`
+boundary. A short or empty page can have a continuation. `None` ends the range.
+Other kinds browse behaviours, services, systems, attached component IDs and
+plugin lifecycle reports. Components require a world-bound entity. Behaviours
+optionally restrict to one entity.
+
+```python
+from framework_sdk import BrowseKind, BrowseRequest
+
+request = BrowseRequest(BrowseKind.COMPONENT, entity=entity)
+async with await world.subscribe_browse(request) as feed:
+    print(feed.snapshot.rows)
+    change = await feed.next()
+    print(change.snapshot.exists, change.snapshot.rows)
+```
+
+These are consistent current metadata reads, without retained traversal snapshots
+or component payloads. Row keys advance in order. Restart to see insertions
+behind the cursor. Subscription cancellation and continuity loss follow the
+ordinary subscription contract. See [the wire contract](protocol.md#bounded-metadata-browsing).
+
 ## Declarations, relationships and diagnostics
 
 `attach_behaviour(entity, type_id)`/`detach_behaviour(...)`,

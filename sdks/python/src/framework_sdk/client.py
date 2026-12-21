@@ -326,7 +326,7 @@ class Client:
                     if operation == 101:
                         self._execution.cancel_dispatch(world, decoded)
                         continue
-                    if operation in (102, 103, 104, 105):
+                    if operation in (102, 103, 104, 105, 112):
                         self._subscriptions.notification(world, operation, decoded)
                         continue
                     if 106 <= operation <= 111:

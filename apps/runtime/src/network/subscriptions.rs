@@ -14,8 +14,15 @@ use std::{
 use tokio::sync::mpsc::error::TrySendError;
 
 enum Observation {
-    Query { query: Query, rows: Vec<Value> },
+    Query {
+        query: Query,
+        rows: Vec<Value>,
+    },
     Instances(Value),
+    Browse {
+        request: super::browse::Browse,
+        previous: Value,
+    },
     Event(EventKey),
 }
 struct Subscription {
@@ -215,6 +222,18 @@ impl Subscription {
                     tuple(vec![Value::U64(id), Value::U64(next), current]),
                 )
             }
+            Observation::Browse { request, previous } => {
+                let current = request.page(config, world)?;
+                if *previous == current {
+                    return Ok(None);
+                }
+                *previous = current.clone();
+                (
+                    op::BROWSE_CHANGED,
+                    protocol::subscription_snapshot_type(super::browse::page_type()),
+                    tuple(vec![Value::U64(id), Value::U64(next), current]),
+                )
+            }
             Observation::Event(_) => return Ok(None),
         };
         self.sequence = next;
@@ -359,6 +378,18 @@ impl Host {
                 (
                     Observation::Instances(snapshot.clone()),
                     protocol::instances_type(),
+                    snapshot,
+                )
+            }
+            op::SUBSCRIBE_BROWSE => {
+                let request = super::browse::Browse::decode(&self.protocol, &request.body)?;
+                let snapshot = request.page(&self.config, world)?;
+                (
+                    Observation::Browse {
+                        request,
+                        previous: snapshot.clone(),
+                    },
+                    super::browse::page_type(),
                     snapshot,
                 )
             }

@@ -1,6 +1,7 @@
-import { Availability, Presence } from "@framework/world-sdk";
-import type { BehaviourInstance, Declaration, Instances, World } from "@framework/world-sdk";
+import { Availability } from "@framework/world-sdk";
+import type { BrowseRow, Declaration, World } from "@framework/world-sdk";
 import { contextActions } from "./catalog-ui.js";
+import { BrowsePager } from "./browse-pager.js";
 
 function el<T extends HTMLElement>(id: string): T { return document.getElementById(id) as T; }
 type Kind = "component" | "behaviour";
@@ -10,21 +11,33 @@ interface Actions {
   removeComponent(type: string): Promise<void>;
   mutateBehaviour(type: string, remove: boolean): Promise<void>;
   callableActions(world: World, type: string, entity?: bigint): readonly { label: string; run: () => void; disabled?: boolean }[];
+  missing(entity: bigint): void;
+  failed(error: unknown): void;
 }
-/** Entity metadata uses bounded, presence-only queries. Behaviour instances are live. */
+/** One live metadata page per attachment kind, with no component payload reads. */
 export class AttachmentsPanel {
   #world: World | undefined;
   #entity: bigint | undefined;
   #write = false;
-  #request: AbortController | undefined;
+  #componentPages: BrowsePager;
+  #behaviourPages: BrowsePager;
   #components: string[] = [];
-  #instances: readonly BehaviourInstance[] = [];
+  #instances: readonly BrowseRow[] = [];
   #declarations: Declaration[] = [];
   #loaded = false;
   #loading = false;
   #activeComponent: string | undefined;
   #expanded = true;
   constructor(private actions: Actions) {
+    this.#componentPages = new BrowsePager(el("attached-components"), "component", undefined, page => {
+      this.#components = page?.rows.map(row => row.typeId) ?? []; this.#loaded = !!page; this.#loading = page === null && this.#entity !== undefined;
+      if (page && !page.exists && this.#entity !== undefined) { this.actions.missing(this.#entity); return; }
+      if (page) el("attachment-status").textContent = "Component attachments refreshed.";
+      this.#render();
+    }, actions.failed);
+    this.#behaviourPages = new BrowsePager(el("attached-behaviours"), "behaviour", undefined, page => {
+      this.#instances = page?.rows ?? []; this.#renderBehaviours(); this.#picker("behaviour");
+    }, actions.failed);
     el("attachments-refresh").onclick = () => { void this.refresh(); };
     for (const kind of ["component", "behaviour"] as const) {
       el(`add-${kind}-search`).oninput = () => this.#picker(kind);
@@ -40,10 +53,12 @@ export class AttachmentsPanel {
   }
   select(id: bigint | undefined): void {
     if (this.#entity === id && id !== undefined) return;
-    this.#request?.abort(); this.#request = undefined; this.#entity = id; this.#components = []; this.#loaded = false; this.#loading = false; this.#activeComponent = undefined; this.#expanded = true;
+    this.#entity = id; this.#components = []; this.#loaded = false; this.#loading = false; this.#activeComponent = undefined; this.#expanded = true;
     el("attachment-status").textContent = "";
     for (const kind of ["component", "behaviour"] as const) { el<HTMLInputElement>(`add-${kind}-search`).value = ""; el<HTMLDetailsElement>(`${kind}-picker`).open = false; }
-    this.#render(); if (id !== undefined) void this.refresh();
+    this.#render(); const entity = id === undefined ? undefined : this.#world?.entity(id);
+    void this.#componentPages.bind(entity ? this.#world : undefined, entity);
+    void this.#behaviourPages.bind(entity ? this.#world : undefined, entity);
   }
   showComponent(type: string): void { this.#activeComponent = type; this.#expanded = true; this.#placeEditor(); }
   #placeEditor(): void {
@@ -57,28 +72,11 @@ export class AttachmentsPanel {
     if (editor.parentElement !== destination) destination.append(editor);
     editor.hidden = !this.#expanded && destination !== el("component-editor-home");
   }
-  schemas(): void { this.#declarations = this.#world?.schemas.packages.flatMap(p => p.declarations) ?? []; if (this.#entity !== undefined) void this.refresh(); }
-  instances(snapshot: Instances | null): void {
-    if (!snapshot || snapshot.scope !== this.#world?.scope) return;
-    this.#instances = snapshot.behaviours; this.#renderBehaviours(); this.#picker("behaviour");
-  }
+  schemas(): void { this.#declarations = this.#world?.schemas.packages.flatMap(p => p.declarations) ?? []; this.#picker("component"); this.#picker("behaviour"); }
   async refresh(): Promise<void> {
-    const world = this.#world, id = this.#entity;
-    if (!world || id === undefined) return;
-    this.#request?.abort(); const request = new AbortController(); this.#request = request; this.#loading = true;
-    this.#render(); const found: string[] = [], types = this.#declarations.filter(d => d.kind === "component");
-    try {
-      const entity = world.entity(id);
-      for (let offset = 0; offset < types.length; offset += 4) {
-        const batch = types.slice(offset, offset + 4);
-        const matches = await Promise.all(batch.map(d => world.query({ filter: { entities: [entity], all: [Presence.component(d.id)] } }, { signal: request.signal })));
-        if (request.signal.aborted) return;
-        batch.forEach((d, index) => { if (matches[index]!.rows.length) found.push(d.id); });
-      }
-      if (request.signal.aborted) return;
-      this.#components = found; this.#loaded = true; el("attachment-status").textContent = "Component attachments refreshed.";
-    } catch (error) { if (!request.signal.aborted) el("attachment-status").textContent = `Unable to read component attachments: ${error instanceof Error ? error.message : String(error)}`; }
-    finally { if (!request.signal.aborted) { this.#loading = false; this.#render(); } }
+    if (!this.#world || this.#entity === undefined) return;
+    this.#loading = true; this.#render();
+    await Promise.all([this.#componentPages.refresh(), this.#behaviourPages.refresh()]);
   }
   #render(): void {
     const list = el("attached-components"), selected = this.#entity !== undefined;
@@ -101,17 +99,17 @@ export class AttachmentsPanel {
   }
   #renderBehaviours(): void {
     const list = el("attached-behaviours"); list.replaceChildren();
-    if (this.#entity !== undefined) for (const instance of this.#instances.filter(item => item.address.entity.id === this.#entity)) {
-      const type = instance.address.typeId, row = document.createElement("div"), label = document.createElement("div"); row.className = "catalog-row"; row.dataset.type = type; label.className = "catalog-label";
-      label.textContent = `${type} (${instance.availability === Availability.Available ? "Available" : "Unavailable"})`; row.append(label);
-      contextActions(row, [{ label: "Inspect Schema", run: () => this.actions.inspect(type) }, ...this.actions.callableActions(this.#world!, type, instance.address.entity.id), { label: "Remove", disabled: !this.#write, run: () => { void this.actions.mutateBehaviour(type, true); } }]); list.append(row);
+    if (this.#entity !== undefined) for (const instance of this.#instances) {
+      const type = instance.typeId, row = document.createElement("div"), label = document.createElement("div"); row.className = "catalog-row"; row.dataset.type = type; label.className = "catalog-label";
+      label.textContent = `${type} (${instance.status === Availability.Available ? "Available" : "Unavailable"})`; row.append(label);
+      contextActions(row, [{ label: "Inspect Schema", run: () => this.actions.inspect(type) }, ...this.actions.callableActions(this.#world!, type, instance.id), { label: "Remove", disabled: !this.#write, run: () => { void this.actions.mutateBehaviour(type, true); } }]); list.append(row);
     }
     if (!list.childElementCount) list.textContent = this.#entity === undefined ? "Select an entity." : "No attached behaviours.";
   }
   #picker(kind: Kind): void {
     const select = el<HTMLSelectElement>(`add-${kind}-type`), previous = select.value;
     const query = el<HTMLInputElement>(`add-${kind}-search`).value.trim().toLowerCase();
-    const attached = kind === "component" ? this.#components : this.#instances.filter(i => i.address.entity.id === this.#entity).map(i => i.address.typeId);
+    const attached = kind === "component" ? this.#components : this.#instances.map(i => i.typeId);
     select.replaceChildren();
     for (const d of this.#declarations.filter(d => d.kind === kind && d.id.toLowerCase().includes(query) && !attached.includes(d.id))) { const option = document.createElement("option"); option.value = d.id; option.textContent = d.id; select.append(option); }
     if ([...select.options].some(o => o.value === previous)) select.value = previous;

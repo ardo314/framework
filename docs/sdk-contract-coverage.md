@@ -15,6 +15,7 @@ browsers cannot own implementations.
 | Canonical reflection, exact fingerprints, schema install/rollback, source export | `runtime_contract/mod.rs`, `integration.rs`, `contract.rs` | `test_world.py`, `test_generated.py`, `test_values.py` | `schema-control.mjs`, `session.mjs`, `generated.mjs` |
 | Entity/component mutations, absent values, revisions, conditional conflicts | `integration.rs`, `runtime_contract/mod.rs` | `test_runtime.py`, `test_generated.py`, `test_world.py` | `online.mjs`, `component-adapters.mjs`, `world-state.mjs` |
 | Structural queries, optional projections, directed relationships, world isolation | `runtime_contract/mod.rs`, `integration.rs` | `test_world.py`, `test_world_peer.py` | `queries.mjs`, `component-adapters.mjs` |
+| Bounded metadata browse pages, exact attachment identities, page observations and keyset progression | `runtime_contract/mod.rs` | `test_subscriptions.py` | `queries.mjs` |
 | Attach/detach, service/system declaration/removal, availability and diagnostics | `runtime_contract/mod.rs`, `integration.rs` | `test_world.py`, `test_execution.py` | `world-state.mjs`, `node-subscriptions.mjs` |
 | Lifecycle, readiness, stop/pause, checked registration/unregistration | `integration.rs`, `runtime_contract/mod.rs` | `test_execution.py`, `test_world.py` | `execution.mjs`, `node-execution.mjs`, `world-state.mjs` |
 | Invoke/dispatch, inherited methods, nominal/domain results, nested calls | `integration.rs` | `test_execution.py`, `test_conformance.py` | `execution.mjs`, `conformance.mjs` |
