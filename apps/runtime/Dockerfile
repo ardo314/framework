@@ -8,6 +8,8 @@ COPY apps/runtime apps/runtime
 COPY sdks/rust/Cargo.toml sdks/rust/Cargo.toml
 COPY sdks/rust/src sdks/rust/src
 COPY examples/bindings/rust examples/bindings/rust
+COPY examples/math_plugin/Cargo.toml examples/math_plugin/Cargo.toml
+COPY examples/math_plugin/src examples/math_plugin/src
 COPY docs/*.md docs/
 RUN cargo build --locked --release -p framework-runtime
 
