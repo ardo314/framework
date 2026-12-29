@@ -84,11 +84,11 @@ try {
   generate("metadata", [metadata]);
   // Build and install exact distributions in dependency order. The SDK and
   // previously installed packages resolve from the consumer's node_modules.
-  const packageNames = ["camera", "zivid", "units", "geometry", "spatial", "diamond"];
+  const packageNames = ["camera", "zivid", "math", "spatial", "diamond"];
   const diamondSource = path.join(directory, "diamond.framework");
-  await writeFile(diamondSource, "package examples:diamond@1.0.0; use examples:geometry@1.0.0{position3}; use examples:units@1.0.0{millimetres}; record measurement { position: position3, distance: millimetres }");
+  await writeFile(diamondSource, "package examples:diamond@1.0.0; dependency examples:spatial@2.0.0; use examples:math@1.0.0{position3, millimetres}; record measurement { position: position3, distance: millimetres }");
   const distributions = path.join(directory, "schema-distributions");
-  for (const sources of [["examples/schemas/zivid"], ["examples/schemas/spatial"], [diamondSource, "examples/schemas/geometry"]]) {
+  for (const sources of [["examples/schemas/zivid"], ["examples/schemas/spatial"], [diamondSource, "examples/schemas/spatial"]]) {
     execFileSync(compiler, ["generate-typescript", ...sources, "--recursive-dir", distributions], { cwd: root, stdio: "inherit" });
   }
   for (const name of packageNames) {

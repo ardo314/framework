@@ -1,0 +1,10 @@
+record position3 {
+    x: millimetres,
+    y: millimetres,
+    z: millimetres,
+}
+record rotation-vector3 {
+    x: radians,
+    y: radians,
+    z: radians,
+}

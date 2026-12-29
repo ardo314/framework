@@ -286,6 +286,10 @@ impl RemoteWorld {
     pub fn component_type_dynamic(&self, id: &str) -> Result<crate::data::ComponentType> {
         self.with_metadata(|world| Ok(world.component_type(id)?))
     }
+    /// Resolve an exact relationship type for use in structural query paths.
+    pub fn relationship_type(&self, id: &str) -> Result<crate::data::RelationshipType> {
+        self.with_metadata(|world| Ok(world.relationship_type(id)?))
+    }
     pub(crate) fn fingerprint(&self, id: &str) -> Result<String> {
         self.with_metadata(|world| {
             let package = id.split_once('/').map(|(p, _)| p).ok_or(Error::Value)?;

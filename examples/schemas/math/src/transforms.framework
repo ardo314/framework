@@ -1,0 +1,31 @@
+record scale3 {
+    x: f64,
+    y: f64,
+    z: f64,
+}
+component transformation3d {
+    translation: position3,
+    rotation: rotation-vector3,
+    scale: scale3,
+}
+relationship transform-parent;
+
+// Row-major affine matrix acting on column vectors in millimetres.
+record affine-matrix4 {
+    row0: tuple<f64, f64, f64, f64>,
+    row1: tuple<f64, f64, f64, f64>,
+    row2: tuple<f64, f64, f64, f64>,
+    row3: tuple<f64, f64, f64, f64>,
+}
+enum transform-error {
+    missing-transformation,
+    multiple-parents,
+    cycle,
+    non-finite,
+    singular,
+}
+behaviour transform3d {
+    get-world-transformation: func() -> result<affine-matrix4, transform-error>;
+    to-world: func(point: position3) -> result<position3, transform-error>;
+    to-local: func(point: position3) -> result<position3, transform-error>;
+}

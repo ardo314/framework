@@ -596,7 +596,7 @@ fn recursive_generation_uses_locked_directories_and_supports_per_language_output
         String::from_utf8_lossy(&result.stderr)
     );
     assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
-    for name in ["units", "geometry", "spatial"] {
+    for name in ["math", "spatial"] {
         let path = format!("ts/examples_{name}/package.json");
         assert_eq!(
             fs::read(output.join(&path)).unwrap(),

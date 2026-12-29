@@ -79,6 +79,9 @@ are installed explicitly per world. Generated Rust SDK examples demonstrate Name
 components and right-handed f64 geometry using millimetres, radians and rotation vectors.
 The [zivid_plugin Python example](examples/zivid_plugin/README.md) implements the
 camera PNG interface and a Zivid-specific native frame method.
+The [Rust math plugin](examples/math_plugin/README.md) implements 3D transformation
+hierarchies, composed matrices and point conversion over ordinary world components
+and relationships.
 
 ## SDKs
 

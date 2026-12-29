@@ -702,12 +702,6 @@ async fn cancellation_stream_credit_and_reconnect_never_replay_or_accept_old_han
     assert!(client.read().await.is_err());
     reconnected.close().await;
 }
-const GEOMETRY_SOURCES: &[&str] = &[
-    include_str!("fixtures/standard/units.framework"),
-    include_str!("fixtures/standard/geometry.framework"),
-    include_str!("fixtures/spatial-reading.framework"),
-];
-
 #[test]
 fn standard_geometry_rotation_vector_uses_radians_and_right_handed_axes() {
     use standard_geometry::{
@@ -762,10 +756,14 @@ fn standard_geometry_rotation_vector_uses_radians_and_right_handed_axes() {
 
 #[tokio::test]
 async fn standard_geometry_values_round_trip_with_nominal_units_and_world_isolation() {
-    use standard_geometry::bindings::examples_spatial_v1_0_0::sample::Value as Sample;
+    use standard_geometry::bindings::examples_spatial_v2_0_0::sample::Value as Sample;
     use standard_geometry::{Millimetres as Mm, Position3, Radians as Rad, RotationVector3};
-    let first = Fixture::with_schemas(GEOMETRY_SOURCES).await;
-    let second = Fixture::with_schemas(GEOMETRY_SOURCES).await;
+    let sources: Vec<_> = standard_geometry::bindings::SCHEMA_SOURCES
+        .iter()
+        .map(|source| source.source)
+        .collect();
+    let first = Fixture::with_schemas(&sources).await;
+    let second = Fixture::with_schemas(&sources).await;
     let (a, _a_events) = first.client().await;
     let (b, _b_events) = second.client().await;
     let world = a.world(1).await.unwrap();

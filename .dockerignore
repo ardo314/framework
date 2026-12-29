@@ -19,6 +19,10 @@
 !examples/bindings/
 !examples/bindings/rust/
 !examples/bindings/rust/**
+!examples/math_plugin/
+!examples/math_plugin/Cargo.toml
+!examples/math_plugin/src/
+!examples/math_plugin/src/**
 !sdks/typescript/
 !sdks/typescript/**
 **/node_modules

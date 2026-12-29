@@ -30,6 +30,24 @@ async def upload_fixture_blob(world, payload: bytes):
     return await _retry_http(lambda: world.blobs.upload_bytes(payload), (0, 429))
 
 
+async def upload_fixture_chunks(world, chunks):
+    # The streaming fixture also has fixed immutable content. Restart from the
+    # beginning on a lost response or busy rejection, using the same world,
+    # length and digest. The interleaved lifecycle operations are read-only.
+    chunks = tuple(chunks)
+    digest = hashlib.sha256()
+    for chunk in chunks:
+        digest.update(chunk)
+    length, key = sum(map(len, chunks)), digest.digest()
+
+    async def source():
+        for chunk in chunks:
+            await world.lifecycle()
+            yield chunk
+
+    return await _retry_http(lambda: world.blobs.upload(source(), length=length, sha256=key), (0, 429))
+
+
 async def _retry_http(action, statuses):
     deadline = asyncio.get_running_loop().time() + 5
     while True:
@@ -74,7 +92,7 @@ class BlobReadRetryTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(attempts, [payload])
 
     async def test_upload_setup_retries_only_explicit_busy_rejections(self):
-        for failure in (HttpError(429, "busy"), HttpError(403, "forbidden"),
+        for failure in (HttpError(429, "busy"), HttpError(0, "lost response"), HttpError(403, "forbidden"),
                         HttpError(500, "failed"), ConnectionError("lost response")):
             attempts = 0
             async def upload():
@@ -91,6 +109,37 @@ class BlobReadRetryTests(unittest.IsolatedAsyncioTestCase):
                     await retry_blob_busy(upload)
                 self.assertIs(error.exception, failure)
                 self.assertEqual(attempts, 1)
+
+    async def test_streaming_fixture_restarts_identical_content_only(self):
+        chunks = [b"first", b"last"]
+        for status in (0, 429, 403, 500):
+            attempts = []
+            controls = []
+
+            async def lifecycle():
+                controls.append(None)
+
+            async def upload(source, *, length, sha256):
+                received = []
+                attempts.append((length, sha256, received))
+                async for chunk in source:
+                    received.append(chunk)
+                    if len(attempts) == 1:
+                        raise HttpError(status, "fixture failure")
+                return "blob"
+
+            world = SimpleNamespace(lifecycle=lifecycle, blobs=SimpleNamespace(upload=upload))
+            expected = (len(b"".join(chunks)), hashlib.sha256(b"".join(chunks)).digest())
+            if status in (0, 429):
+                self.assertEqual(await upload_fixture_chunks(world, chunks), "blob")
+                self.assertEqual(attempts, [(*expected, [chunks[0]]), (*expected, chunks)])
+                self.assertEqual(len(controls), 3)
+            else:
+                with self.assertRaises(HttpError) as error:
+                    await upload_fixture_chunks(world, chunks)
+                self.assertEqual(error.exception.status, status)
+                self.assertEqual(attempts, [(*expected, [chunks[0]])])
+                self.assertEqual(len(controls), 1)
 
     async def test_checkpoint_contention_restarts_without_duplicate_chunks(self):
         attempts = 0
@@ -166,13 +215,7 @@ class TransferTests(unittest.IsolatedAsyncioTestCase):
     async def test_incremental_blob_upload_ranges_digest_and_world_isolation(self):
         chunks = [bytes([n % 256]) * 65536 for n in range(33)]
         payload = b"".join(chunks)
-        async def source():
-            for chunk in chunks:
-                # Socket controls work during an active HTTP upload.
-                await self.world.lifecycle()
-                yield chunk
-        blob = await retry_blob_busy(lambda: self.world.blobs.upload(
-            source(), length=len(payload), sha256=hashlib.sha256(payload).digest()))
+        blob = await upload_fixture_chunks(self.world, chunks)
         result = await read_range(self.world, blob, 65530, 20)
         self.assertEqual((result.data, result.offset, result.total), (payload[65530:65550], 65530, len(payload)))
         tail = await read_range(self.world, blob, len(payload) - 3)

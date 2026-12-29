@@ -26,7 +26,7 @@ name = "examples:camera"
 version = "1.2.0"
 
 [dependencies]
-"examples:geometry" = "^2.0.0"
+"examples:math" = "^1.0.0"
 ```
 
 Names and versions are declared in the manifest. A simple name such as `camera`
@@ -36,7 +36,7 @@ that namespace. Unqualified dependency keys select a unique matching package nam
 among available packages. Source imports use the short name in either case.
 
 ```wit
-use geometry.{position3, rotation-vector3 as rotation};
+use math.{position3, rotation-vector3 as rotation};
 
 record camera-pose {
     position: position3,

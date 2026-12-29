@@ -1,4 +1,4 @@
-use geometry.{position3, rotation-vector3};
+use math.{position3, rotation-vector3};
 
 component sample {
     frame: string,

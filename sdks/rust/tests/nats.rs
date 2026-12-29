@@ -1,5 +1,5 @@
 //! Independent SDK against the standalone runtime and a real isolated NATS broker.
-#[path = "support/runtime.rs"]
+#[path = "../../../tools/testing/runtime.rs"]
 #[allow(dead_code)]
 mod runtime;
 use framework_sdk::{
