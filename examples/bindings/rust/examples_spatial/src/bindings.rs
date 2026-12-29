@@ -11,38 +11,35 @@ const fn __schema_text_equal(left: &str, right: &str) -> bool {
     }
     true
 }
-const _: () = assert!(__schema_text_equal(::examples_geometry::PACKAGE_ID, "examples:geometry@1.0.0") && __schema_text_equal(::examples_geometry::PACKAGE_FINGERPRINT, "sha256:a0b5e63d5c9d9901cf225efe6a26841a0f02fe52acb1a1d578a8c630fece5600"), "schema dependency fingerprint mismatch: examples:geometry@1.0.0");
-pub use ::examples_geometry::linked::examples_geometry_v1_0_0 as examples_geometry_v1_0_0;
-pub use ::examples_geometry::linked::examples_units_v1_0_0 as examples_units_v1_0_0;
+const _: () = assert!(__schema_text_equal(::examples_math::PACKAGE_ID, "examples:math@1.0.0") && __schema_text_equal(::examples_math::PACKAGE_FINGERPRINT, "sha256:f1a9d8f8fa0e5fbeae3e40184e0ddaf8b4bc206e4e7441d711be98c534285141"), "schema dependency fingerprint mismatch: examples:math@1.0.0");
+pub use ::examples_math::linked::examples_math_v1_0_0 as examples_math_v1_0_0;
 pub const SCHEMA_ROWS: &[::framework_sdk::SchemaRow<'static>] = &[
-examples_geometry_v1_0_0::SCHEMA_ROW,
-examples_spatial_v1_0_0::SCHEMA_ROW,
-examples_units_v1_0_0::SCHEMA_ROW,
+examples_math_v1_0_0::SCHEMA_ROW,
+examples_spatial_v2_0_0::SCHEMA_ROW,
 ];
 pub const SCHEMA_SOURCES: &[::framework_sdk::SchemaSource<'static>] = &[
-::framework_sdk::SchemaSource { package: "examples:geometry@1.0.0", fingerprint: "sha256:a0b5e63d5c9d9901cf225efe6a26841a0f02fe52acb1a1d578a8c630fece5600", source: "package examples : geometry @ 1 . 0 . 0 ; dependency examples : units @ 1 . 0 . 0 ; fragment { use examples : units @ 1 . 0 . 0 { millimetres , radians } ; record position3 { x : millimetres , y : millimetres , z : millimetres , } record rotation-vector3 { x : radians , y : radians , z : radians , } }" },
-::framework_sdk::SchemaSource { package: "examples:spatial@1.0.0", fingerprint: "sha256:cc0f11310dc4f4fc5dbaa9f77edd1fd55d727683cb611d4182340c9e8cbab6a2", source: "package examples : spatial @ 1 . 0 . 0 ; dependency examples : geometry @ 1 . 0 . 0 ; fragment { use examples : geometry @ 1 . 0 . 0 { position3 , rotation-vector3 } ; component sample { frame : string , position : position3 , rotation : rotation-vector3 , } }" },
-::framework_sdk::SchemaSource { package: "examples:units@1.0.0", fingerprint: "sha256:589d3e9a92aff4ccc3d28ee5932d0abe97dab2256ab86cae114ce9bf33f39b30", source: "package examples : units @ 1 . 0 . 0 ; fragment { type millimetres = f64 ; type radians = f64 ; }" },
+::framework_sdk::SchemaSource { package: "examples:math@1.0.0", fingerprint: "sha256:f1a9d8f8fa0e5fbeae3e40184e0ddaf8b4bc206e4e7441d711be98c534285141", source: "package examples : math @ 1 . 0 . 0 ; fragment { record position3 { x : millimetres , y : millimetres , z : millimetres , } record rotation-vector3 { x : radians , y : radians , z : radians , } } fragment { record scale3 { x : f64 , y : f64 , z : f64 , } component transformation3d { translation : position3 , rotation : rotation-vector3 , scale : scale3 , } relationship transform-parent ; record affine-matrix4 { row0 : tuple < f64 , f64 , f64 , f64 > , row1 : tuple < f64 , f64 , f64 , f64 > , row2 : tuple < f64 , f64 , f64 , f64 > , row3 : tuple < f64 , f64 , f64 , f64 > , } enum transform-error { missing-transformation , multiple-parents , cycle , non-finite , singular , } behaviour transform3d { get-world-transformation : func ( ) -> result < affine-matrix4 , transform-error > ; to-world : func ( point : position3 ) -> result < position3 , transform-error > ; to-local : func ( point : position3 ) -> result < position3 , transform-error > ; } } fragment { type millimetres = f64 ; type radians = f64 ; }" },
+::framework_sdk::SchemaSource { package: "examples:spatial@2.0.0", fingerprint: "sha256:bf616701a7aa3cf0226a68d11cdcce2be9249b7d17cfc274bf9050efb919cd0a", source: "package examples : spatial @ 2 . 0 . 0 ; dependency examples : math @ 1 . 0 . 0 ; fragment { use examples : math @ 1 . 0 . 0 { position3 , rotation-vector3 } ; component sample { frame : string , position : position3 , rotation : rotation-vector3 , } }" },
 ];
 
-/// Schema package "examples:spatial@1.0.0".
-pub mod examples_spatial_v1_0_0 {
-pub const PACKAGE_ID: &str = "examples:spatial@1.0.0";
-pub const PACKAGE_FINGERPRINT: &str = "sha256:cc0f11310dc4f4fc5dbaa9f77edd1fd55d727683cb611d4182340c9e8cbab6a2";
-pub const SCHEMA_ROW: ::framework_sdk::SchemaRow<'static> = ::framework_sdk::SchemaRow { package: PACKAGE_ID, fingerprint: PACKAGE_FINGERPRINT, canonical: "{\"declarations\":[{\"id\":\"examples:spatial@1.0.0/sample\",\"implements\":[],\"kind\":\"component\",\"members\":[{\"kind\":\"field\",\"name\":\"frame\",\"value\":{\"kind\":\"primitive\",\"value\":\"string\"}},{\"kind\":\"field\",\"name\":\"position\",\"value\":{\"kind\":\"named\",\"value\":\"examples:geometry@1.0.0/position3\"}},{\"kind\":\"field\",\"name\":\"rotation\",\"value\":{\"kind\":\"named\",\"value\":\"examples:geometry@1.0.0/rotation-vector3\"}}],\"name\":\"sample\"}],\"dependencies\":[{\"fingerprint\":\"sha256:a0b5e63d5c9d9901cf225efe6a26841a0f02fe52acb1a1d578a8c630fece5600\",\"package\":\"examples:geometry@1.0.0\"}],\"format\":\"framework-schema-ir-v0.1\",\"package\":\"examples:spatial@1.0.0\"}".as_bytes() };
-/// Schema "examples:spatial@1.0.0/sample".
+/// Schema package "examples:spatial@2.0.0".
+pub mod examples_spatial_v2_0_0 {
+pub const PACKAGE_ID: &str = "examples:spatial@2.0.0";
+pub const PACKAGE_FINGERPRINT: &str = "sha256:bf616701a7aa3cf0226a68d11cdcce2be9249b7d17cfc274bf9050efb919cd0a";
+pub const SCHEMA_ROW: ::framework_sdk::SchemaRow<'static> = ::framework_sdk::SchemaRow { package: PACKAGE_ID, fingerprint: PACKAGE_FINGERPRINT, canonical: "{\"declarations\":[{\"id\":\"examples:spatial@2.0.0/sample\",\"implements\":[],\"kind\":\"component\",\"members\":[{\"kind\":\"field\",\"name\":\"frame\",\"value\":{\"kind\":\"primitive\",\"value\":\"string\"}},{\"kind\":\"field\",\"name\":\"position\",\"value\":{\"kind\":\"named\",\"value\":\"examples:math@1.0.0/position3\"}},{\"kind\":\"field\",\"name\":\"rotation\",\"value\":{\"kind\":\"named\",\"value\":\"examples:math@1.0.0/rotation-vector3\"}}],\"name\":\"sample\"}],\"dependencies\":[{\"fingerprint\":\"sha256:f1a9d8f8fa0e5fbeae3e40184e0ddaf8b4bc206e4e7441d711be98c534285141\",\"package\":\"examples:math@1.0.0\"}],\"format\":\"framework-schema-ir-v0.1\",\"package\":\"examples:spatial@2.0.0\"}".as_bytes() };
+/// Schema "examples:spatial@2.0.0/sample".
 pub mod sample {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Value {
 pub frame: ::std::string::String,
-pub position: super::super::examples_geometry_v1_0_0::position3::Position3,
-pub rotation: super::super::examples_geometry_v1_0_0::rotation_vector3::RotationVector3,
+pub position: super::super::examples_math_v1_0_0::position3::Position3,
+pub rotation: super::super::examples_math_v1_0_0::rotation_vector3::RotationVector3,
 }
-impl Value { pub const TYPE_ID: &'static str = "examples:spatial@1.0.0/sample"; pub const PACKAGE_FINGERPRINT: &'static str = "sha256:cc0f11310dc4f4fc5dbaa9f77edd1fd55d727683cb611d4182340c9e8cbab6a2"; }
+impl Value { pub const TYPE_ID: &'static str = "examples:spatial@2.0.0/sample"; pub const PACKAGE_FINGERPRINT: &'static str = "sha256:bf616701a7aa3cf0226a68d11cdcce2be9249b7d17cfc274bf9050efb919cd0a"; }
 impl super::super::__framework::SchemaType for Value { const TYPE_ID: &'static str = Self::TYPE_ID; const PACKAGE_FINGERPRINT: &'static str = Self::PACKAGE_FINGERPRINT; }
-impl ::framework_sdk::SdkValue for Value { fn validate_schema(__world: &::framework_sdk::RemoteWorld) -> ::framework_sdk::Result<()> { __world.check_type(Self::TYPE_ID, Self::PACKAGE_FINGERPRINT) } fn value_type() -> ::framework_sdk::ValueType { ::framework_sdk::ValueType::Named("examples:spatial@1.0.0/sample".into()) } fn to_value(&self) -> ::framework_sdk::Value {
+impl ::framework_sdk::SdkValue for Value { fn validate_schema(__world: &::framework_sdk::RemoteWorld) -> ::framework_sdk::Result<()> { __world.check_type(Self::TYPE_ID, Self::PACKAGE_FINGERPRINT) } fn value_type() -> ::framework_sdk::ValueType { ::framework_sdk::ValueType::Named("examples:spatial@2.0.0/sample".into()) } fn to_value(&self) -> ::framework_sdk::Value {
 ::framework_sdk::Value::Record(::std::collections::BTreeMap::from([("frame".into(), ::framework_sdk::SdkValue::to_value(&self.frame)),("position".into(), ::framework_sdk::SdkValue::to_value(&self.position)),("rotation".into(), ::framework_sdk::SdkValue::to_value(&self.rotation)),]))}
-fn from_value(__value: ::framework_sdk::Value) -> ::framework_sdk::Result<Self> { let mut __fields = ::framework_sdk::values::fields(__value)?; let __result = Self {frame: ::framework_sdk::values::take::<::std::string::String>(&mut __fields, "frame")?,position: ::framework_sdk::values::take::<super::super::examples_geometry_v1_0_0::position3::Position3>(&mut __fields, "position")?,rotation: ::framework_sdk::values::take::<super::super::examples_geometry_v1_0_0::rotation_vector3::RotationVector3>(&mut __fields, "rotation")?,}; ::framework_sdk::values::finish(__fields)?; Ok(__result)}
+fn from_value(__value: ::framework_sdk::Value) -> ::framework_sdk::Result<Self> { let mut __fields = ::framework_sdk::values::fields(__value)?; let __result = Self {frame: ::framework_sdk::values::take::<::std::string::String>(&mut __fields, "frame")?,position: ::framework_sdk::values::take::<super::super::examples_math_v1_0_0::position3::Position3>(&mut __fields, "position")?,rotation: ::framework_sdk::values::take::<super::super::examples_math_v1_0_0::rotation_vector3::RotationVector3>(&mut __fields, "rotation")?,}; ::framework_sdk::values::finish(__fields)?; Ok(__result)}
 }
 impl ::framework_sdk::Component for Value {}
 }

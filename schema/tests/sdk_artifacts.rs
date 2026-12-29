@@ -103,15 +103,39 @@ fn standard_geometry_example_uses_exact_linked_generated_bindings() {
         framework_schema::generate_rust_sdk(&packages),
         include_str!("../../sdks/rust/examples/standard/geometry_bindings.rs")
     );
-    assert_eq!(packages.packages().len(), 3);
+    assert_eq!(packages.packages().len(), 2);
+}
+
+#[test]
+fn math_python_distribution_matches_compiler_artifacts() {
+    let packages = example("math");
+    assert_eq!(packages.packages().len(), 1);
+    let files =
+        framework_schema::generate_python_distribution(&packages, "examples:math@1.0.0").unwrap();
+    let directory = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../examples/bindings/py/examples_math");
+    for (file, expected) in files {
+        let path = directory.join(file);
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            expected,
+            "{}",
+            path.display()
+        );
+    }
 }
 
 #[test]
 fn rust_example_distributions_match_compiler_artifacts() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for name in ["camera", "zivid", "units", "geometry", "spatial"] {
+    for (name, version) in [
+        ("camera", "1.0.0"),
+        ("zivid", "1.0.0"),
+        ("math", "1.0.0"),
+        ("spatial", "2.0.0"),
+    ] {
         let packages = example(name);
-        let identity = format!("examples:{name}@1.0.0");
+        let identity = format!("examples:{name}@{version}");
         let files = framework_schema::generate_rust_distribution(&packages, &identity).unwrap();
         let directory = workspace
             .join("examples/bindings/rust")
@@ -131,9 +155,14 @@ fn rust_example_distributions_match_compiler_artifacts() {
 #[test]
 fn typescript_example_distributions_match_compiler_artifacts() {
     let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
-    for name in ["camera", "zivid", "units", "geometry", "spatial"] {
+    for (name, version) in [
+        ("camera", "1.0.0"),
+        ("zivid", "1.0.0"),
+        ("math", "1.0.0"),
+        ("spatial", "2.0.0"),
+    ] {
         let packages = example(name);
-        let identity = format!("examples:{name}@1.0.0");
+        let identity = format!("examples:{name}@{version}");
         let files =
             framework_schema::generate_typescript_distribution(&packages, &identity).unwrap();
         let directory = workspace

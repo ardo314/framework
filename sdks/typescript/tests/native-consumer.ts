@@ -85,8 +85,7 @@ new schema.node_device.Client(world);
 
 import { zivid_camera, linked, PACKAGE_ID } from "@examples/zivid";
 import { color2d } from "@examples/camera";
-import { position3 } from "@examples/geometry";
-import { millimetres } from "@examples/units";
+import { position3, millimetres } from "@examples/math";
 import { sample } from "@examples/spatial";
 const packageImpl: zivid_camera.Implementation = {
   getColor2d: context => new Uint8Array(Number(context.entity.id)),

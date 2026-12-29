@@ -15,6 +15,15 @@ root camera contract, including its implementation handlers. The independent Pyt
 [zivid_plugin example](../examples/zivid_plugin/README.md) implements both methods
 using the vendor SDK and includes setup, capture and test instructions.
 
+## Spatial transformations
+
+`examples:math@1.0.0` defines `transformation3d`, a component containing
+translation in millimetres, a rotation vector in radians and dimensionless scale;
+`transform-parent`, a directed relationship from child to parent; and the
+`transform3d` behaviour for composed world transformations and point conversion.
+The [independent math plugin](../examples/math_plugin/README.md) implements these
+methods over persistent world data, using ordinary generated SDK contracts.
+
 ## Display names
 
 `examples:names@1.0.0` defines one component:
@@ -48,12 +57,12 @@ package version; no built-in package registry or automatic installation is requi
 
 ## Geometry and units
 
-`examples:units@1.0.0` defines nominal `millimetres` and `radians` types,
+`examples:math@1.0.0` defines nominal `millimetres` and `radians` types,
 both represented by `f64`. They remain distinct named types through generated
 bindings and the ordinary value codec. A radian value cannot be substituted for
 a millimetre field simply because both contain an `f64`.
 
-`examples:geometry@1.0.0` imports those exact unit definitions and provides:
+The same math package provides:
 
 | Record | Fields | Meaning |
 | --- | --- | --- |
@@ -67,9 +76,12 @@ unit axis with a separately stored angle. Stored values use the ordinary `f64`
 profile; applications performing geometry calculations check numerical validity
 for their operation. There is no implicit unit conversion or angle normalization.
 
-The application example `examples:spatial@1.0.0/sample` stores a frame label, position
+The application example `examples:spatial@2.0.0/sample` stores a frame label, position
 and rotation using these linked types. Its frame label is application data. The
 standard records introduce no intrinsic world coordinate frame or runtime fields.
+Spatial version 2 depends on the consolidated math package; the older version's
+unit and geometry identities are distinct. Existing persisted values require an
+explicit application migration to adopt the new declarations.
 
 Supply the complete dependency graph explicitly:
 

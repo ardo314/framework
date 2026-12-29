@@ -1,0 +1,18 @@
+[package]
+name = "math-plugin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+framework-sdk = { path = "../../sdks/rust" }
+examples-math = { path = "../bindings/rust/examples_math" }
+tokio = { version = "1.48", features = ["macros", "rt-multi-thread"] }
+
+[dev-dependencies]
+nkeys = "0.4.5"
+serde_json.workspace = true
+
+[lints]
+workspace = true

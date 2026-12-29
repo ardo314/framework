@@ -1,6 +1,6 @@
 /** Shared acceptance for independently built and installed schema packages. */
 export async function runPackageBindings(sdk, packages) {
-  const { camera, zivid, units, geometry, spatial, diamond } = packages;
+  const { camera, zivid, math, spatial, diamond } = packages;
   let checks = 0;
   const check = (condition, message) => { if (!condition) throw Error(message); checks++; };
   const rejects = async (action, message) => {
@@ -19,35 +19,35 @@ export async function runPackageBindings(sdk, packages) {
   check(zivid.linked.examples_camera_v1_0_0.color2d === camera.color2d, "shared Camera namespace");
   check(zivid.SCHEMAS.packages.length === 2 && zivid.SCHEMAS.fingerprint(camera.PACKAGE_ID) === camera.PACKAGE_FINGERPRINT,
     "Zivid exact Camera fingerprint");
-  const Millimetres = units.millimetres.Millimetres, Radians = units.radians.Radians;
-  const Position3 = geometry.position3.Position3, Rotation = geometry.rotation_vector3.RotationVector3;
-  check(spatial.linked.examples_units_v1_0_0.millimetres.Millimetres === Millimetres, "transitive original Units class");
+  const Millimetres = math.millimetres.Millimetres, Radians = math.radians.Radians;
+  const Position3 = math.position3.Position3, Rotation = math.rotation_vector3.RotationVector3;
+  check(spatial.linked.examples_math_v1_0_0.millimetres.Millimetres === Millimetres, "original Math unit class");
   const distance = new Millimetres({ value: 3 }), angle = new Radians({ value: 0 });
   const position = new Position3({ x: distance, y: distance, z: distance });
   const sample = new spatial.sample.Value({ frame: "world", position, rotation: new Rotation({ x: angle, y: angle, z: angle }) });
   const scope = new sdk.Scope(1n), codec = new sdk.ValueCodec(spatial.SCHEMAS, scope);
   const decoded = spatial.sample.Value.decode(codec, sample.encode(codec));
   check(decoded.position instanceof Position3 && decoded.position.x instanceof Millimetres, "original classes after runtime conversion");
-  check(decoded.position.x.value === 3 && spatial.SCHEMAS.packages.length === 3, "transitive exact reflection graph");
+  check(decoded.position.x.value === 3 && spatial.SCHEMAS.packages.length === 2, "exact reflection graph");
   const measurement = new diamond.measurement.Measurement({ position, distance });
   const diamondCodec = new sdk.ValueCodec(diamond.SCHEMAS, scope);
   const measured = diamond.measurement.Measurement.decode(diamondCodec, measurement.encode(diamondCodec));
   check(measured.distance instanceof Millimetres && measured.position.x instanceof Millimetres, "diamond original class identity");
   check(diamond.SCHEMAS.packages.length === 3, "diamond reflection deduplication");
 
-  const composed = await row("test:compose@1.0.0", [{ fingerprint: units.PACKAGE_FINGERPRINT, package: units.PACKAGE_ID }]);
+  const composed = await row("test:compose@1.0.0", [{ fingerprint: math.PACKAGE_FINGERPRINT, package: math.PACKAGE_ID }]);
   await rejects(() => sdk.Bindings.forPackage(composed, [camera.BINDINGS]), "missing direct dependency is rejected");
-  const stale = new sdk.Bindings(await sdk.Schemas.fromRows([await row(units.PACKAGE_ID)]));
-  await rejects(() => sdk.Bindings.forPackage(composed, [units.BINDINGS, stale]), "same identity with conflicting fingerprints is rejected");
-  const duplicate = new sdk.Bindings(units.SCHEMAS);
+  const stale = new sdk.Bindings(await sdk.Schemas.fromRows([await row(math.PACKAGE_ID)]));
+  await rejects(() => sdk.Bindings.forPackage(composed, [math.BINDINGS, stale]), "same identity with conflicting fingerprints is rejected");
+  const duplicate = new sdk.Bindings(math.SCHEMAS);
   class Duplicate extends sdk.ValueBinding {
     static TYPE_ID = Millimetres.TYPE_ID;
     static PACKAGE_FINGERPRINT = Millimetres.PACKAGE_FINGERPRINT;
     static _bindings = duplicate;
   }
   duplicate.register(Duplicate, () => new Duplicate(), {});
-  await rejects(() => sdk.Bindings.forPackage(composed, [units.BINDINGS, duplicate]), "duplicate native class from another registry is rejected");
-  const pending = sdk.Bindings.forPackage(composed, [units.BINDINGS, units.BINDINGS]);
+  await rejects(() => sdk.Bindings.forPackage(composed, [math.BINDINGS, duplicate]), "duplicate native class from another registry is rejected");
+  const pending = sdk.Bindings.forPackage(composed, [math.BINDINGS, math.BINDINGS]);
   composed[2].fill(0);
   check((await pending).schemas.packages.length === 2, "composition snapshots the root before async hashing");
   return { checks };

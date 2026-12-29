@@ -30,6 +30,9 @@ The SDK invalidates its current page on disconnect, sequence gap or matching
 subscription termination. Abandoning an uncertain subscription acknowledgement
 ends the client session. See [the wire contract](protocol.md#bounded-metadata-browsing).
 
+Use `RemoteWorld::relationship_type` to resolve an installed relationship ID
+into a world-bound `RelationshipType` for a structural query path.
+
 ## Generated native plugins
 
 For imperative initialization, connect using `PluginClient::connect` with

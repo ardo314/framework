@@ -1,6 +1,6 @@
 [package]
 name = "examples:spatial"
-version = "1.0.0"
+version = "2.0.0"
 
 [dependencies]
-"examples:geometry" = "^1.0.0"
+"examples:math" = "^1.0.0"

@@ -1,5 +1,5 @@
 [workspace]
-members = ["schema", "apps/runtime", "sdks/rust", "examples/bindings/rust/*"]
+members = ["schema", "apps/runtime", "sdks/rust", "examples/bindings/rust/*", "examples/math_plugin"]
 resolver = "3"
 
 [workspace.package]
@@ -19,8 +19,7 @@ thiserror = "2.0.20"
 [patch.crates-io]
 framework-sdk = { path = "sdks/rust" }
 examples-camera = { path = "examples/bindings/rust/examples_camera" }
-examples-geometry = { path = "examples/bindings/rust/examples_geometry" }
-examples-units = { path = "examples/bindings/rust/examples_units" }
+examples-math = { path = "examples/bindings/rust/examples_math" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

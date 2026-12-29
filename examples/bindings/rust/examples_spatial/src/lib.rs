@@ -4,5 +4,5 @@
 pub mod linked;
 pub use linked::SCHEMA_ROWS;
 pub use linked::SCHEMA_SOURCES;
-pub use linked::examples_spatial_v1_0_0::sample;
-pub use linked::examples_spatial_v1_0_0::{PACKAGE_FINGERPRINT, PACKAGE_ID, SCHEMA_ROW};
+pub use linked::examples_spatial_v2_0_0::sample;
+pub use linked::examples_spatial_v2_0_0::{PACKAGE_FINGERPRINT, PACKAGE_ID, SCHEMA_ROW};
